@@ -93,6 +93,7 @@ class WorkerNode:
         expert_ids: list[int] | None = None,
         compression_config=None,
         privacy_config: PrivacySplitConfig | None = None,
+        vram_gb: float | None = None,
     ):
         self.node_id = node_id
         self.model_name = model_name
@@ -108,6 +109,8 @@ class WorkerNode:
         self.expert_ids = expert_ids or []
         self.compression_config = compression_config
         self.privacy_config = privacy_config or PrivacySplitConfig()
+        # Per-worker GPU memory cap (see _apply_vram_cap). None = unlimited.
+        self.vram_gb = vram_gb
 
         self.partitioner: ModelPartitioner | None = None
         self.is_first = (start_layer == 0)
@@ -131,6 +134,13 @@ class WorkerNode:
 
         _require_torch()
         target_device = self._get_device()
+
+        # Per-worker VRAM cap.  Two workers on one physical GPU (e.g. Windows
+        # and WSL Ubuntu sharing a single card) otherwise race for the whole
+        # card and the second OOMs.  torch's per-process memory fraction makes
+        # the allocator refuse allocations past the budget, so each worker
+        # stays inside its share.  Set via --vram-gb or DISTLLM_VRAM_GB.
+        self._apply_vram_cap(target_device)
 
         # Priority 1: Local model cache
         if model_cache_dir:
@@ -513,14 +523,82 @@ class WorkerNode:
             logger.warning(f"[{self.node_id}] Could not send ready notification: {e}")
 
     def _get_host_ip(self) -> str:
-        """Get the host IP for worker registration."""
+        """Return the address the coordinator should dial to reach this worker.
+
+        ``gethostbyname(gethostname())`` is wrong on any host whose hostname
+        maps to loopback — WSL Ubuntu resolves it to ``127.0.1.1``, so an
+        Ubuntu worker registered itself under an address the Windows
+        coordinator can never reach and was judged unhealthy forever even
+        while serving. The reliable answer is the local address the OS picks
+        for a route to the coordinator: open a UDP socket toward it and read
+        the bound address. Fall back to the hostname resolution, then the
+        coordinator host.
+        """
+        import socket
+
+        # UDP connect() sends nothing; it only asks the routing table which
+        # source address would reach the coordinator.
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                probe.connect((self.coordinator_host, 9))
+                ip = probe.getsockname()[0]
+                if ip and not ip.startswith("127."):
+                    return ip
+            finally:
+                probe.close()
+        except OSError:
+            pass
 
         try:
-            import socket
-            return socket.gethostbyname(socket.gethostname())
-        except Exception:
-            # CQ-08: intentional fail-open: fallback value returned on failure; callers handle it.
-            return self.coordinator_host
+            ip = socket.gethostbyname(socket.gethostname())
+            if ip and not ip.startswith("127."):
+                return ip
+        except OSError:
+            pass
+        return self.coordinator_host
+
+    def _apply_vram_cap(self, target_device: str) -> None:
+        """Cap this process's share of GPU memory before loading weights.
+
+        Several workers can share one physical GPU (a Windows worker and a
+        WSL Ubuntu worker on a single laptop card). Without a cap each
+        allocator believes the whole card is free and the second worker OOMs.
+        ``torch.cuda.set_per_process_memory_fraction`` makes this process's
+        allocator refuse allocations past the budget, so workers coexist.
+
+        Budget comes from ``--vram-gb`` (``self.vram_gb``) or the
+        ``DISTLLM_VRAM_GB`` env var, expressed as a fraction of total GPU
+        memory. A ``none``/``0``/absent value leaves the default (unlimited)
+        behaviour untouched.
+        """
+        if not str(target_device).startswith("cuda"):
+            return
+        raw = getattr(self, "vram_gb", None)
+        if raw is None:
+            raw = os.environ.get("DISTLLM_VRAM_GB")
+        if raw in (None, "", "none", "None"):
+            return
+        try:
+            budget_gb = float(raw)
+        except (TypeError, ValueError):
+            logger.warning(f"[{self.node_id}] Ignoring invalid VRAM cap {raw!r}")
+            return
+        if budget_gb <= 0:
+            return
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                return
+            total = torch.cuda.get_device_properties(0).total_memory
+            fraction = min(1.0, budget_gb * (1024 ** 3) / total)
+            torch.cuda.set_per_process_memory_fraction(fraction, 0)
+            logger.info(
+                f"[{self.node_id}] VRAM cap: {budget_gb:.1f} GB "
+                f"({fraction:.0%} of {total / 1024**3:.1f} GB)"
+            )
+        except Exception as e:
+            logger.warning(f"[{self.node_id}] Could not set VRAM cap: {e}")
 
     def _get_gpu_name(self) -> str:
         """Get GPU name for registration."""
@@ -657,6 +735,7 @@ def main():
         expert_ids=args.expert_ids or None,
         compression_config=comp_config,
         privacy_config=privacy_config,
+        vram_gb=getattr(args, "vram_gb", None),
     )
 
     if insecure:

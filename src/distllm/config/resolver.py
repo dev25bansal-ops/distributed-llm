@@ -99,6 +99,8 @@ class ConfigResolver:
         {"name": "--cluster-key", "type": str, "default": None},
         {"name": "--model-cache-dir", "type": str, "default": None},
         {"name": "--max-workers", "type": int, "default": 4},
+        {"name": "--vram-gb", "type": float, "default": None,
+         "help": "Cap this worker's GPU memory in GB (lets multiple workers share one GPU)"},
         {"name": "--weight-source", "type": str, "default": None, "help": "host:port for P2P weight pull"},
         {"name": "--privacy-split", "action": "store_true"},
         {"name": "--privacy-prefix-layers", "type": int, "default": 0},

@@ -292,6 +292,39 @@ async def cluster_status():
 
 
 @router.post(
+    "/nodes/{node_id}/ready",
+    summary="Mark a node ready to serve",
+    description="A worker calls this after its model finishes loading. Marks the node healthy so the scheduler can route work to it.",
+    response_model=NodeActionResponse,
+    responses={404: {"description": "Node not found"}},
+)
+async def ready_node(node_id: str):
+    """Mark a node healthy once its model has loaded.
+
+    ``distllm.dist.worker._notify_coordinator_ready`` has always called this
+    route, but it was never implemented — every worker's "I am ready" POST
+    came back 404, so a node registered as not-ready stayed unhealthy until
+    a later probe happened to succeed.  Registration already accepts a
+    ``ready`` flag; this is the post-load equivalent.
+    """
+    coord = _resolve_coordinator()
+    if node_id not in coord.nodes:
+        raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found")
+
+    node = coord._pipeline.get_node(node_id)
+    if node is not None:
+        node.is_healthy = True
+    resource_mgr = getattr(coord, "_resource_mgr", None)
+    if resource_mgr is not None and hasattr(resource_mgr, "mark_node_alive"):
+        resource_mgr.mark_node_alive(node_id)
+    logger.info(f"Admin: node {node_id} reported ready")
+    return NodeActionResponse(
+        status="ok", node_id=node_id,
+        message=f"Node '{node_id}' marked ready",
+    )
+
+
+@router.post(
     "/nodes/{node_id}/drain",
     summary="Drain a node",
     description="Stop sending new requests to a node. Existing in-flight requests are allowed to complete.",
