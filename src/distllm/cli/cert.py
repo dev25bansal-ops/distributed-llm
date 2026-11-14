@@ -5,6 +5,9 @@ on the ``security cert`` sub-group (``distllm security cert ...``).
 """
 
 import datetime
+import json
+import os
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -14,6 +17,51 @@ from distllm.core.certificate_manager import CertificateManager
 
 cert_app = typer.Typer(help="Manage TLS certificates")
 console = Console()
+
+# Durable revocation ledger kept next to the certificates. A full RFC5280 CRL
+# is out of scope here; this is the minimal marker that makes a revocation
+# survive the deleted .crt/.key files instead of vanishing with them.
+REVOCATIONS_FILENAME = "revocations.json"
+
+
+def _revocations_path(cert_dir: str) -> Path:
+    return Path(cert_dir) / REVOCATIONS_FILENAME
+
+
+def _load_revocations(cert_dir: str) -> dict[str, dict]:
+    """Read the revocation ledger; an unreadable ledger reads as empty."""
+    try:
+        payload = json.loads(_revocations_path(cert_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    entries = payload.get("revoked") if isinstance(payload, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    return {host: rec for host, rec in entries.items() if isinstance(rec, dict)}
+
+
+def _write_revocations(cert_dir: str, entries: dict[str, dict]) -> None:
+    """Atomically persist the revocation ledger."""
+    path = _revocations_path(cert_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(
+        json.dumps({"revoked": entries}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
+def _cert_serial(cert_path: Path | None) -> str | None:
+    """Serial number of the certificate about to be revoked, when readable."""
+    if cert_path is None:
+        return None
+    try:
+        from cryptography import x509
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        return str(cert.serial_number)
+    except Exception:
+        return None
 
 
 def _format_expiry(value) -> str:
@@ -43,6 +91,12 @@ def cert_create(
     console.print(f"  Key:  {info.key_path}")
     console.print(f"  Expires: {_format_expiry(info.not_after)}")
     console.print(f"  SANs: {', '.join(info.subject_alt_names)}")
+    if _load_revocations(cert_dir).get(common_name):
+        console.print(
+            f"[yellow]Note:[/] {common_name} was revoked previously; this new "
+            f"certificate is not itself revoked, but the old revocation record "
+            f"is still in {REVOCATIONS_FILENAME}."
+        )
 
 
 @cert_app.command("info")
@@ -53,8 +107,15 @@ def cert_info(
     """Show certificate details."""
     mgr = CertificateManager(cert_dir=cert_dir)
     info = mgr.get_certificate_info(common_name)
+    revoked = _load_revocations(cert_dir).get(common_name)
     if info is None:
-        console.print(f"[red]Certificate not found:[/] {common_name}")
+        if revoked:
+            console.print(
+                f"[red]Certificate revoked:[/] {common_name} "
+                f"(revoked at {revoked.get('revoked_at', 'unknown')})"
+            )
+        else:
+            console.print(f"[red]Certificate not found:[/] {common_name}")
         raise typer.Exit(1)
 
     table = Table(title=f"Certificate: {common_name}")
@@ -70,6 +131,12 @@ def cert_info(
     table.add_row("Cert Path", info.cert_path)
     table.add_row("Key Path", info.key_path)
     console.print(table)
+    if revoked:
+        console.print(
+            f"[yellow]Note:[/] {common_name} has a revocation record "
+            f"(revoked at {revoked.get('revoked_at', 'unknown')}); this certificate "
+            f"was issued after that revocation."
+        )
 
 
 @cert_app.command("renew")
@@ -91,7 +158,54 @@ def cert_revoke(
     common_name: str = typer.Argument(..., help="Certificate common name"),
     cert_dir: str = typer.Option("./certs", "--dir", "-d", help="Certificate directory"),
 ) -> None:
-    """Revoke a certificate."""
+    """Revoke a certificate and record the revocation durably.
+
+    Revocation must leave a marker: deleting the .crt/.key alone made
+    ``revoke`` on a host with no certificate print "Revoked" and exit 0
+    while nothing had happened, and a real revoke left no record that the
+    certificate had ever been trusted. The record is written BEFORE the
+    files are deleted so a failed write can never orphan a deletion.
+    """
     mgr = CertificateManager(cert_dir=cert_dir)
-    mgr.revoke(common_name)
+    cert_path = mgr.cert_path(common_name)
+    key_path = mgr.key_path(common_name)
+    existing_record = _load_revocations(cert_dir).get(common_name)
+    if cert_path is None and key_path is None:
+        if existing_record:
+            console.print(
+                f"[yellow]Already revoked:[/] {common_name} "
+                f"(revoked at {existing_record.get('revoked_at', 'unknown')})"
+            )
+        else:
+            console.print(f"[red]Certificate not found:[/] {common_name} in {cert_dir}")
+            console.print("Nothing was revoked.")
+        raise typer.Exit(1)
+
+    serial = _cert_serial(cert_path)
+    entries = _load_revocations(cert_dir)
+    entries[common_name] = {
+        "host": common_name,
+        "serial": serial,
+        "revoked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    try:
+        _write_revocations(cert_dir, entries)
+    except OSError as e:
+        console.print(f"[red]Revocation record could not be written:[/] {e}")
+        console.print("Certificate files were left untouched.")
+        raise typer.Exit(1)
+
+    try:
+        mgr.revoke(common_name)
+    except OSError as e:
+        console.print(
+            f"[red]Revocation recorded, but the certificate files could not be "
+            f"removed:[/] {e}"
+        )
+        console.print(f"  Revocation record: {_revocations_path(cert_dir)}")
+        raise typer.Exit(1)
+
     console.print(f"[green]Revoked:[/] {common_name}")
+    if serial:
+        console.print(f"  Serial: {serial}")
+    console.print(f"  Revocation record: {_revocations_path(cert_dir)}")

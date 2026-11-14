@@ -42,8 +42,20 @@ def verify_run(
     output_json: str = typer.Option("", "--output-json", "-o", help="Path to write JSON report"),
     device: str = typer.Option("auto", "--device", help="Device (auto, cuda, cpu)"),
     trust_remote_code: bool = typer.Option(False, "--trust-remote-code", help="[SECURITY RISK] Allow loading remote code from HuggingFace models (RCE vector)"),
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        help="Show the full traceback when verification raises.",
+    ),
 ) -> None:
     """Verify distributed inference accuracy against single-node reference."""
+    if verbose:
+        # _friendly_error() in cli.main reads this when an exception escapes;
+        # without it the handler tells users to rerun with --verbose after a
+        # command that (until now) rejected the flag.
+        import os
+
+        os.environ["DISTLLM_CLI_VERBOSE"] = "1"
     if trust_remote_code:
         logger.warning(
             "--trust-remote-code enabled: loading arbitrary code from HuggingFace repos (RCE risk)"

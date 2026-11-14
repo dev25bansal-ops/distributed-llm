@@ -34,6 +34,7 @@ from distllm.api.routes import (
     admin_router,
     api_keys_router,
     batch_router,
+    cache_admin_router,
     chat_router,
     chat_v2_router,
     completion_router,
@@ -937,6 +938,9 @@ app.include_router(webhooks_router)      # tests/security/test_webhook_ssrf.py; 
 # /v1/files — mounted after F-066 filename sanitization landed in the router
 # (basename-only writes inside {uploads}/{file_id}/) plus SEC-API-01 owner checks.
 app.include_router(files_router)
+# /v1/cache/inspect/{token_hash} — lets `distllm cache inspect` query a
+# running server's KV/prefix/semantic caches (admin/model-admin/auditor gated).
+app.include_router(cache_admin_router)
 
 # INTENTIONAL_UNMOUNT — do NOT mount the routers below without first fixing
 # the stated blocker:

@@ -7,6 +7,8 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from distllm.core.backup_manager import BackupNotFoundError
+
 runner = CliRunner()
 
 
@@ -185,7 +187,7 @@ class TestCliBackup:
         from distllm.cli.backup import backup_app
 
         mock_mgr = MagicMock()
-        mock_mgr.restore.return_value = {"model": "test", "config": {}}
+        mock_mgr.load_backup.return_value = {"model": "test", "config": {}}
         mock_mgr_cls.return_value = mock_mgr
 
         result = runner.invoke(backup_app, ["restore", "bkp-001"],
@@ -197,7 +199,9 @@ class TestCliBackup:
         from distllm.cli.backup import backup_app
 
         mock_mgr = MagicMock()
-        mock_mgr.restore.return_value = None
+        mock_mgr.load_backup.side_effect = BackupNotFoundError(
+            "Backup not found: bkp-missing"
+        )
         mock_mgr_cls.return_value = mock_mgr
 
         result = runner.invoke(backup_app, ["restore", "bkp-missing"],
@@ -221,12 +225,16 @@ class TestCliBackup:
         from distllm.cli.backup import backup_app
 
         mock_mgr = MagicMock()
-        mock_mgr.delete_backup.return_value = False
+        mock_mgr.delete_backup.side_effect = BackupNotFoundError(
+            "Backup not found: bkp-missing"
+        )
         mock_mgr_cls.return_value = mock_mgr
 
         result = runner.invoke(backup_app, ["delete", "bkp-missing"],
                                catch_exceptions=False)
-        assert result.exit_code == 0
+        # Exiting 0 here was the bug: nothing was deleted yet the operator was
+        # told the delete succeeded.
+        assert result.exit_code == 1
 
 
 # ===========================================================================
@@ -238,7 +246,7 @@ class TestCliCert:
     """Tests for distllm.cli.cert — cert_app Typer commands."""
 
     @patch("distllm.cli.cert.CertificateManager")
-    def test_cert_create(self, mock_mgr_cls):
+    def test_cert_create(self, mock_mgr_cls, tmp_path):
         from distllm.cli.cert import cert_app
 
         mock_info = MagicMock()
@@ -251,13 +259,13 @@ class TestCliCert:
         mock_mgr_cls.return_value = mock_mgr
 
         result = runner.invoke(
-            cert_app, ["create", "test.local"],
+            cert_app, ["create", "test.local", "--dir", str(tmp_path)],
             catch_exceptions=False,
         )
         assert result.exit_code == 0
 
     @patch("distllm.cli.cert.CertificateManager")
-    def test_cert_info_found(self, mock_mgr_cls):
+    def test_cert_info_found(self, mock_mgr_cls, tmp_path):
         from distllm.cli.cert import cert_app
 
         mock_info = MagicMock()
@@ -274,19 +282,19 @@ class TestCliCert:
         mock_mgr.get_certificate_info.return_value = mock_info
         mock_mgr_cls.return_value = mock_mgr
 
-        result = runner.invoke(cert_app, ["info", "test.local"],
+        result = runner.invoke(cert_app, ["info", "test.local", "--dir", str(tmp_path)],
                                catch_exceptions=False)
         assert result.exit_code == 0
 
     @patch("distllm.cli.cert.CertificateManager")
-    def test_cert_info_not_found(self, mock_mgr_cls):
+    def test_cert_info_not_found(self, mock_mgr_cls, tmp_path):
         from distllm.cli.cert import cert_app
 
         mock_mgr = MagicMock()
         mock_mgr.get_certificate_info.return_value = None
         mock_mgr_cls.return_value = mock_mgr
 
-        result = runner.invoke(cert_app, ["info", "missing.local"],
+        result = runner.invoke(cert_app, ["info", "missing.local", "--dir", str(tmp_path)],
                                catch_exceptions=False)
         assert result.exit_code == 1
 
@@ -315,15 +323,18 @@ class TestCliCert:
         assert result.exit_code == 0
 
     @patch("distllm.cli.cert.CertificateManager")
-    def test_cert_revoke(self, mock_mgr_cls):
+    def test_cert_revoke(self, mock_mgr_cls, tmp_path):
         from distllm.cli.cert import cert_app
 
         mock_mgr = MagicMock()
+        mock_mgr.cert_path.return_value = tmp_path / "test.local.crt"
+        mock_mgr.key_path.return_value = tmp_path / "test.local.key"
         mock_mgr_cls.return_value = mock_mgr
 
-        result = runner.invoke(cert_app, ["revoke", "test.local"],
+        result = runner.invoke(cert_app, ["revoke", "test.local", "--dir", str(tmp_path)],
                                catch_exceptions=False)
         assert result.exit_code == 0
+        assert (tmp_path / "revocations.json").exists()
 
 
 # ===========================================================================
@@ -661,19 +672,27 @@ class TestCliLogs:
             _stream_logs("localhost", 8000, follow=False, lines=50)
 
     def test_logs_connect_error(self):
+        """A failed log fetch must exit nonzero (typer.Exit), not print-and-return."""
         from distllm.cli.logs import _stream_logs
         import httpx
+        import typer
+        import pytest
 
         with patch("distllm.cli.logs.httpx.Client") as mc:
             inst = MagicMock()
             inst.get.side_effect = httpx.ConnectError("refused")
             mc.return_value.__enter__ = MagicMock(return_value=inst)
             mc.return_value.__exit__ = MagicMock(return_value=False)
-            _stream_logs("badhost", 9999)
+            with pytest.raises(typer.Exit) as excinfo:
+                _stream_logs("badhost", 9999)
+            assert excinfo.value.exit_code == 1
 
     def test_logs_http_error(self):
+        """An HTTP error must exit nonzero (typer.Exit)."""
         from distllm.cli.logs import _stream_logs
         import httpx
+        import typer
+        import pytest
 
         mock_resp = MagicMock()
         mock_resp.status_code = 500
@@ -686,7 +705,9 @@ class TestCliLogs:
             inst.get.return_value = mock_resp
             mc.return_value.__enter__ = MagicMock(return_value=inst)
             mc.return_value.__exit__ = MagicMock(return_value=False)
-            _stream_logs("localhost", 8000)
+            with pytest.raises(typer.Exit) as excinfo:
+                _stream_logs("localhost", 8000)
+            assert excinfo.value.exit_code == 1
 
     def test_logs_with_filters(self):
         from distllm.cli.logs import _stream_logs
@@ -701,11 +722,12 @@ class TestCliLogs:
             _stream_logs("localhost", 8000, follow=False, level="ERROR",
                          component="worker", search="oom")
 
-        # Verify params include level, component, search
+        # Verify params include level and search; --component is applied
+        # client-side (the admin logs route has no component parameter).
         call_kwargs = inst.get.call_args.kwargs
         assert call_kwargs["params"]["level"] == "ERROR"
-        assert call_kwargs["params"]["component"] == "worker"
         assert call_kwargs["params"]["search"] == "oom"
+        assert "component" not in call_kwargs["params"]
 
 
 # ===========================================================================

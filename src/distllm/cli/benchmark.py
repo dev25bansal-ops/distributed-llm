@@ -28,6 +28,17 @@ TEST_PROMPTS = [
 DEFAULT_BASELINE_PATH = Path.home() / ".distllm" / "benchmarks" / "baseline.json"
 
 
+def _stderr_console() -> Console:
+    """A console that writes to stderr.
+
+    Used on the ``--json`` path: a CI pipeline parses stdout with
+    ``json.load``, so the spinner and every diagnostic must go somewhere
+    else. This is the same stream Rich uses for its own progress output
+    when stdout is a pipe.
+    """
+    return Console(stderr=True)
+
+
 def _run_benchmarks(
     model: str,
     host: str,
@@ -35,16 +46,28 @@ def _run_benchmarks(
     num_prompts: int,
     max_tokens: int,
     console: Console,
+    progress_console: Console | None = None,
 ) -> list:
-    """Run benchmark and return results list."""
+    """Run benchmark and return results list.
+
+    Args:
+        console: Destination for diagnostics (failed requests, errors).
+        progress_console: Destination for the progress spinner. Defaults to
+            *console*; the ``--json`` path passes a stderr console so stdout
+            carries nothing but the JSON document.
+    """
     base_url = f"http://{host}:{port}"
     results = []
+
+    if progress_console is None:
+        progress_console = console
 
     with Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
         BarColumn(),
         TimeElapsedColumn(),
+        console=progress_console,
     ) as progress:
         task = progress.add_task("Running benchmarks...", total=num_prompts)
 
@@ -79,7 +102,13 @@ def _run_benchmarks(
                             "tokens_per_sec": token_count / elapsed if elapsed > 0 else 0,
                         })
                     else:
-                        console.print(f"[red]Request {i+1} failed: {response.status_code}[/red]")
+                        # A multi-line Rich diagnostic would corrupt the
+                        # human-readable table (and the surrounding markup),
+                        # so keep the reason on one line.
+                        console.print(
+                            f"[red]Request {i+1} failed:[/red] "
+                            f"HTTP {response.status_code}"
+                        )
 
                     progress.advance(task)
 
@@ -146,17 +175,59 @@ def run_benchmark_json(
     max_tokens: int,
     local: bool,
 ) -> str:
-    """Run benchmarks and return JSON output (for CI)."""
-    import json
-    # Use a null console to suppress rich output
-    null_console = Console(quiet=True)
-    results = _run_benchmarks(model, host, port, num_prompts, max_tokens, null_console)
+    """Run benchmarks and return JSON output (for CI).
+
+    Everything the run prints (spinner, per-request failures, connection
+    errors) goes to stderr: stdout carries exactly one JSON document, so a
+    CI step can pipe it straight into ``json.load``. When no request
+    succeeded the document is ``{"ok": false, "error": ..., "results": []}``
+    and :func:`run_benchmark_json_result` reports the failure so the caller
+    can exit nonzero.
+    """
+    data, _ = run_benchmark_json_result(
+        model=model,
+        host=host,
+        port=port,
+        num_prompts=num_prompts,
+        max_tokens=max_tokens,
+        local=local,
+    )
+    return json.dumps(data, indent=2)
+
+
+def run_benchmark_json_result(
+    model: str,
+    host: str,
+    port: int,
+    num_prompts: int,
+    max_tokens: int,
+    local: bool,
+) -> tuple[dict, bool]:
+    """Run benchmarks and return ``(document, succeeded)``.
+
+    ``succeeded`` is False when zero requests completed, which the CLI
+    maps to a nonzero exit so a dead server cannot look like a pass.
+    """
+    stderr_console = _stderr_console()
+    results = _run_benchmarks(
+        model, host, port, num_prompts, max_tokens,
+        stderr_console, progress_console=stderr_console,
+    )
     if not results:
-        return json.dumps({"error": "No successful benchmarks", "results": []})
+        return {
+            "ok": False,
+            "error": (
+                f"No successful benchmark requests: every request to "
+                f"http://{host}:{port} failed (server unreachable or "
+                f"rejecting requests)"
+            ),
+            "results": [],
+        }, False
     avg_time = sum(r["elapsed"] for r in results) / len(results)
     avg_tokens = sum(r["tokens"] for r in results) / len(results)
     avg_tps = sum(r["tokens_per_sec"] for r in results) / len(results)
-    return json.dumps({
+    return {
+        "ok": True,
         "model": model,
         "prompts": num_prompts,
         "max_tokens": max_tokens,
@@ -165,7 +236,7 @@ def run_benchmark_json(
         "avg_tokens": round(avg_tokens, 1),
         "avg_throughput_tps": round(avg_tps, 2),
         "results": results,
-    }, indent=2)
+    }, True
 
 
 def run_benchmark_compare(

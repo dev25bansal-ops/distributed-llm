@@ -2,6 +2,10 @@
 
 Owns the ``webhook_app`` Typer group registered by :mod:`distllm.cli.main`
 on the ``config webhook`` sub-group (``distllm config webhook ...``).
+
+Every command uses a persistent :class:`WebhookManager` so a registration
+survives process exit and is visible to ``list`` in a later invocation — and
+to the server's ``/v1/webhooks`` route, which reads the same SQLite store.
 """
 
 import typer
@@ -14,6 +18,11 @@ webhook_app = typer.Typer(help="Manage webhook endpoints")
 console = Console()
 
 
+def _manager() -> WebhookManager:
+    """Persistent manager bound to the store shared with /v1/webhooks."""
+    return WebhookManager(persist=True)
+
+
 @webhook_app.command("register")
 def webhook_register(
     url: str = typer.Argument(..., help="Webhook URL"),
@@ -22,7 +31,7 @@ def webhook_register(
     label: str = typer.Option("", "--label", "-l", help="Human-readable label"),
 ) -> None:
     """Register a new webhook endpoint."""
-    mgr = WebhookManager()
+    mgr = _manager()
     ok = mgr.register(url=url, events=events or None, secret=secret, label=label)
     if ok:
         console.print(f"[green]Webhook registered:[/] {url}")
@@ -34,7 +43,8 @@ def webhook_register(
 @webhook_app.command("list")
 def webhook_list() -> None:
     """List registered webhook endpoints."""
-    mgr = WebhookManager()
+    mgr = _manager()
+    mgr.reload()  # pick up server-side registrations too
     targets = mgr.list_targets()
 
     if not targets:
@@ -61,7 +71,7 @@ def webhook_unregister(
     url: str = typer.Argument(..., help="Webhook URL to remove"),
 ) -> None:
     """Unregister a webhook endpoint."""
-    mgr = WebhookManager()
+    mgr = _manager()
     if mgr.unregister(url):
         console.print(f"[green]Unregistered:[/] {url}")
     else:
@@ -84,8 +94,10 @@ def webhook_test(
     silently fell back to node.joined. This delivers synchronously and reports
     the actual status, so a failing endpoint is visible.
     """
-    mgr = WebhookManager()
-    if not mgr.register(url=url, events=["*"]):
+    mgr = _manager()
+    mgr.reload()  # honor an existing persisted registration
+    already_registered = any(t.url == url for t in mgr.list_targets())
+    if not already_registered and not mgr.register(url=url, events=["*"]):
         console.print(
             f"[red]Refused:[/red] {url} is not an allowed webhook target "
             "(private/loopback addresses are blocked unless DISTLLM_WEBHOOK_ALLOWLIST permits them)."

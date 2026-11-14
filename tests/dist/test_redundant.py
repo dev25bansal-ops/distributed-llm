@@ -127,7 +127,13 @@ class TestRedundantExecutor:
         input_ids = torch.zeros((1, 4), dtype=torch.long)
 
         def fake_forward(host, port, hidden_states, kv_cache, request_id, **kw):
-            return hidden_states + 1
+            # The entry hop now carries token IDs in ``input_ids`` (not
+            # ``hidden_states``) so the worker embeds them; echo whichever
+            # tensor the orchestrator actually sent.
+            sent = kw.get("input_ids")
+            if sent is None:
+                return hidden_states + 1
+            return sent + 1
 
         monkeypatch.setattr("distllm.dist.node_client.forward_request", fake_forward)
         out = executor.run_pipeline(input_ids, {}, "req-1")
@@ -145,7 +151,8 @@ class TestRedundantExecutor:
 
         def fake_forward(host, port, hidden_states, kv_cache, request_id, **kw):
             calls.append((host, port))
-            return hidden_states + 1
+            sent = kw.get("input_ids")
+            return (sent if sent is not None else hidden_states) + 1
 
         monkeypatch.setattr("distllm.dist.node_client.forward_request", fake_forward)
         out = executor.run_pipeline(input_ids, {}, "req-1")

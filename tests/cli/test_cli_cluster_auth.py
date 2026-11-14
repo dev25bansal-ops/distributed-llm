@@ -93,6 +93,10 @@ class TestUnicodeOutput:
             text=True,
             timeout=300,
             env=env,
+            # Detach from the parent's stdin: under pytest the child could
+            # inherit a console/handle and block on exit, deadlocking
+            # subprocess.run's reader thread (the whole suite hung at 25%).
+            stdin=subprocess.DEVNULL,
         )
         combined = (proc.stdout or "") + (proc.stderr or "")
         assert "UnicodeEncodeError" not in combined, combined[-800:]

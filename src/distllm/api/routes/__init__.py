@@ -3,6 +3,7 @@
 from .admin import router as admin_router
 from .api_keys import router as api_keys_router
 from .batch import router as batch_router
+from .cache_admin import router as cache_admin_router
 from .chat import router as chat_router
 from .chat import v2_router as chat_v2_router
 from .completion import router as completion_router
@@ -48,6 +49,7 @@ __all__ = [
     "api_keys_router",
     "files_router",
     "fine_tuning_router",
+    "cache_admin_router",
 ]
 
 # ── Router mount policy (2026-11-05) ────────────────────────────────────────

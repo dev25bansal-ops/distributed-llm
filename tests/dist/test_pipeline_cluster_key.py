@@ -37,12 +37,16 @@ def register_two_nodes(orch: PipelineOrchestrator) -> None:
 
 def _sync_echo(**kwargs: object) -> torch.Tensor:
     hs = kwargs.get("hidden_states")
+    if hs is None:
+        hs = kwargs.get("input_ids")  # entry stage sends token IDs
     assert isinstance(hs, torch.Tensor)
     return hs.clone()
 
 
 async def _async_echo(**kwargs: object) -> torch.Tensor:
     hs = kwargs.get("hidden_states")
+    if hs is None:
+        hs = kwargs.get("input_ids")  # entry stage sends token IDs
     assert isinstance(hs, torch.Tensor)
     return hs.clone()
 

@@ -70,11 +70,22 @@ def _cluster_status(host: str, port: int):
         console.print(table)
 
         node_health = data.get("node_health") or {}
-        if node_health:
+        # /v1/health wraps the roster as node_health.nodes = {id: {...}};
+        # iterating the envelope directly printed its own keys (num_nodes,
+        # total_layers, ...) as if they were node IDs and hid the real nodes.
+        # Fall back to the flat {id: info} shape older payloads/doubles use.
+        roster = None
+        if isinstance(node_health, dict):
+            inner = node_health.get("nodes")
+            if isinstance(inner, dict) and inner:
+                roster = inner
+            elif all(isinstance(v, dict) for v in node_health.values()) and node_health:
+                roster = node_health
+        if roster:
             nodes_table = Table(title="Node Health")
             nodes_table.add_column("Node ID", style="cyan")
             nodes_table.add_column("Healthy", style="green")
-            for node_id, info in node_health.items():
+            for node_id, info in roster.items():
                 healthy = info.get("healthy", False) if isinstance(info, dict) else bool(info)
                 nodes_table.add_row(str(node_id), "yes" if healthy else "no")
             console.print(nodes_table)
@@ -115,8 +126,12 @@ def _cluster_drain(host: str, port: int, node_id: str):
         console.print(f"Status: {data.get('status', 'pending')}")
     except httpx.ConnectError:
         console.print(f"[red]Error:[/red] Could not connect to {host}:{port}")
+        # Nothing was drained: exit nonzero so `cluster drain X && ...` and
+        # scripts see the failure instead of reading exit 0 as success.
+        raise typer.Exit(code=1)
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Error:[/red] {format_http_error(e)}")
+        raise typer.Exit(code=1)
 
 
 def _cluster_rebalance(host: str, port: int, strategy: str = "balanced"):
@@ -531,6 +546,9 @@ def _cluster_leave(node_id: str, coordinator_host: str, coordinator_port: int):
                 )
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to {coordinator_host}:{coordinator_port}[/red]")
+        # The node was not drained or deregistered: exit nonzero so a failed
+        # `cluster leave` is not read as success by scripts.
+        raise typer.Exit(code=1)
 
 
 def _cluster_list_nodes(coordinator_host: str, coordinator_port: int):

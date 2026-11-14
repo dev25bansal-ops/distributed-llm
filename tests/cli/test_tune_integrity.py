@@ -168,10 +168,18 @@ class TestTuneBatchMixedResults:
 
         data = _strict_loads(out.read_text(encoding="utf-8"))
         assert set(data) == {
-            "model", "gpu_count", "target_latency_ms", "optimal_batch_size",
-            "recommended_max_tokens_per_batch", "expected_throughput_tok_s",
-            "expected_latency_ms", "probe_results",
+            "model", "model_geometry", "gpu_count", "target_latency_ms",
+            "optimal_batch_size", "recommended_max_tokens_per_batch",
+            "expected_throughput_tok_s", "expected_latency_ms", "probe_results",
         }
+        # Whether "gpt2" resolves depends on the host's HF cache, so only the
+        # contract is pinned: geometry is either real (dict with dimensions)
+        # or absent (None) — never a fabricated shape. Likewise the
+        # memory-derived max_tokens cap is a positive int or unknown (None).
+        geo = data["model_geometry"]
+        assert geo is None or (geo["hidden_size"] > 0 and geo["num_hidden_layers"] > 0)
+        cap = data["recommended_max_tokens_per_batch"]
+        assert cap is None or cap > 0
         assert [p["batch_size"] for p in data["probe_results"]] == [1, 2, 4]
         assert all(p["avg_latency_ms"] is not None for p in data["probe_results"])
         assert all(p["errors"] == 0 for p in data["probe_results"])

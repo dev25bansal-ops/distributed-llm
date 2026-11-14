@@ -46,11 +46,16 @@ def _sync_echo(
     host: str = "",
     port: int = 0,
     hidden_states: torch.Tensor | None = None,
+    input_ids: torch.Tensor | None = None,
     **kwargs: object,
 ) -> torch.Tensor:
-    """Return a clone of the input (sync gRPC mock helper)."""
-    if hidden_states is not None:
-        return hidden_states.clone()
+    """Return a clone of the input (sync gRPC mock helper).
+
+    The entry hop carries ``input_ids``; later hops carry ``hidden_states``.
+    """
+    payload = hidden_states if hidden_states is not None else input_ids
+    if payload is not None:
+        return payload.clone()
     return torch.tensor([[0]])
 
 
@@ -58,11 +63,13 @@ async def _async_echo(
     host: str = "",
     port: int = 0,
     hidden_states: torch.Tensor | None = None,
+    input_ids: torch.Tensor | None = None,
     **kwargs: object,
 ) -> torch.Tensor:
     """Return a clone of the input (async gRPC mock helper)."""
-    if hidden_states is not None:
-        return hidden_states.clone()
+    payload = hidden_states if hidden_states is not None else input_ids
+    if payload is not None:
+        return payload.clone()
     return torch.tensor([[0]])
 
 
@@ -454,9 +461,15 @@ class TestSequentialPipeline:
         # check correct routing
         c0 = fwd.call_args_list[0][1]
         assert c0["host"] == "10.0.0.1"
+        # Entry hop: token IDs in `input_ids`, no hidden states.  Packing
+        # IDs into hidden_states made the entry worker skip embedding and
+        # crash in layer 0 ("576 must match 4").
+        assert c0["input_ids"] is sample_tensor
+        assert c0["hidden_states"] is None
         c1 = fwd.call_args_list[1][1]
         assert c1["host"] == "10.0.0.2"
         assert c1["hidden_states"] is mid
+        assert c1["input_ids"] is None
         torch.testing.assert_close(result, final)
 
     def test_success_resource_mgr_called(
@@ -486,11 +499,30 @@ class TestSequentialPipeline:
         with patch(
             "distllm.dist.node_client.forward_request", side_effect=_sync_echo
         ) as fwd:
+            # node-0 owns the embedding layer.  With it unhealthy the
+            # pipeline has no entry stage: token IDs cannot be embedded by
+            # node-1 (layers 16-31), so serving fails fast with a named
+            # cause instead of dispatching an RPC that crashes in layer 0.
+            with pytest.raises(RuntimeError, match="entry node.*not serving"):
+                orch.run_pipeline(
+                    sample_tensor, {"node-0": None, "node-1": None}, "r1"
+                )
+        assert fwd.call_count == 0, "no hop may be dispatched without an entry stage"
+
+    def test_skips_unhealthy_tail_node(
+        self, orch: PipelineOrchestrator, sample_tensor: torch.Tensor
+    ) -> None:
+        """The health filter still skips a non-entry unhealthy node."""
+        register_two_nodes(orch)
+        orch.mark_node_unhealthy("node-1")
+        with patch(
+            "distllm.dist.node_client.forward_request", side_effect=_sync_echo
+        ) as fwd:
             result = orch.run_pipeline(
                 sample_tensor, {"node-0": None, "node-1": None}, "r1"
             )
         assert fwd.call_count == 1
-        assert fwd.call_args[1]["host"] == "10.0.0.2"
+        assert fwd.call_args[1]["host"] == "10.0.0.1"
         assert result is not None
 
     def test_updates_latency(

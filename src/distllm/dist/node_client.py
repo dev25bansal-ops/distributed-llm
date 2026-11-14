@@ -563,26 +563,81 @@ def resolve_rpc_timeout(timeout_s: float | None) -> float:
     return DEFAULT_RPC_TIMEOUT_S
 
 
+def _build_forward_request(
+    request_id: str,
+    hidden_states: "torch.Tensor | None",
+    input_ids: "torch.Tensor | None",
+    kv_cache: list | None,
+    cluster_key: str | None,
+):
+    """Build a ForwardPassRequest for one pipeline hop.
+
+    The entry node receives token IDs in the ``input_ids`` proto field so
+    its forward pass runs the embedding layer first; every later hop
+    receives float hidden states in ``hidden_states``.
+
+    The sync/async pipeline clients used to serialize the caller's input —
+    token IDs of shape ``(1, seq_len)`` at the entry stage — into the
+    ``hidden_states`` field, so the entry worker never embedded and fed
+    raw IDs into layer 0 (RMSNorm weight ``(hidden,)`` vs IDs ``(1, seq)``:
+    "The size of tensor a (576) must match the size of tensor b (4)").
+    """
+    from distllm.dist import node_pb2
+
+    if input_ids is None and hidden_states is None:
+        raise ValueError("forward_request needs input_ids or hidden_states")
+
+    kv_cache_pb = node_pb2.KVCacheProto()
+    if kv_cache:
+        from distllm.dist.pipeline.serialization import set_kv_cache_proto
+        set_kv_cache_proto(kv_cache_pb, kv_cache)
+
+    req = node_pb2.ForwardPassRequest(
+        request_id=request_id,
+        kv_cache=kv_cache_pb,
+        use_cache=kv_cache is not None,
+        cluster_key=cluster_key or "",
+    )
+    if input_ids is not None:
+        if input_ids.is_floating_point():
+            raise ValueError(
+                "input_ids must be an integer tensor, got dtype "
+                f"{input_ids.dtype} — hidden states belong in hidden_states"
+            )
+        req.input_ids.extend(int(t) for t in input_ids.reshape(-1).tolist())
+        if input_ids.dim() >= 2:
+            req.batch_size = int(input_ids.shape[0])
+            req.seq_len = int(input_ids.shape[-1])
+    else:
+        from distllm.dist.pipeline.serialization import to_proto_tensor
+        req.hidden_states.CopyFrom(to_proto_tensor(hidden_states))
+    return req
+
+
 def forward_request(
     host: str,
     port: int,
-    hidden_states: torch.Tensor,
+    hidden_states: torch.Tensor | None = None,
     kv_cache: list | None = None,
     request_id: str = "",
     cluster_key: str | None = None,
     timeout_s: float | None = None,
     use_tls: bool | None = None,
     ca_cert: str | None = None,
+    input_ids: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Run a forward pass on a remote worker node via synchronous gRPC.
 
     Creates a temporary gRPC client, sends the ForwardPass RPC with
-    the given hidden states and KV cache, and returns the output tensor.
+    the entry-hop token IDs or the given hidden states plus KV cache, and
+    returns the output tensor.
 
     Args:
         host: Worker node hostname or IP.
         port: Worker node gRPC port.
-        hidden_states: Input tensor to forward through the node's layers.
+        hidden_states: Float hidden states for a mid/last pipeline hop.
+        input_ids: Integer token IDs for the entry hop (first node).
+            Exactly one of ``hidden_states`` / ``input_ids`` must be set.
         kv_cache: Optional KV cache list of (key, value) tensor pairs.
         request_id: Request ID for tracking.
         cluster_key: Optional shared cluster auth key.
@@ -627,18 +682,12 @@ def forward_request(
         timeout_s=effective_timeout, cluster_key=cluster_key,
     )
     try:
-        kv_cache_pb = node_pb2.KVCacheProto()
-        if kv_cache:
-            from distllm.dist.pipeline.serialization import set_kv_cache_proto
-            set_kv_cache_proto(kv_cache_pb, kv_cache)
-
-        from distllm.dist.pipeline.serialization import to_proto_tensor
-        req = node_pb2.ForwardPassRequest(
+        req = _build_forward_request(
             request_id=request_id,
-            hidden_states=to_proto_tensor(hidden_states),
-            kv_cache=kv_cache_pb,
-            use_cache=kv_cache is not None,
-            cluster_key=cluster_key or "",
+            hidden_states=hidden_states,
+            input_ids=input_ids,
+            kv_cache=kv_cache,
+            cluster_key=cluster_key,
         )
         t0 = time.monotonic()
         try:
@@ -662,7 +711,8 @@ def forward_request(
             )
 
         from distllm.dist.pipeline.serialization import from_proto_tensor
-        output = from_proto_tensor(resp.output, device=hidden_states.device.type)
+        out_device = (hidden_states if hidden_states is not None else input_ids).device.type
+        output = from_proto_tensor(resp.output, device=out_device)
 
         logger.debug(
             f"Forward pass {host}:{port} complete in {elapsed:.1f}ms "
@@ -676,13 +726,14 @@ def forward_request(
 async def forward_request_async(
     host: str,
     port: int,
-    hidden_states: torch.Tensor,
+    hidden_states: torch.Tensor | None = None,
     kv_cache: list | None = None,
     request_id: str = "",
     cluster_key: str | None = None,
     timeout_s: float = 30.0,
     use_tls: bool | None = None,
     ca_cert: str | None = None,
+    input_ids: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Run a forward pass on a remote worker node via async gRPC (grpc.aio).
 
@@ -692,7 +743,9 @@ async def forward_request_async(
     Args:
         host: Worker node hostname or IP.
         port: Worker node gRPC port.
-        hidden_states: Input tensor to forward through the node's layers.
+        hidden_states: Float hidden states for a mid/last pipeline hop.
+        input_ids: Integer token IDs for the entry hop (first node).
+            Exactly one of ``hidden_states`` / ``input_ids`` must be set.
         kv_cache: Optional KV cache list of (key, value) tensor pairs.
         request_id: Request ID for tracking.
         cluster_key: Optional shared cluster auth key.
@@ -727,18 +780,12 @@ async def forward_request_async(
         timeout_s=timeout_s, cluster_key=cluster_key,
     )
     try:
-        kv_cache_pb = node_pb2.KVCacheProto()
-        if kv_cache:
-            from distllm.dist.pipeline.serialization import set_kv_cache_proto
-            set_kv_cache_proto(kv_cache_pb, kv_cache)
-
-        from distllm.dist.pipeline.serialization import to_proto_tensor
-        req = node_pb2.ForwardPassRequest(
+        req = _build_forward_request(
             request_id=request_id,
-            hidden_states=to_proto_tensor(hidden_states),
-            kv_cache=kv_cache_pb,
-            use_cache=kv_cache is not None,
-            cluster_key=cluster_key or "",
+            hidden_states=hidden_states,
+            input_ids=input_ids,
+            kv_cache=kv_cache,
+            cluster_key=cluster_key,
         )
         t0 = time.monotonic()
         resp: node_pb2.ForwardPassResponse = await client.stub.ForwardPass(req, timeout=timeout_s)
@@ -750,7 +797,8 @@ async def forward_request_async(
             )
 
         from distllm.dist.pipeline.serialization import from_proto_tensor
-        output = from_proto_tensor(resp.output, device=hidden_states.device.type)
+        out_device = (hidden_states if hidden_states is not None else input_ids).device.type
+        output = from_proto_tensor(resp.output, device=out_device)
 
         logger.debug(
             f"Async forward pass {host}:{port} complete in {elapsed:.1f}ms "

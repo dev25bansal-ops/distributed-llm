@@ -554,6 +554,25 @@ class ModelPartitioner:
         if layers_attr is None:
             raise ModelLoadError(self.model_name, "Cannot find transformer layers")
 
+        # RoPE module (Llama/Qwen2/Mistral/SmolLM).  Modern transformers
+        # decoder layers take `position_embeddings=(cos, sin)` explicitly
+        # instead of computing rotary inside attention; without this the
+        # layer forward raises "cannot unpack non-iterable NoneType object"
+        # on the first attention call of every subset node.
+        for attr in ['rotary_emb', 'rotary']:
+            rotary = getattr(base_model, attr, None)
+            if rotary is not None:
+                self.rotary_emb = rotary.to(device)
+                logger.info(f"Loaded rotary embedding ({attr})")
+                break
+        else:
+            for layer in layers_attr[start_layer:start_layer + 1]:
+                if "position_embeddings" in inspect.signature(layer.forward).parameters:
+                    self.rotary_emb = getattr(layer, "rotary_emb", None)
+                    if self.rotary_emb is not None:
+                        logger.info("Loaded rotary embedding (from decoder layer)")
+                    break
+
         self.layers = nn.ModuleList()
         self.assigned_layers = []
         for i in range(start_layer, min(end_layer + 1, total_layers)):
@@ -647,6 +666,29 @@ class ModelPartitioner:
         shards after.
         """
         new_past_key_values = []
+        # ``hidden_states`` arrives from the wire on CPU (protobuf decode) while
+        # the layer weights live on the model device. Move it (and any matching
+        # inputs) onto the weight's device before the layer loop, or every
+        # matmul raises "Expected all tensors to be on the same device".
+        if len(self.layers) > 0:
+            anchor = getattr(self.layers[0], "input_layernorm", None)
+            if anchor is None:
+                anchor = self.layers[0]
+            anchor_w = getattr(anchor, "weight", None)
+            if anchor_w is not None and hidden_states.device != anchor_w.device:
+                hidden_states = hidden_states.to(anchor_w.device)
+                if position_ids is not None:
+                    position_ids = position_ids.to(anchor_w.device)
+                if attention_mask is not None:
+                    attention_mask = attention_mask.to(anchor_w.device)
+                if past_key_values:
+                    past_key_values = [
+                        (
+                            (k.to(anchor_w.device) if k is not None else None,
+                             v.to(anchor_w.device) if v is not None else None),
+                        )
+                        for (k, v) in past_key_values
+                    ]
         seq_len = hidden_states.shape[1]
 
         if position_ids is None:
@@ -761,6 +803,16 @@ class ModelPartitioner:
         fsdp = getattr(self, "_fsdp", None)
         if fsdp is not None:
             fsdp.gather()
+
+        # The token IDs arrive from the wire on CPU (protobuf deserialization)
+        # while the embedding weight is on the model device; indexing a CUDA
+        # embedding with a CPU index tensor raises "Expected all tensors to be
+        # on the same device". Own the move here so callers never have to.
+        weight = getattr(self.embed_tokens, "weight", None)
+        if weight is not None and input_ids.device != weight.device:
+            input_ids = input_ids.to(weight.device)
+        if input_ids.dtype != torch.long:
+            input_ids = input_ids.to(torch.long)
 
         try:
             hidden = self.embed_tokens(input_ids)

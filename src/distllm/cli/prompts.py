@@ -19,6 +19,20 @@ prompt_app = typer.Typer(help="Browse and use built-in system prompt templates")
 _console = Console()
 
 
+def _print_json(payload) -> None:
+    """Emit machine-readable JSON on stdout without Rich post-processing.
+
+    ``Console.print`` soft-wraps long lines at the terminal width, inserting
+    real newlines inside JSON string values and corrupting the document
+    (``--json`` output then fails ``json.load``).  ``markup=False`` and
+    ``highlight=False`` additionally keep prompt text containing ``[...]``
+    from being reinterpreted as Rich markup.  ``soft_wrap=True`` disables
+    wrapping entirely, so the output parses at any ``COLUMNS``.
+    """
+    text = payload if isinstance(payload, str) else _json.dumps(payload, indent=2)
+    _console.print(text, soft_wrap=True, markup=False, highlight=False)
+
+
 @prompt_app.command("list")
 def prompt_list(
     category: str | None = typer.Option(None, "--category", "-c", help="Filter by category"),
@@ -38,7 +52,7 @@ def prompt_list(
             {"id": p.id, "category": p.category, "name": p.name, "description": p.description, "tags": p.tags}
             for p in results
         ]
-        _console.print(_json.dumps(data, indent=2))
+        _print_json(data)
         return
 
     if not results:
@@ -73,7 +87,7 @@ def prompt_show(
         raise typer.Exit(1)
 
     if json:
-        _console.print(_json.dumps({
+        _print_json({
             "id": prompt.id,
             "category": prompt.category,
             "name": prompt.name,
@@ -81,7 +95,7 @@ def prompt_show(
             "prompt": prompt.prompt,
             "tags": prompt.tags,
             "version": prompt.version,
-        }, indent=2))
+        })
         return
 
     _console.print(f"[bold cyan]ID:[/bold cyan]          {prompt.id}")
@@ -102,7 +116,7 @@ def prompt_categories(
     """List all prompt categories."""
     cats = list_categories()
     if json:
-        _console.print(_json.dumps(cats, indent=2))
+        _print_json(cats)
         return
 
     table = Table(title=f"Prompt Categories ({len(cats)})")
@@ -129,11 +143,11 @@ def prompt_use(
         raise typer.Exit(1)
 
     if json:
-        _console.print(_json.dumps({
+        _print_json({
             "role": "system",
             "content": prompt.prompt,
             "id": prompt.id,
             "name": prompt.name,
-        }, indent=2))
+        })
     else:
         _console.print(prompt.prompt)

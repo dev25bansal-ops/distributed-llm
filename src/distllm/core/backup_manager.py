@@ -22,6 +22,30 @@ from typing import Any
 from loguru import logger
 
 
+class BackupError(Exception):
+    """Base class for backup/restore failures."""
+
+
+class BackupNotFoundError(BackupError):
+    """No backup matches the requested ID or prefix."""
+
+
+class BackupAmbiguousError(BackupError):
+    """The requested ID/prefix matches more than one existing backup."""
+
+    def __init__(self, backup_id: str, matches: list[str]) -> None:
+        self.backup_id = backup_id
+        self.matches = matches
+        super().__init__(
+            f"{backup_id!r} matches {len(matches)} backups: "
+            f"{', '.join(matches)}"
+        )
+
+
+class BackupCorruptError(BackupError):
+    """The backup exists but its archive cannot be read."""
+
+
 @dataclass
 class BackupEntry:
     """A single entry in a backup archive."""
@@ -134,24 +158,43 @@ class BackupManager:
     def get_backup(self, backup_id: str) -> dict[str, Any] | None:
         """Restore a specific backup by ID.
 
-        Returns a dict mapping entry keys to their data.
+        Returns a dict mapping entry keys to their data, or ``None`` if the
+        backup does not exist or cannot be read. Prefer :meth:`load_backup`
+        when the caller needs to tell "not found" apart from "corrupt".
         """
-        archive_path = self._backup_dir / f"{backup_id}.backup"
-        if not archive_path.exists():
+        try:
+            return self.load_backup(backup_id)
+        except BackupError:
             return None
 
+    def load_backup(self, backup_id: str) -> dict[str, Any]:
+        """Load and decode a backup archive.
+
+        Raises:
+            BackupNotFoundError: no backup matches the ID or unique prefix.
+            BackupAmbiguousError: a prefix matches more than one backup.
+            BackupCorruptError: the archive exists but cannot be decoded.
+        """
+        resolved = self.resolve_backup_id(backup_id)
+        archive_path = self._backup_dir / f"{resolved}.backup"
         try:
             raw = archive_path.read_bytes()
             if raw[:2] == b"\x1f\x8b":  # gzip magic
                 raw = gzip.decompress(raw)
             data: dict[str, Any] = {}
             for line in raw.decode("utf-8").strip().split("\n"):
+                if not line.strip():
+                    continue
                 entry = json.loads(line)
                 data[entry["key"]] = entry["data"]
+            if not data:
+                raise ValueError("archive contains no entries")
             return data
         except Exception as e:
-            logger.error(f"Failed to restore backup {backup_id}: {e}")
-            return None
+            logger.error(f"Failed to restore backup {resolved}: {e}")
+            raise BackupCorruptError(
+                f"Backup {resolved!r} exists but could not be read: {e}"
+            ) from e
 
     def restore(self, backup_id: str) -> dict[str, Any] | None:
         """Alias for ``get_backup()``."""
@@ -167,15 +210,58 @@ class BackupManager:
             return None
         return self.get_backup(full_backups[0].backup_id)
 
+    def resolve_backup_id(self, backup_id: str) -> str:
+        """Resolve a full backup ID or a unique prefix to the full ID.
+
+        Raises:
+            BackupNotFoundError: no existing backup matches (including any
+                ID containing path separators or ``..`` — traversal is
+                rejected outright).
+            BackupAmbiguousError: more than one existing backup matches.
+        """
+        if not self._is_safe_backup_id(backup_id):
+            raise BackupNotFoundError(f"Backup not found: {backup_id}")
+        if self._is_existing_backup(backup_id):
+            return backup_id
+
+        candidates = sorted(
+            {
+                self._archive_stem(p)
+                for p in self._backup_dir.glob("*.backup")
+                if backup_id and self._archive_stem(p).startswith(backup_id)
+            }
+            | {
+                self._manifest_stem(p)
+                for p in self._backup_dir.glob("*.manifest.json")
+                if backup_id and self._manifest_stem(p).startswith(backup_id)
+            }
+        )
+        if not candidates:
+            raise BackupNotFoundError(f"Backup not found: {backup_id}")
+        if len(candidates) > 1:
+            raise BackupAmbiguousError(backup_id, candidates)
+        return candidates[0]
+
     def delete_backup(self, backup_id: str) -> bool:
-        """Remove a backup and its manifest."""
+        """Remove a backup and its manifest.
+
+        Accepts a full ID or a unique prefix. Returns ``True`` only if at
+        least one file was actually removed; ``False`` otherwise.
+        """
+        resolved = self.resolve_backup_id(backup_id)
+        removed = False
         for p in [
-            self._backup_dir / f"{backup_id}.backup",
-            self._backup_dir / f"{backup_id}.manifest.json",
+            self._backup_dir / f"{resolved}.backup",
+            self._backup_dir / f"{resolved}.manifest.json",
         ]:
-            if p.exists():
-                p.unlink()
-        return True
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed = True
+            except OSError as e:
+                logger.error(f"Failed to remove {p}: {e}")
+                raise BackupError(f"Failed to delete {p.name}: {e}") from e
+        return removed
 
     def backup_size_bytes(self) -> int:
         """Total size of all backup files."""
@@ -187,6 +273,34 @@ class BackupManager:
         return total
 
     # ── Private helpers ─────────────────────────────────────────────────
+
+    @staticmethod
+    def _archive_stem(path: Path) -> str:
+        """``x.backup`` -> ``x``."""
+        return path.name[: -len(".backup")]
+
+    @staticmethod
+    def _manifest_stem(path: Path) -> str:
+        """``x.manifest.json`` -> ``x``."""
+        return path.name[: -len(".manifest.json")]
+
+    @staticmethod
+    def _is_safe_backup_id(backup_id: str) -> bool:
+        """Reject IDs that could escape the backup directory."""
+        if not backup_id or "\x00" in backup_id:
+            return False
+        if "/" in backup_id or "\\" in backup_id:
+            return False
+        return ".." not in backup_id
+
+    def _is_existing_backup(self, backup_id: str) -> bool:
+        """True if an archive or manifest exists for this exact ID."""
+        if not backup_id:
+            return False
+        return (
+            (self._backup_dir / f"{backup_id}.backup").exists()
+            or (self._backup_dir / f"{backup_id}.manifest.json").exists()
+        )
 
     def _write_backup(
         self, backup_id: str, entries: list[BackupEntry],
@@ -248,7 +362,11 @@ class BackupManager:
         while len(manifests) > self._max_backups:
             oldest = manifests.pop(0)
             backup_id = oldest.stem.replace(".manifest", "")
-            self.delete_backup(backup_id)
+            try:
+                self.delete_backup(backup_id)
+            except BackupNotFoundError:
+                # Already removed (e.g. by a concurrent process) — nothing to prune.
+                continue
             logger.info(f"Pruned old backup {backup_id}")
 
 
@@ -334,7 +452,11 @@ class AutoBackup:
         cutoff = time.time() - (self._retention_days * 86400)
         for backup in self._mgr.list_backups():
             if backup.created_at < cutoff:
-                self._mgr.delete_backup(backup.backup_id)
+                try:
+                    self._mgr.delete_backup(backup.backup_id)
+                except BackupNotFoundError:
+                    # Already removed (e.g. by a concurrent process).
+                    continue
                 logger.info(f"Pruned expired backup {backup.backup_id}")
 
     def stats(self) -> dict:

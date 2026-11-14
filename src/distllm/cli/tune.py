@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,86 +23,349 @@ from rich.table import Table
 from distllm.cli.http_client import auth_headers
 
 # ---------------------------------------------------------------------------
-# Model heuristics
+# Model geometry — read from the model's real config.json, never guessed
 # ---------------------------------------------------------------------------
 
-def _estimate_model_size(model_name: str) -> int:
-    """Rough fp16 model size in bytes from model name."""
-    name_lower = model_name.lower()
-    if "70b" in name_lower:
-        return 140 * 1024**3
-    if "40b" in name_lower:
-        return 80 * 1024**3
-    if "34b" in name_lower or "33b" in name_lower:
-        return 68 * 1024**3
-    if "13b" in name_lower:
-        return 26 * 1024**3
-    if "7b" in name_lower or "8b" in name_lower:
-        return 14 * 1024**3
-    if "3b" in name_lower:
-        return 6 * 1024**3
-    if "1b" in name_lower:
-        return 2 * 1024**3
-    return 14 * 1024**3  # default 7B
+_BYTES_PER_PARAM: dict[str, float] = {
+    "float16": 2,
+    "bfloat16": 2,
+    "float32": 4,
+    "float64": 8,
+    "int8": 1,
+    "int4": 0.5,
+}
+
+# MLP parameter layout by architecture family: gated (gate/up/down — Llama,
+# Mistral, Qwen, Gemma, ...) uses 3 matrices per layer; classic
+# (fc/proj — GPT-2, GPT-Neo, GPT-J) uses 2.
+_NON_GATED_MODEL_TYPES = frozenset({"gpt2", "gpt_neo", "gptj", "gpt_bigcode", "falcon"})
+# Architectures whose word embeddings are tied by default when the config
+# doesn't say (transformers' own default for these families).
+_TIED_EMBEDDING_DEFAULT = frozenset({"gpt2", "gpt_neo", "gptj"})
+# Architectures with learned absolute position embeddings (wpe-style).
+_ABSOLUTE_POSITION_MODEL_TYPES = frozenset({"gpt2", "gpt_neo", "gptj"})
 
 
-def _estimate_num_layers(model_name: str) -> int:
-    """Rough layer count from model name."""
-    name_lower = model_name.lower()
-    if "70b" in name_lower:
-        return 80
-    if "40b" in name_lower:
-        return 60
-    if "34b" in name_lower or "33b" in name_lower:
-        return 48
-    if "13b" in name_lower:
-        return 40
-    if "7b" in name_lower or "8b" in name_lower:
-        return 32
-    if "3b" in name_lower:
-        return 28
-    if "1b" in name_lower:
-        return 22
-    return 32
+class ModelGeometryError(Exception):
+    """Raised when a model's geometry cannot be resolved from real config data.
+
+    Tuning advice computed from imagined dimensions is worse than no advice:
+    it prints confident, wrong numbers. Callers must fail instead of guessing.
+    """
 
 
-def _estimate_hidden_dim(model_name: str) -> int:
-    """Rough hidden dimension from model name."""
-    name_lower = model_name.lower()
-    if "70b" in name_lower:
-        return 8192
-    if "40b" in name_lower or "34b" in name_lower or "33b" in name_lower:
-        return 6656
-    if "13b" in name_lower:
-        return 5120
-    if "7b" in name_lower or "8b" in name_lower:
-        return 4096
-    if "3b" in name_lower:
-        return 3072
-    if "1b" in name_lower:
-        return 2048
-    return 4096
+@dataclass(frozen=True)
+class ModelGeometry:
+    """Real dimensions of a causal LM, parsed from its HuggingFace config.json."""
+
+    model: str
+    config_path: Path
+    hidden_size: int
+    num_hidden_layers: int
+    num_attention_heads: int
+    num_key_value_heads: int
+    head_dim: int
+    intermediate_size: int
+    vocab_size: int
+    num_params: int
+    params_exact: bool  # True when summed from safetensors headers
+    native_dtype: str | None
+
+    def size_bytes(self, dtype: str = "float16") -> int:
+        """Parameter-count-derived size in bytes for a given target dtype."""
+        return int(self.num_params * _BYTES_PER_PARAM[dtype])
+
+    def kv_bytes_per_token(self, dtype: str = "float16") -> int:
+        """KV-cache bytes per token: 2 (K+V) x layers x kv_heads x head_dim."""
+        return int(
+            2
+            * self.num_hidden_layers
+            * self.num_key_value_heads
+            * self.head_dim
+            * _BYTES_PER_PARAM[dtype]
+        )
+
+    def describe(self) -> str:
+        params = (
+            f"{self.num_params:,} params "
+            f"({'exact' if self.params_exact else 'estimated from config'})"
+        )
+        return (
+            f"hidden={self.hidden_size}, layers={self.num_hidden_layers}, "
+            f"heads={self.num_attention_heads}, kv_heads={self.num_key_value_heads}, "
+            f"head_dim={self.head_dim}, {params}, "
+            f"checkpoint dtype={self.native_dtype or 'unknown'} "
+            f"[{self.config_path}]"
+        )
 
 
-def _estimate_num_kv_heads(model_name: str) -> int:
-    """Rough number of KV heads (GQA) from model name."""
-    name_lower = model_name.lower()
-    if "70b" in name_lower:
-        return 8
-    if "13b" in name_lower:
-        return 40
-    if "7b" in name_lower or "8b" in name_lower:
-        return 32
-    return 32
+def _hub_cache_dirs() -> list[Path]:
+    """Candidate HuggingFace hub-cache roots, in resolution order.
+
+    Covers the standard env-var overrides, the user cache, and repo-local
+    ``.hf_cache`` directories (found by walking ancestors of this file and of
+    the current directory, which also covers git worktrees of the repo).
+    """
+    dirs: list[Path] = []
+    env_hub = os.environ.get("HF_HUB_CACHE")
+    if env_hub:
+        dirs.append(Path(env_hub))
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        dirs.append(Path(hf_home) / "hub")
+    transformers_cache = os.environ.get("TRANSFORMERS_CACHE")
+    if transformers_cache:
+        dirs.append(Path(transformers_cache))
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        dirs.append(Path(xdg) / "huggingface" / "hub")
+    dirs.append(Path.home() / ".cache" / "huggingface" / "hub")
+
+    for start in (Path(__file__).resolve(), Path.cwd().resolve()):
+        for parent in (start, *start.parents):
+            dirs.append(parent / ".hf_cache" / "hub")
+            dirs.append(parent / ".hf_cache")
+
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for d in dirs:
+        key = str(d)
+        if key not in seen:
+            seen.add(key)
+            unique.append(d)
+    return unique
 
 
-def _estimate_head_dim(model_name: str) -> int:
-    """Rough head dimension from model name."""
-    hidden = _estimate_hidden_dim(model_name)
-    num_heads = _estimate_num_kv_heads(model_name)
-    # head_dim = hidden_dim / num_attention_heads, but we use kv_heads as proxy
-    # For most models head_dim is 128
-    return hidden // max(num_heads, 1)
+def _snapshot_config(repo_dir: Path) -> Path | None:
+    """Locate config.json inside an HF cache repo dir (models--org--name/)."""
+    ref = repo_dir / "refs" / "main"
+    try:
+        if ref.is_file():
+            commit = ref.read_text(encoding="utf-8").strip()
+            if commit:
+                cfg = repo_dir / "snapshots" / commit / "config.json"
+                if cfg.is_file():
+                    return cfg
+    except OSError:
+        pass
+    snaps = repo_dir / "snapshots"
+    if not snaps.is_dir():
+        return None
+    candidates = [c for c in snaps.glob("*/config.json") if c.is_file()]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda c: c.stat().st_mtime, reverse=True)
+    return candidates[0]
+
+
+def _find_model_config(model: str) -> Path | None:
+    """Resolve ``model`` to a real config.json path, or None.
+
+    Accepts a local config.json path, a local model directory, or a
+    HuggingFace model id whose snapshot is present in a local hub cache.
+    """
+    local = Path(model).expanduser()
+    if local.is_file() and local.suffix == ".json":
+        return local
+    if local.is_dir():
+        cfg = local / "config.json"
+        if cfg.is_file():
+            return cfg
+
+    repo = model.strip().strip("/\\")
+    if not repo:
+        return None
+    folder = "models--" + repo.replace("/", "--").replace("\\", "--")
+    for cache_dir in _hub_cache_dirs():
+        if not cache_dir.is_dir():
+            continue
+        repo_dir = cache_dir / folder
+        if not repo_dir.is_dir():
+            continue
+        cfg = _snapshot_config(repo_dir)
+        if cfg is not None:
+            return cfg
+    return None
+
+
+def _config_int(cfg: dict[str, Any], keys: tuple[str, ...]) -> int | None:
+    """First positive integer among ``keys`` (config key names vary by family)."""
+    for key in keys:
+        value = cfg.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) and value > 0:
+            return int(value)
+    return None
+
+
+def _safetensors_param_count(directory: Path) -> int | None:
+    """Exact parameter count from safetensors headers, or None.
+
+    Only the JSON headers are read — no tensor data — so this is cheap even
+    for multi-shard checkpoints. Dangling cache symlinks are skipped.
+    """
+    total = 0
+    found = False
+    for shard in sorted(directory.glob("*.safetensors")):
+        try:
+            with open(shard, "rb") as f:
+                header_len = int.from_bytes(f.read(8), "little")
+                if header_len <= 0 or header_len > 100 * 1024 * 1024:
+                    continue
+                header = json.loads(f.read(header_len))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(header, dict):
+            continue
+        found = True
+        for name, meta in header.items():
+            if name == "__metadata__" or not isinstance(meta, dict):
+                continue
+            shape = meta.get("shape") or []
+            count = 1
+            for dim in shape:
+                count *= int(dim)
+            total += count
+    return total if found else None
+
+
+def _estimate_params_from_config(
+    cfg: dict[str, Any],
+    *,
+    hidden_size: int,
+    num_hidden_layers: int,
+    num_attention_heads: int,
+    num_key_value_heads: int,
+    head_dim: int,
+    intermediate_size: int,
+    vocab_size: int,
+) -> int:
+    """Parameter count derived from the architecture formula.
+
+    Used only when the checkpoint has no safetensors headers to sum (e.g. a
+    PyTorch pickle checkpoint). Validated against gpt2 (124M) and
+    SmolLM-135M (134.5M) — both match their shipped weights.
+    """
+    model_type = str(cfg.get("model_type") or "").lower()
+    tie = cfg.get("tie_word_embeddings")
+    if tie is None:
+        tie = model_type in _TIED_EMBEDDING_DEFAULT
+
+    embedding_params = vocab_size * hidden_size * (1 if tie else 2)
+    max_positions = _config_int(cfg, ("max_position_embeddings", "n_positions")) or 0
+    if model_type in _ABSOLUTE_POSITION_MODEL_TYPES:
+        # Learned absolute position embeddings (gpt2 / gpt-neo style).
+        embedding_params += max_positions * hidden_size
+    attn_params = (
+        2 * hidden_size * num_attention_heads * head_dim
+        + 2 * hidden_size * num_key_value_heads * head_dim
+    )
+    mlp_params = (3 if model_type not in _NON_GATED_MODEL_TYPES else 2) * (
+        hidden_size * intermediate_size
+    )
+    per_layer = attn_params + mlp_params + 2 * hidden_size  # + 2 norms
+    return embedding_params + num_hidden_layers * per_layer
+
+
+def resolve_model_geometry(model: str) -> ModelGeometry:
+    """Resolve real model geometry from config.json in the local HF cache.
+
+    Raises:
+        ModelGeometryError: if the model cannot be resolved (not cached, no
+            local path) or its config lacks the required dimensions. Callers
+            must surface this and exit nonzero — never print guessed numbers.
+    """
+    config_path = _find_model_config(model)
+    if config_path is None:
+        raise ModelGeometryError(
+            f"Cannot resolve model geometry for '{model}': no config.json found "
+            "in the local HuggingFace cache. Refusing to invent model dimensions. "
+            "Cache the model first (e.g. `distllm model load`), pass a local "
+            "model directory or config.json path via --model, or inspect it with "
+            "`distllm model info`."
+        )
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ModelGeometryError(
+            f"Cannot read model config at {config_path}: {exc}"
+        ) from exc
+    if not isinstance(cfg, dict):
+        raise ModelGeometryError(
+            f"Invalid config.json at {config_path}: expected a JSON object"
+        )
+
+    hidden_size = _config_int(cfg, ("hidden_size", "n_embd", "d_model"))
+    num_hidden_layers = _config_int(
+        cfg, ("num_hidden_layers", "n_layer", "num_layers")
+    )
+    num_attention_heads = _config_int(
+        cfg, ("num_attention_heads", "n_head", "num_heads")
+    )
+    if hidden_size is None or num_hidden_layers is None or num_attention_heads is None:
+        raise ModelGeometryError(
+            f"config.json at {config_path} is missing the dimensions needed for "
+            f"tuning (hidden_size={hidden_size}, "
+            f"num_hidden_layers={num_hidden_layers}, "
+            f"num_attention_heads={num_attention_heads})."
+        )
+    head_dim = _config_int(cfg, ("head_dim",)) or hidden_size // num_attention_heads
+    num_key_value_heads = (
+        _config_int(cfg, ("num_key_value_heads", "n_kv_heads")) or num_attention_heads
+    )
+    intermediate_size = (
+        _config_int(cfg, ("intermediate_size", "n_inner", "ffn_dim"))
+        or 4 * hidden_size
+    )
+    vocab_size = _config_int(cfg, ("vocab_size", "padded_vocab_size")) or 0
+
+    exact = _safetensors_param_count(config_path.parent)
+    if exact is not None:
+        num_params, params_exact = exact, True
+    else:
+        num_params = _estimate_params_from_config(
+            cfg,
+            hidden_size=hidden_size,
+            num_hidden_layers=num_hidden_layers,
+            num_attention_heads=num_attention_heads,
+            num_key_value_heads=num_key_value_heads,
+            head_dim=head_dim,
+            intermediate_size=intermediate_size,
+            vocab_size=vocab_size,
+        )
+        params_exact = False
+
+    native_dtype = cfg.get("torch_dtype") or cfg.get("dtype")
+    if isinstance(native_dtype, dict):  # transformers v5-style {"dtype": "..."}
+        native_dtype = native_dtype.get("dtype")
+    if not isinstance(native_dtype, str):
+        native_dtype = None
+
+    return ModelGeometry(
+        model=model,
+        config_path=config_path,
+        hidden_size=hidden_size,
+        num_hidden_layers=num_hidden_layers,
+        num_attention_heads=num_attention_heads,
+        num_key_value_heads=num_key_value_heads,
+        head_dim=head_dim,
+        intermediate_size=intermediate_size,
+        vocab_size=vocab_size,
+        num_params=num_params,
+        params_exact=params_exact,
+        native_dtype=native_dtype,
+    )
+
+
+def _geometry_or_exit(model: str, console: Console) -> ModelGeometry:
+    """Resolve geometry for a tune command, failing loudly if unresolvable."""
+    try:
+        return resolve_model_geometry(model)
+    except ModelGeometryError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise SystemExit(1) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +384,10 @@ def run_tune_quantize(
     console: Console,
 ) -> None:
     """Run Adaptive Precision Optimizer to select optimal quantization per device."""
+    # Fail before profiling hardware or printing anything if the model
+    # cannot be resolved — tuned advice must come from real geometry.
+    geometry = _geometry_or_exit(model, console)
+
     try:
         from distllm.dist.partition.quant_report import ReportGenerator
         from distllm.dist.partition.quantization_tuner import (
@@ -155,13 +424,17 @@ def run_tune_quantize(
             console.print("[red]No GPUs found. Cannot generate quantization plan.[/red]")
             raise SystemExit(1)
 
-        model_size_bytes = _estimate_model_size(model)
-        num_layers = _estimate_num_layers(model)
+        model_size_bytes = geometry.size_bytes("float16")
+        num_layers = geometry.num_hidden_layers
 
         console.print(f"\n[bold]Model:[/bold] {model}")
-        console.print(f"[bold]Size:[/bold] {model_size_bytes / (1024**3):.1f} GB (fp16)")
+        console.print(f"[dim]Geometry: {geometry.describe()}[/dim]")
+        console.print(f"[bold]Size:[/bold] {model_size_bytes / (1024**3):.2f} GB (fp16)")
         console.print(f"[bold]Layers:[/bold] {num_layers}")
-        console.print(f"[bold]Nodes:[/bold] {len(node_infos)}")
+        console.print(
+            f"[bold]Nodes:[/bold] {nodes} "
+            f"[dim]({len(node_infos)} local GPU(s) profiled)[/dim]"
+        )
         console.print()
 
         tuner = QuantizationAutoTuner(
@@ -215,27 +488,43 @@ def run_tune_batch(
     Sends a series of requests at increasing concurrency levels to measure
     throughput and latency, then selects the configuration that stays within
     the target latency while maximising throughput.
+
+    ``batch`` probes a *served* model, which need not be cached locally, so
+    unlike ``cache``/``quantize`` an unresolvable model is not fatal: the
+    measured latency/throughput data is real on its own. Model-derived
+    estimates (theoretical roofline, max_tokens_per_batch) are only emitted
+    when the model's real config.json can be resolved — otherwise they are
+    omitted rather than guessed.
     """
     import httpx
 
-    model_size_bytes = _estimate_model_size(model)
-    # Bytes per token during decode (all params loaded once per token)
-    bytes_per_token = model_size_bytes
-    # Assume INT4 quantization halves memory footprint
-    quant_factor = 0.5
-    effective_bytes = int(bytes_per_token * quant_factor)
+    try:
+        geometry: ModelGeometry | None = resolve_model_geometry(model)
+    except ModelGeometryError as exc:
+        geometry = None
+        console.print(f"[yellow]Note:[/yellow] {exc}")
+        console.print(
+            "[dim]Model-derived estimates are omitted; measured latencies "
+            "below are real.[/dim]"
+        )
 
-    # Roofline: memory-bandwidth limited decode throughput per GPU
-    # Use a conservative 1.5 TB/s for modern data-centre GPUs
-    mem_bandwidth_bytes_per_sec = 1_500 * 1024**3
-    max_tps_per_gpu = mem_bandwidth_bytes_per_sec / max(effective_bytes, 1)
-    theoretical_max_tps = max_tps_per_gpu * gpu_count
+    effective_bytes = (
+        int(geometry.size_bytes("float16") * 0.5) if geometry is not None else None
+    )
 
     console.print("\n[bold]Batch Size Optimizer[/bold]")
     console.print(f"  Model: {model}")
+    if geometry is not None:
+        console.print(f"  Geometry: {geometry.describe()}")
     console.print(f"  GPUs: {gpu_count}")
     console.print(f"  Target latency: {target_latency_ms:.0f} ms")
-    console.print(f"  Theoretical max throughput: ~{theoretical_max_tps:.1f} tok/s")
+    if effective_bytes is not None:
+        # Roofline: memory-bandwidth limited decode throughput per GPU
+        # Use a conservative 1.5 TB/s for modern data-centre GPUs
+        mem_bandwidth_bytes_per_sec = 1_500 * 1024**3
+        max_tps_per_gpu = mem_bandwidth_bytes_per_sec / max(effective_bytes, 1)
+        theoretical_max_tps = max_tps_per_gpu * gpu_count
+        console.print(f"  Theoretical max throughput: ~{theoretical_max_tps:.1f} tok/s")
     console.print()
 
     # Probe batch sizes: 1, 2, 4, 8, ... up to max_batch
@@ -323,26 +612,46 @@ def run_tune_batch(
         # Fall back to lowest-latency result that has a real sample
         best = min(valid, key=lambda r: r["avg_latency_ms"])
 
-    # Estimate max_tokens_per_batch (prompt + generation budget)
-    hidden_dim = _estimate_hidden_dim(model)
-    num_layers = _estimate_num_layers(model)
-    # Each token in the KV cache costs ~2 * hidden_dim * 2 bytes (fp16 k+v)
-    kv_bytes_per_token_per_layer = 2 * hidden_dim * 2
-    # Use 80% of remaining VRAM for KV cache after model weights
-    vram_per_gpu_bytes = 24 * 1024**3  # assume 24 GB usable
-    model_mem = effective_bytes
-    remaining = max(vram_per_gpu_bytes - model_mem, 0)
-    max_tokens_from_mem = remaining // max(kv_bytes_per_token_per_layer * num_layers, 1)
+    # Estimate max_tokens_per_batch (prompt + generation budget). Without
+    # real geometry, the memory-derived cap is unknown — report None rather
+    # than a number derived from a guessed model shape.
+    if geometry is not None and effective_bytes is not None:
+        kv_bytes_per_token_per_layer = geometry.kv_bytes_per_token("float16") // max(
+            geometry.num_hidden_layers, 1
+        )
+        # Use 80% of remaining VRAM for KV cache after model weights
+        vram_per_gpu_bytes = 24 * 1024**3  # assume 24 GB usable
+        remaining = max(vram_per_gpu_bytes - effective_bytes, 0)
+        max_tokens_from_mem = remaining // max(
+            kv_bytes_per_token_per_layer * geometry.num_hidden_layers, 1
+        )
+        recommended_max_tokens: int | None = int(
+            min(max_tokens_from_mem, max_tokens)
+        )
+    else:
+        recommended_max_tokens = None
 
     optimal_bs = best.get("batch_size", 1)
-    recommended_max_tokens = min(max_tokens_from_mem, max_tokens)
 
     result_data: dict[str, Any] = {
         "model": model,
+        "model_geometry": (
+            {
+                "config_path": str(geometry.config_path),
+                "hidden_size": geometry.hidden_size,
+                "num_hidden_layers": geometry.num_hidden_layers,
+                "num_key_value_heads": geometry.num_key_value_heads,
+                "head_dim": geometry.head_dim,
+                "num_params": geometry.num_params,
+                "params_exact": geometry.params_exact,
+            }
+            if geometry is not None
+            else None
+        ),
         "gpu_count": gpu_count,
         "target_latency_ms": target_latency_ms,
         "optimal_batch_size": optimal_bs,
-        "recommended_max_tokens_per_batch": int(recommended_max_tokens),
+        "recommended_max_tokens_per_batch": recommended_max_tokens,
         "expected_throughput_tok_s": best.get("throughput_tok_s"),
         "expected_latency_ms": best.get("avg_latency_ms"),
         "probe_results": results,
@@ -354,7 +663,10 @@ def run_tune_batch(
     table.add_column("Setting", style="cyan")
     table.add_column("Value", style="green")
     table.add_row("Optimal batch_size", str(optimal_bs))
-    table.add_row("max_tokens_per_batch", str(int(recommended_max_tokens)))
+    table.add_row(
+        "max_tokens_per_batch",
+        str(recommended_max_tokens) if recommended_max_tokens is not None else "unknown",
+    )
     table.add_row("Expected throughput", f"{best.get('throughput_tok_s', 0):.1f} tok/s")
     table.add_row("Expected latency", f"{best.get('avg_latency_ms', 0):.0f} ms")
     console.print(table)
@@ -386,22 +698,22 @@ def run_tune_cache(
 
     Determines how many cache blocks can fit in GPU memory after accounting
     for model weights, and recommends block count, cache size, and
-    quantization settings.
+    quantization settings. All model dimensions come from the model's real
+    config.json; an unresolvable model is a hard error.
+
+    A model name containing ``llama-70b`` previously changed the printed
+    numbers and every other name — real, nonexistent, or nonsense — printed
+    the same hardcoded 7B guess. That is gone: no config, no output.
     """
-    model_size_bytes = _estimate_model_size(model)
-    num_layers = _estimate_num_layers(model)
-    hidden_dim = _estimate_hidden_dim(model)
-    num_kv_heads = _estimate_num_kv_heads(model)
-    head_dim = _estimate_head_dim(model)
+    geometry = _geometry_or_exit(model, console)
 
     gpu_memory_bytes = int(gpu_memory_gb * 1024**3)
 
-    # Model weight memory (assume INT4 quantization for sizing)
-    weight_bytes = model_size_bytes // 4  # INT4 = 4x compression from fp16
+    # Model weight memory in INT4 (the command's documented sizing mode).
+    weight_bytes = geometry.size_bytes("int4")
 
-    # KV cache bytes per token per layer: 2 (key+value) * num_kv_heads * head_dim * 2 (fp16)
-    kv_per_token_per_layer = 2 * num_kv_heads * head_dim * 2
-    kv_per_token_total = kv_per_token_per_layer * num_layers
+    # KV cache bytes per token (fp16): 2 (key+value) * layers * kv_heads * head_dim * 2
+    kv_per_token_total = geometry.kv_bytes_per_token("float16")
 
     # With INT8 KV cache quantization (2x savings)
     kv_per_token_int8 = kv_per_token_total // 2
@@ -447,6 +759,16 @@ def run_tune_cache(
 
     result_data: dict[str, Any] = {
         "model": model,
+        "model_geometry": {
+            "config_path": str(geometry.config_path),
+            "hidden_size": geometry.hidden_size,
+            "num_hidden_layers": geometry.num_hidden_layers,
+            "num_attention_heads": geometry.num_attention_heads,
+            "num_key_value_heads": geometry.num_key_value_heads,
+            "head_dim": geometry.head_dim,
+            "num_params": geometry.num_params,
+            "params_exact": geometry.params_exact,
+        },
         "gpu_memory_gb": gpu_memory_gb,
         "concurrency": concurrency,
         "model_weights_int4_gb": round(weight_bytes / 1024**3, 2),
@@ -482,13 +804,19 @@ def run_tune_cache(
     # Display
     console.print("\n[bold]Cache Sizing Calculator[/bold]")
     console.print(f"  Model: {model}")
+    console.print(f"  Geometry: {geometry.describe()}")
     console.print(f"  GPU memory: {gpu_memory_gb:.0f} GB")
     console.print(f"  Concurrency: {concurrency}")
     console.print()
 
     console.print("[bold]Memory Budget[/bold]")
-    console.print(f"  Model weights (INT4): {weight_bytes / 1024**3:.1f} GB")
-    console.print(f"  Available for cache:  {available_bytes / 1024**3:.1f} GB")
+    console.print(f"  Model weights (INT4): {weight_bytes / 1024**3:.2f} GB")
+    console.print(f"  Available for cache:  {available_bytes / 1024**3:.2f} GB")
+    console.print(
+        f"  KV cache/token (fp16): {kv_per_token_total:,} B "
+        f"({geometry.num_hidden_layers} layers x {geometry.num_key_value_heads} "
+        f"kv_heads x {geometry.head_dim} head_dim)"
+    )
     console.print()
 
     table = Table(title="KV Cache Token Capacity")

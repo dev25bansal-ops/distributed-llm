@@ -31,4 +31,28 @@ def _reset_middleware_state():
     _breaker._half_open_calls = 0
     _breaker._recent_results.clear()
 
+    # Reset the rate limiters. Their attempt windows are process-global and
+    # accumulate across tests; without this, a long session trips 429s partway
+    # through and every later test that expects 200/422/401 instead gets 429
+    # (209 spurious failures in a full tests/api run).
+    try:
+        from distllm.api import middleware as _mw
+        for limiter in (
+            getattr(_mw, "_rate_limiter", None),
+            getattr(_mw, "_request_rate_limiter", None),
+        ):
+            if limiter is not None and hasattr(limiter, "reset"):
+                limiter.reset()
+    except Exception:
+        pass
+
+    # Reset the per-tenant quota meter. Its rate-limit window (60/min) is
+    # process-global; a full tests/api session exceeds it partway through and
+    # every later request gets 429 instead of the expected 200/422.
+    try:
+        from distllm.api.quota_middleware import reset_usage_meter
+        reset_usage_meter()
+    except Exception:
+        pass
+
     yield

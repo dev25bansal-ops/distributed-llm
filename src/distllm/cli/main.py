@@ -1238,8 +1238,16 @@ def benchmark_run(
 ):
     """Run benchmarks against the API server."""
     if json_output:
-        from distllm.cli.benchmark import run_benchmark_json
-        result = run_benchmark_json(
+        import json as _json
+        import sys as _sys
+
+        from distllm.cli.benchmark import run_benchmark_json_result
+
+        # Result and success flag together: a dead server used to print
+        # "No successful benchmarks" and exit 0, so a CI job recorded a
+        # passing benchmark with zero data. Diagnostics go to stderr; the
+        # JSON document is the only thing on stdout.
+        data, ok = run_benchmark_json_result(
             model=model,
             host=host,
             port=port,
@@ -1247,7 +1255,12 @@ def benchmark_run(
             max_tokens=max_tokens,
             local=local,
         )
-        console.print(result)
+        # write() rather than console.print(): Rich wraps long lines at the
+        # terminal width, which turned the document into invalid JSON.
+        _sys.stdout.write(_json.dumps(data, indent=2) + "\n")
+        _sys.stdout.flush()
+        if not ok:
+            raise typer.Exit(2)
     else:
         from distllm.cli.benchmark import run_benchmark
         run_benchmark(
@@ -1429,9 +1442,15 @@ cache_app = typer.Typer(help="Inspect and manage the local KV cache")
 @cache_app.command("inspect")
 def cache_inspect(
     token_hash: str = typer.Argument(..., help="Prefix-hash (token hash) to look up"),
+    host: str = typer.Option("localhost", "--host", help="API server host"),
+    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
     json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON instead of tables"),
 ):
-    """Look up a token_hash in the local KV cache and report its metadata.
+    """Look up a token_hash in the running server's KV cache and report its metadata.
+
+    Queries ``GET /v1/cache/inspect/{token_hash}`` on the server at
+    ``--host``/``--port``, falling back to in-process caches (coordinator /
+    registered managers) when the server has no such entry or is not running.
 
     Returns ``model_id``, ``layer_index``, ``sequence_id``, ``block_count``,
     and ``last_access_ts``.  Useful for diagnosing cache hit rates or
@@ -1439,7 +1458,7 @@ def cache_inspect(
     """
     from distllm.cli.cache import print_cache_inspect, run_cache_inspect
 
-    entry = run_cache_inspect(token_hash)
+    entry = run_cache_inspect(token_hash, host=host, port=port)
     if json_output:
         import json as _json
 

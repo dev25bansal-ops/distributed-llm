@@ -37,6 +37,99 @@ from typing import Any
 
 import httpx
 
+from distllm.cli.http_client import resolve_api_key
+
+# The admin routes every full autopsy depends on. When all of these come back
+# 401 the report is empty of real data, so the run must not be reported as a
+# success (a zip full of {"code": 401} bodies used to print "Health: healthy"
+# and exit 0).
+_AUTH_CORE_SECTIONS = ("nodes", "scheduler", "cache", "recent_requests")
+
+
+def _looks_like_auth_failure(value: Any) -> bool:
+    """True if a collected section is an auth-error envelope, not data.
+
+    The API's error path is ``{"error": {"message": "Unauthorized: invalid API
+    key", "code": "401"}}`` (``code`` is a string on the standard path, an int
+    on some routes); the debug routes raise FastAPI's ``{"detail": "Invalid
+    admin key"}``. Only the envelope is inspected -- NOT arbitrary nested
+    payloads -- because ``/v1/debug/recent`` legitimately lists past requests
+    that themselves returned 401, and those must not flag the whole report.
+    """
+    if not isinstance(value, dict):
+        return False
+
+    objects = [value]
+    err = value.get("error")
+    if isinstance(err, dict):
+        objects.append(err)
+    detail = value.get("detail")
+    if isinstance(detail, dict):
+        objects.append(detail)
+
+    for obj in objects:
+        code = obj.get("code")
+        if code == 401 or str(code) == "401":
+            return True
+        message = obj.get("message") or obj.get("detail") or ""
+        if isinstance(message, str):
+            lowered = message.lower()
+            if "unauthorized" in lowered:
+                return True
+            # api/routes/debug.py raises HTTPException(401, "Invalid admin key")
+            # / "Missing authorization" -- 401s without the word "unauthorized".
+            if obj is value and lowered in ("invalid admin key", "missing authorization"):
+                return True
+    return False
+
+
+def _finish_report(
+    data: dict,
+    output_path: str,
+    rejected_sections: set[str],
+) -> str:
+    """Write the report, surface auth failures, and fail hard when total.
+
+    A 401 from one admin route still leaves a partially useful report, so it
+    only produces a warning; when every core admin section was rejected the
+    report contains nothing diagnostic and the command exits non-zero.
+    """
+    failed: list[str] = []
+    for section in ("health", "metrics", *_AUTH_CORE_SECTIONS):
+        if section not in data:
+            continue
+        if section in rejected_sections or _looks_like_auth_failure(data.get(section)):
+            failed.append(section)
+    if failed:
+        data["auth_failures"] = failed
+
+    path = _write_report(data, output_path)
+
+    if failed:
+        print(
+            f"WARNING: {len(failed)} admin section(s) were rejected with 401 "
+            f"Unauthorized: {', '.join(failed)}",
+            file=sys.stderr,
+        )
+        print(
+            "The report is incomplete: those sections contain only the auth error. "
+            "autopsy authenticates with resolve_api_key() -- set API_KEY or "
+            "DISTLLM_API_KEY, or run from a directory containing .distllm/api_key.",
+            file=sys.stderr,
+        )
+        core_present = [s for s in _AUTH_CORE_SECTIONS if s in data]
+        all_core_rejected = bool(core_present) and all(s in failed for s in core_present)
+        quick_health_rejected = bool(data.get("quick")) and "health" in failed
+        if all_core_rejected or quick_health_rejected:
+            print(
+                "Error: the coordinator rejected this CLI's API key; the report "
+                "contains no usable cluster data.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+    return path
+
 
 def collect_autopsy(
     coordinator_host: str = "localhost",
@@ -73,20 +166,36 @@ def collect_autopsy(
 
     base_url = f"http://{coordinator_host}:{coordinator_port}"
 
+    # Every other CLI command authenticates through the shared resolver; the
+    # autopsy fetches admin routes (/api/cluster/nodes, /v1/scheduler/stats,
+    # /api/metrics/cache, /v1/debug/recent) and used to send no key at all, so
+    # a report against a running cluster was a zip full of 401s.
+    api_key = resolve_api_key()
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    rejected_sections: set[str] = set()
+
+    def _fetch_json(section: str, url: str) -> Any:
+        """GET *url* as JSON; record and survive failures like before."""
+        try:
+            resp = httpx.get(url, timeout=5, headers=headers)
+            if resp.status_code == 401:
+                rejected_sections.add(section)
+            return resp.json()
+        except Exception as e:
+            # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
+            return {"error": str(e)}
+
     # 1. Health check
-    try:
-        resp = httpx.get(f"{base_url}/health", timeout=5)
-        data["health"] = resp.json()
-    except Exception as e:
-        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
-        data["health"] = {"error": str(e)}
+    data["health"] = _fetch_json("health", f"{base_url}/health")
 
     if quick:
-        return _write_report(data, output_path)
+        return _finish_report(data, output_path, rejected_sections)
 
     # 2. Metrics
     try:
-        resp = httpx.get(f"{base_url}/metrics", timeout=5)
+        resp = httpx.get(f"{base_url}/metrics", timeout=5, headers=headers)
+        if resp.status_code == 401:
+            rejected_sections.add("metrics")
         data["metrics"] = resp.text[:100000]
     except Exception as e:
         # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
@@ -97,49 +206,31 @@ def collect_autopsy(
     #    then silently dropped)
     if nodes:
         data["requested_nodes"] = list(nodes)
-    try:
-        resp = httpx.get(f"{base_url}/api/cluster/nodes", timeout=5)
-        node_data = resp.json()
-        if nodes:
-            node_list = node_data.get("nodes") if isinstance(node_data, dict) else node_data
-            if isinstance(node_list, list):
-                wanted = set(nodes)
-                filtered = [
-                    n for n in node_list
-                    if isinstance(n, dict) and str(n.get("node_id")) in wanted
-                ]
-                if isinstance(node_data, dict):
-                    node_data = {**node_data, "nodes": filtered}
-                else:
-                    node_data = filtered
-        data["nodes"] = node_data
-    except Exception as e:
-        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
-        data["nodes"] = {"error": str(e)}
+    node_data = _fetch_json("nodes", f"{base_url}/api/cluster/nodes")
+    if nodes:
+        node_list = node_data.get("nodes") if isinstance(node_data, dict) else node_data
+        if isinstance(node_list, list):
+            wanted = set(nodes)
+            filtered = [
+                n for n in node_list
+                if isinstance(n, dict) and str(n.get("node_id")) in wanted
+            ]
+            if isinstance(node_data, dict):
+                node_data = {**node_data, "nodes": filtered}
+            else:
+                node_data = filtered
+    data["nodes"] = node_data
 
     # 4. Scheduler stats
-    try:
-        resp = httpx.get(f"{base_url}/v1/scheduler/stats", timeout=5)
-        data["scheduler"] = resp.json()
-    except Exception as e:
-        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
-        data["scheduler"] = {"error": str(e)}
+    data["scheduler"] = _fetch_json("scheduler", f"{base_url}/v1/scheduler/stats")
 
     # 5. KV cache stats
-    try:
-        resp = httpx.get(f"{base_url}/api/metrics/cache", timeout=5)
-        data["cache"] = resp.json()
-    except Exception as e:
-        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
-        data["cache"] = {"error": str(e)}
+    data["cache"] = _fetch_json("cache", f"{base_url}/api/metrics/cache")
 
     # 6. Recent errors
-    try:
-        resp = httpx.get(f"{base_url}/v1/debug/recent?limit=50", timeout=5)
-        data["recent_requests"] = resp.json()
-    except Exception as e:
-        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
-        data["recent_requests"] = {"error": str(e)}
+    data["recent_requests"] = _fetch_json(
+        "recent_requests", f"{base_url}/v1/debug/recent?limit=50"
+    )
 
     # 7. Configuration files
     config_files = [
@@ -230,7 +321,7 @@ def collect_autopsy(
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
-    return _write_report(data, output_path)
+    return _finish_report(data, output_path, rejected_sections)
 
 
 def _write_report(data: dict, output_path: str) -> str:
@@ -248,7 +339,19 @@ def _write_report(data: dict, output_path: str) -> str:
                 zf.writestr(f"config/{os.path.basename(path)}", content)
 
     print(f"Autopsy report saved to {output_path}")
-    print(f"  Health: {data.get('health', {}).get('status', 'unknown')}")
+    health = data.get("health", {})
+    if _looks_like_auth_failure(health):
+        print("  Health: unknown (health endpoint rejected the request with 401)")
+    elif data.get("auth_failures"):
+        # A status from a partial report must not be read as "everything is
+        # fine" -- the admin sections that would confirm it were rejected.
+        print(
+            "  Health: not verified (admin route(s) rejected the API key; "
+            "report is incomplete)"
+        )
+    else:
+        status = health.get("status", "unknown") if isinstance(health, dict) else "unknown"
+        print(f"  Health: {status}")
     nodes_data = data.get("nodes", {})
     if isinstance(nodes_data, dict):
         node_list = nodes_data.get("nodes", [])

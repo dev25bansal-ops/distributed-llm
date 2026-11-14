@@ -364,11 +364,63 @@ class WorkerNode:
         if self.partitioner is None:
             raise RuntimeError("Model not loaded. Call load_model() before starting the node.")
 
-        if input_ids is not None and self.partitioner.embed_input is not None:
+        # Entry-role input contract.  The entry node (layers starting at 0)
+        # owns the embedding layer and expects token IDs; every other node
+        # expects float hidden states.  Two failure modes are handled here:
+        #   1. Older coordinators serialized the entry hop's token IDs into
+        #      the `hidden_states` proto field.  Feeding those integer IDs
+        #      straight into layer 0 crashed with
+        #      "The size of tensor a (576) must match the size of tensor b
+        #      (4) at non-singleton dimension 1" (RMSNorm weight (hidden,)
+        #      vs IDs (1, seq_len)).  On a node with an embedding layer we
+        #      recover by treating integer input as token IDs.
+        #   2. Token IDs arriving at a node without an embedding layer can
+        #      never be processed; fail with a clear message instead of an
+        #      obscure tensor-shape error.
+        has_embedding = getattr(self.partitioner, "embed_tokens", None) is not None
+        if input_ids is not None and hidden_states is not None:
+            logger.warning(
+                f"[{self.node_id}] ForwardPass carried both input_ids and "
+                f"hidden_states — using input_ids and ignoring hidden_states"
+            )
+            hidden_states = None
+        if input_ids is None and hidden_states is not None \
+                and not hidden_states.is_floating_point():
+            if has_embedding:
+                logger.warning(
+                    f"[{self.node_id}] ForwardPass sent integer tensor via "
+                    f"hidden_states (legacy protocol) — treating it as input_ids"
+                )
+                input_ids = hidden_states.to(torch.long)
+                hidden_states = None
+            else:
+                raise RuntimeError(
+                    f"[{self.node_id}] ForwardPass sent token IDs to a node "
+                    f"without an embedding layer (layers {self.start_layer}-"
+                    f"{self.end_layer}), but received a "
+                    f"{hidden_states.dtype} tensor. The pipeline entry node "
+                    f"must embed; send float hidden states to this node."
+                )
+
+        if input_ids is not None:
+            if not has_embedding:
+                raise RuntimeError(
+                    f"[{self.node_id}] ForwardPass sent input_ids to a node "
+                    f"without an embedding layer (layers {self.start_layer}-"
+                    f"{self.end_layer}). The pipeline entry node "
+                    f"(layers starting at 0) must run the embedding."
+                )
+            if input_ids.dim() == 1:
+                input_ids = input_ids.unsqueeze(0)
             position_offset = 0
             if past_key_values and len(past_key_values) > 0:
                 position_offset = past_key_values[0][0].shape[-2]
             hidden_states = self.partitioner.embed_input(input_ids, position_offset=position_offset)
+        elif hidden_states is None:
+            raise RuntimeError(
+                f"[{self.node_id}] ForwardPass carried neither input_ids nor "
+                f"hidden_states — nothing to forward."
+            )
 
         result = self.partitioner.forward(
             hidden_states,
@@ -536,6 +588,21 @@ class WorkerNode:
         """
         import socket
 
+        def _is_bad(ip: str) -> bool:
+            # Loopback and link-local (169.254.x APIPA) addresses are not
+            # dialable from another host: advertising one makes the
+            # coordinator probe a dead address (a Windows laptop fell back to
+            # its 169.254 link-local address and the worker read unhealthy
+            # even though it served on 127.0.0.1).
+            return (not ip) or ip.startswith("127.") or ip.startswith("169.254.")
+
+        # When the coordinator is on this same machine (localhost/loopback),
+        # the worker should advertise loopback — that IS reachable to it — and
+        # must not leak a link-local address the route probe may pick.
+        coord_host = (self.coordinator_host or "").strip().lower()
+        if coord_host in ("localhost", "127.0.0.1", "::1", ""):
+            return "127.0.0.1"
+
         # UDP connect() sends nothing; it only asks the routing table which
         # source address would reach the coordinator.
         try:
@@ -543,7 +610,7 @@ class WorkerNode:
             try:
                 probe.connect((self.coordinator_host, 9))
                 ip = probe.getsockname()[0]
-                if ip and not ip.startswith("127."):
+                if not _is_bad(ip):
                     return ip
             finally:
                 probe.close()
@@ -552,7 +619,7 @@ class WorkerNode:
 
         try:
             ip = socket.gethostbyname(socket.gethostname())
-            if ip and not ip.startswith("127."):
+            if not _is_bad(ip):
                 return ip
         except OSError:
             pass

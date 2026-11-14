@@ -6,10 +6,12 @@ on the ``benchmark`` group.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import typer
 from rich.console import Console
@@ -18,6 +20,35 @@ from rich.table import Table
 from distllm.cli.client import DistLLMClient
 
 console = Console()
+
+
+def _url_targets_local_network(url: str) -> bool:
+    """True when *url* points at loopback or a private/link-local network.
+
+    Mirrors the coordinator's server-side SSRF classification
+    (``distllm.api.routes.eval._is_safe_coordinator_url``) so the CLI can
+    recognise URLs that belong to the operator's own machine or LAN.  Plain
+    hostnames return False: they are not statically classifiable and the
+    server-side guard is the authority for them.
+    """
+    if not url:
+        return False
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return bool(
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast
+    )
 
 
 def eval_run(
@@ -95,18 +126,33 @@ def eval_run(
     console.print(f"Temperature:   {temperature}")
     if "arena" in benchmark_list and model_b:
         console.print(f"Model B:       {model_b}")
+    if _url_targets_local_network(coordinator_url):
+        console.print(
+            "[dim]Note: local coordinator URL — the server will evaluate "
+            "using its own coordinator instance.[/dim]"
+        )
     console.print()
 
-    # Build the request payload
+    # Build the request payload.
+    #
+    # The API's ``coordinator_url`` field tells the SERVER where to fetch the
+    # model from, and is guarded by server-side SSRF protection.  The operator's
+    # own coordinator (local machine / LAN) is reached through the client
+    # below, not fetched server-side: when the URL targets a local network the
+    # server already runs the coordinator itself, so we omit the field and let
+    # the API use its local coordinator (its documented empty-value behavior).
+    # Remote URLs are forwarded unchanged and stay subject to the server guard.
+    server_fetch_url = "" if _url_targets_local_network(coordinator_url) else coordinator_url
+    server_fetch_url_b = "" if _url_targets_local_network(url_b) else url_b
     payload = {
         "model_id": model,
         "benchmarks": benchmark_list,
-        "coordinator_url": coordinator_url,
+        "coordinator_url": server_fetch_url,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "num_samples": num_samples,
         "model_b": model_b,
-        "coordinator_url_b": url_b,
+        "coordinator_url_b": server_fetch_url_b,
     }
 
     try:

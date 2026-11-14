@@ -139,6 +139,18 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
                 except Exception:
                     # CQ-08: skip this item and continue with the rest (partial results are acceptable).
                     continue
+            # Both roster routes are admin-gated: without an admin key they
+            # 401 and `nodes` stays empty, which made a healthy 2-node cluster
+            # read as DEGRADED (exit 2). /health already embeds the same roster
+            # for any authenticated caller — use it when the admin routes fail.
+            if not nodes and isinstance(health, dict):
+                embedded = health.get("node_health")
+                if isinstance(embedded, dict):
+                    roster = embedded.get("nodes")
+                    if isinstance(roster, dict):
+                        nodes = list(roster.values())
+                    elif isinstance(roster, list):
+                        nodes = roster
 
             # /v1/models — model count
             models: list[dict[str, Any]] = []

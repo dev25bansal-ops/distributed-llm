@@ -1,65 +1,170 @@
 """CLI command: distllm cache inspect <token_hash>.
 
-Looks up a token_hash in the local KV cache and reports its metadata.
+Looks up a token_hash in the running server's KV cache (and, as a fallback,
+in any cache reachable from this process) and reports its metadata.
 
 A token_hash is the prefix-hash stored by the KVCacheManager.  Operators
 use this to debug cache hit rates, evict polluted entries, or verify
 that a specific prompt-prefix is being cached across the cluster.
+
+Lookup order:
+
+1. ``GET /v1/cache/inspect/{token_hash}`` on the live server (the only
+   strategy that can see a *separate, running* server's caches — the old
+   implementation only consulted in-process state, which is always empty
+   in a CLI process).
+2. The active ``g.coordinator`` when running in-process.
+3. The process-wide ``_MANAGER_REGISTRY`` of ``KVCacheManager`` instances
+   registered via :func:`register_cache_manager` (single-process usage).
 """
 
 from __future__ import annotations
 
-import os
+import sys
 from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from distllm.cli.http_client import client_for
+
+# Short probe timeout: the server lookup is advisory. If nothing answers
+# within this many seconds we fall back to the in-process strategies
+# instead of stalling the command.
+_SERVER_TIMEOUT_S = 2.0
+
+# Status of the most recent server probe: "found", "missing" (server
+# answered 404), "unavailable" (connect/transport error), or
+# "error:<code>" (server rejected the request, e.g. 401/503).
+_last_server_status: str = ""
 
 
-def run_cache_inspect(token_hash: str) -> dict[str, Any] | None:
-    """Inspect a token_hash in the local KV cache.
+def last_server_status() -> str:
+    """Outcome of the last :func:`run_cache_inspect` server probe."""
+    return _last_server_status
+
+
+def _server_inspect(
+    token_hash: str,
+    host: str,
+    port: int,
+    timeout: float = _SERVER_TIMEOUT_S,
+) -> dict[str, Any] | None:
+    """Ask the live server for *token_hash*; record the probe outcome.
+
+    Returns the entry dict when the server knows the hash, else ``None``.
+    All failures degrade to ``None`` (with ``_last_server_status`` set) so
+    callers can fall back to in-process strategies.
+    """
+    global _last_server_status
+    url = f"/v1/cache/inspect/{quote(token_hash, safe='')}"
+    try:
+        with client_for(host, port, timeout=timeout) as client:
+            resp = client.get(url)
+    except (httpx.RequestError, OSError):
+        _last_server_status = "unavailable"
+        return None
+
+    if resp.status_code == 404:
+        _last_server_status = "missing"
+        return None
+    if resp.status_code >= 400:
+        _last_server_status = f"error:{resp.status_code}"
+        return None
+    try:
+        data = resp.json()
+    except ValueError:
+        _last_server_status = "unavailable"
+        return None
+    entry = data.get("entry") if isinstance(data, dict) else None
+    if not isinstance(entry, dict):
+        _last_server_status = "unavailable"
+        return None
+    _last_server_status = "found"
+    # `token_hash`/`found` are envelope fields; the entry itself carries
+    # source, model_id, block_count, timestamps, etc.
+    return {k: v for k, v in entry.items() if k not in ("token_hash", "found")}
+
+
+def run_cache_inspect(
+    token_hash: str,
+    host: str = "localhost",
+    port: int = 8000,
+    *,
+    use_server: bool = True,
+) -> dict[str, Any] | None:
+    """Inspect a token_hash in the running server's cache, then locally.
 
     Returns a dict with the requested metadata, or ``None`` if no entry
-    is found in any of the registered KV caches.
+    is found on the server or in any of the locally registered KV caches.
 
     The CLI subcommand discovers KV caches by:
-      1. Asking the active ``g.coordinator`` (when the CLI is run
+      1. Querying ``GET /v1/cache/inspect/{token_hash}`` on the server at
+         *host*:*port* (authenticated with the standard CLI key).
+      2. Asking the active ``g.coordinator`` (when the CLI is run
          in-process against the API server's coordinator).
-      2. Falling back to scanning a process-wide registry of
+      3. Falling back to scanning a process-wide registry of
          ``KVCacheManager`` instances (useful in CLI mode that runs
          standalone and creates its own manager).
 
     Args:
         token_hash: The prefix hash to look up.  Treated case-insensitively.
+        host: API server host for the server lookup.
+        port: API server port for the server lookup.
+        use_server: Skip the server probe (tests / offline use).
 
     Returns:
         ``None`` if no matching entry exists; otherwise a dict containing:
         ``model_id``, ``layer_index``, ``sequence_id``, ``block_count``,
         ``last_access_ts`` and a few debugging fields like
-        ``created_at`` and ``prefix_hash`` for completeness.
+        ``created_at`` and ``prefix_hash`` for completeness.  Entries that
+        came from the server also carry ``source``.
     """
     norm = (token_hash or "").strip().lower()
     if not norm:
         raise ValueError("token_hash must be a non-empty string")
 
-    # Strategy 1: ask the running coordinator (in-process API server).
-    try:
-        from distllm.api.api_state import g
+    # Strategy 1: the live server — the only view of a separate process.
+    if use_server:
+        entry = _server_inspect(norm, host, port)
+        if entry is not None:
+            return entry
 
-        coord = getattr(g, "coordinator", None)
-        if coord is not None:
-            for manager_attr in (
-                "_prefix_cache_manager",
-                "prefix_cache_manager",
-                "_kv_cache_manager",
-                "kv_cache_manager",
-            ):
-                manager = getattr(coord, manager_attr, None)
-                if manager is not None:
-                    entry = _inspect_manager(manager, norm)
-                    if entry is not None:
-                        return entry
-    except ImportError:
-        pass
+    entry = _inprocess_inspect(norm)
+    if entry is not None:
+        entry = dict(entry)
+        entry.setdefault("source", "in-process")
+    return entry
 
-    # Strategy 2: walk every KVCacheManager we've seen.  The CLI process
+
+def _inprocess_inspect(norm: str) -> dict[str, Any] | None:
+    """Search the in-process coordinator and the manager registry."""
+    # Strategy 2: ask the running coordinator (in-process API server).
+    # Only meaningful when we are ALREADY inside that process. Importing
+    # distllm.api.api_state drags in the whole FastAPI server (torch, every
+    # route), which costs ~30s cold and made a plain `distllm cache inspect`
+    # look like it hung. Skip the import in a standalone CLI process.
+    if "distllm.api.api_state" in sys.modules:
+        try:
+            from distllm.api.api_state import g
+
+            coord = getattr(g, "coordinator", None)
+            if coord is not None:
+                for manager_attr in (
+                    "_prefix_cache_manager",
+                    "prefix_cache_manager",
+                    "_kv_cache_manager",
+                    "kv_cache_manager",
+                ):
+                    manager = getattr(coord, manager_attr, None)
+                    if manager is not None:
+                        entry = _inspect_manager(manager, norm)
+                        if entry is not None:
+                            return entry
+        except ImportError:
+            pass
+
+    # Strategy 3: walk every KVCacheManager we've seen.  The CLI process
     # builds its own manager when it instantiates a local partitioner, so
     # we look it up via a module-level registry.
     registry = _MANAGER_REGISTRY
@@ -172,4 +277,7 @@ def print_cache_inspect(
         table.add_row("last_access_ts", ts)
     else:
         table.add_row("last_access_ts", "n/a")
+    source = entry.get("source")
+    if source:
+        table.add_row("source", str(source))
     console.print(table)

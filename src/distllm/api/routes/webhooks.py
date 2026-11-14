@@ -257,14 +257,17 @@ def _load_webhooks() -> None:
     Rows written before at-rest encryption was enabled carry a plaintext
     ``secret``; they are transparently decrypted/re-encrypted here (lazy
     migration) so old deployments keep working without a one-off script.
+
+    The cache is reconciled against the store: rows removed by another
+    process (e.g. ``distllm config webhook unregister``) are dropped, and rows
+    added there (``distllm config webhook register``) are picked up.
     """
-    global _cache_lock
     store = get_store()
     # The store's batch mechanism is repurposed: we store webhooks as
     # batches with a "webhook:" prefix to reuse the existing persistence.
     all_batches = store.list_batches(limit=1000)
-    with _cache_lock:
-        rows = [b for b in all_batches if b.get("id", "").startswith("webhook:")]
+    rows = [b for b in all_batches if b.get("id", "").startswith("webhook:")]
+    fresh: dict[str, dict] = {}
     # Migrate outside the lock: _save_webhook re-acquires it.
     for b in rows:
         row, migrated = _migrate_webhook_secret(b, store)
@@ -273,8 +276,12 @@ def _load_webhooks() -> None:
                 store.save_batch(row["id"], row)
             except Exception as exc:  # pragma: no cover - disk-level failure
                 logger.warning(f"Could not re-encrypt webhook secret {row['id']}: {exc}")
-        with _cache_lock:
-            _webhook_cache[b["id"]] = row
+        fresh[row["id"]] = row
+    # In-place reconcile keeps the dict identity (any external references,
+    # including test monkeypatches, stay valid).
+    with _cache_lock:
+        _webhook_cache.clear()
+        _webhook_cache.update(fresh)
     return None
 
 
@@ -400,6 +407,13 @@ async def create_webhook(body: WebhookCreate):
 )
 async def list_webhooks():
     """List all registered webhooks."""
+    # Refresh from the PersistentStore before answering: rows written by
+    # another process — notably ``distllm config webhook register``, which
+    # writes the same ``webhook:<id>`` batches rows — are not in this
+    # process's cache, and after a server restart nothing has repopulated it
+    # yet.  The reconcile is idempotent (and also runs the plaintext-secret
+    # migration), so this is safe on every call.
+    _load_webhooks()
     webhooks = _get_cached_webhooks()
     return WebhookListResponse(
         data=[WebhookObject(**{k: v for k, v in w.items() if k != "secret"}) for w in webhooks],

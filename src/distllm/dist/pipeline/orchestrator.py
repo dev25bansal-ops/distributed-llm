@@ -473,7 +473,21 @@ class PipelineOrchestrator:
         if not ordered_nodes:
             raise RuntimeError("No healthy nodes in pipeline")
 
+        # The entry node owns the embedding layer.  Its hop carries token
+        # IDs in the `input_ids` field; every later hop carries float
+        # hidden states.  Packing IDs into `hidden_states` (the old
+        # behaviour) made the entry worker skip embedding and feed raw IDs
+        # into layer 0 — RMSNorm weight (hidden,) vs IDs (1, seq_len).
+        if ordered_nodes[0].start_layer != 0:
+            raise RuntimeError(
+                f"Pipeline entry node (layers starting at 0) is not serving; "
+                f"first serving node {ordered_nodes[0].node_id} starts at "
+                f"layer {ordered_nodes[0].start_layer} and cannot embed "
+                f"input_ids"
+            )
+
         current_tensor = input_ids
+        entry_stage = True
 
         for node in ordered_nodes:
             node_start = time.time()
@@ -497,13 +511,16 @@ class PipelineOrchestrator:
                     current_tensor = forward_request(
                         host=node.host,
                         port=node.port,
-                        hidden_states=current_tensor,
+                        hidden_states=None if entry_stage else current_tensor,
+                        input_ids=current_tensor if entry_stage else None,
                         kv_cache=kv_cache,
                         request_id=request_id,
                         cluster_key=self._cluster_key,
                         use_tls=self._use_tls,
                         ca_cert=self._ca_cert,
                     )
+                entry_stage = False
+
                 if current_tensor is None:
                     raise RuntimeError(f"Node {node.node_id} returned None")
 
@@ -593,6 +610,16 @@ class PipelineOrchestrator:
 
         if not ordered_nodes:
             raise RuntimeError("No healthy nodes in pipeline")
+
+        # The entry stage owns the embedding layer: its hop sends token
+        # IDs (see run_pipeline) and every later hop sends hidden states.
+        if ordered_nodes[0].start_layer != 0:
+            raise RuntimeError(
+                f"Pipeline entry node (layers starting at 0) is not serving; "
+                f"first serving node {ordered_nodes[0].node_id} starts at "
+                f"layer {ordered_nodes[0].start_layer} and cannot embed "
+                f"input_ids"
+            )
 
         num_stages = len(ordered_nodes)
 
@@ -761,7 +788,8 @@ class PipelineOrchestrator:
                     result = await forward_request_async(
                         host=node.host,
                         port=node.port,
-                        hidden_states=input_tensor,
+                        hidden_states=None if stage_idx == 0 else input_tensor,
+                        input_ids=input_tensor if stage_idx == 0 else None,
                         kv_cache=kv_cache,
                         request_id=f"{request_id}-s{stage_idx}b{batch_idx}",
                         cluster_key=self._cluster_key,
