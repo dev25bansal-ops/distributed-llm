@@ -70,6 +70,10 @@ class PipelineNode:
     # Injected transport doubles (tests) or cached node clients.
     client: Any = None
     async_client: Any = None
+    # Shared cluster key sent on health probes.  The worker servicer's
+    # _check_auth fails closed on a missing key, so a probe built without it
+    # was rejected on every live worker and the node was judged dead.
+    cluster_key: str | None = None
     kv_cache: Any = None  # replicated KV state (set on standby promotion)
     # Populated by the most recent health_check() call.
     gpu_memory_free: int = 0
@@ -108,7 +112,12 @@ class PipelineNode:
     def _build_health_request(self) -> Any:
         """Build the HealthCheckRequest proto (node_pb2)."""
         from distllm.dist import node_pb2
-        return node_pb2.HealthCheckRequest()
+        req = node_pb2.HealthCheckRequest()
+        # The servicer fails closed without a matching key; a keyless probe
+        # authenticated nothing and every live worker read as dead.
+        if self.cluster_key:
+            req.cluster_key = self.cluster_key
+        return req
 
 
 class PipelineError(RuntimeError):
@@ -235,6 +244,17 @@ class PipelineOrchestrator:
         with self._lock:
             return self._nodes
 
+    def snapshot_nodes(self) -> dict[str, Any]:
+        """A point-in-time copy of the node mapping.
+
+        The health-probe loop iterates this while registration/drain/removal
+        can run concurrently; iterating the live mapping raised "dictionary
+        changed size during iteration" and — because the loop's caller logs
+        and continues — silently skipped probing for that cycle.
+        """
+        with self._lock:
+            return dict(self._nodes)
+
     @nodes.setter
     def nodes(self, value: dict[str, Any]) -> None:
         """Replace the registered node set (full node mapping)."""
@@ -272,6 +292,7 @@ class PipelineOrchestrator:
                 start_layer=start_layer,
                 end_layer=end_layer,
                 total_layers=total_layers,
+                cluster_key=kwargs.get("cluster_key"),
             )
             # Maintain sorted order by start_layer
             self._node_order = sorted(

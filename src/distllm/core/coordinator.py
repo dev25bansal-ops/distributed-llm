@@ -252,6 +252,7 @@ class Coordinator:
             redistribute_callback=self._on_node_redistribute,
             recover_sequences_callback=self._on_node_recover,
             mark_dead_callback=self._on_node_mark_dead,
+            cluster_key=self.config.cluster_key,
         )
 
         self._metrics_collector = MetricsCollector(
@@ -275,6 +276,12 @@ class Coordinator:
         # ha_replication_peers crashed the constructor with AttributeError.
         self._running = threading.Event()
         self._async_shutdown = asyncio.Event()
+        # Set only by stop().  ``_running`` cannot serve as the "wait until
+        # shutdown" primitive for a blocking start(): start() *sets* it, so
+        # ``start(blocking=True)`` returned immediately and the coordinator
+        # process exited before serving a single request.  This event starts
+        # clear and is set exactly once, at the top of stop().
+        self._stopped = threading.Event()
 
         # HA leader election + state replication — enabled from config so the
         # previously-unreachable enable_ha()/set_replication_peers() surface
@@ -1478,6 +1485,7 @@ class Coordinator:
                 revision=self.model_revision,
             )
         self._health_check_interval_s = health_check_interval_s
+        self._stopped.clear()  # a restart begins a new serving lifetime
         self._running.set()
         self._health_event.clear()
         self._health_mgr.start()
@@ -1649,8 +1657,13 @@ class Coordinator:
         logger.info(f"Coordinator started on port {self.port} "
                      f"(health check every {health_check_interval_s}s)")
         if blocking:
+            # Wait on _stopped, NOT _running: start() just set _running, so
+            # waiting on it returned instantly and the process exited without
+            # serving.  A short-timeout poll keeps Ctrl+C deliverable on
+            # Windows, where a bare Event.wait() swallows it.
             try:
-                self._running.wait()
+                while not self._stopped.wait(0.5):
+                    pass
             except KeyboardInterrupt:
                 logger.info("Coordinator shutting down...")
                 self.stop()
@@ -1717,6 +1730,7 @@ class Coordinator:
 
         # 2. Stop accepting new requests
         self._running.clear()
+        self._stopped.set()
         self._health_event.set()
         self._async_shutdown.set()
 

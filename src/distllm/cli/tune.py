@@ -495,7 +495,7 @@ def run_tune_cache(
     table.add_column("Quantization", style="cyan")
     table.add_column("Tokens", justify="right")
     table.add_column("Blocks (size=16)", justify="right")
-    table.add_column("Per-Request (concurrency={concurrency})", justify="right")
+    table.add_column(f"Per-Request (concurrency={concurrency})", justify="right")
     table.add_row("FP16", str(tokens_fp16), str(blocks_fp16), str(per_req_fp16))
     table.add_row("INT8", str(tokens_int8), str(blocks_int8), str(per_req_int8))
     table.add_row("INT4", str(tokens_int4), str(blocks_int4), str(per_req_int4))

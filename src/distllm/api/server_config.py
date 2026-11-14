@@ -106,6 +106,10 @@ def _load_settings(args: Any) -> DistLLMSettings:
         cli_overrides.setdefault("coordinator", {})["host"] = args.host
     if args.port:
         cli_overrides.setdefault("coordinator", {})["api_port"] = args.port
+    if getattr(args, "coordinator_port", None):
+        # The gRPC port workers join on. `cluster start` advertises this port,
+        # so the server must bind exactly it.
+        cli_overrides.setdefault("coordinator", {})["port"] = args.coordinator_port
     if args.quantization and args.quantization != "none":
         cli_overrides.setdefault("quantization", {})["method"] = args.quantization
 

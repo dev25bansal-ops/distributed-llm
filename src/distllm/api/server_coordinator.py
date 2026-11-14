@@ -1,6 +1,7 @@
 """Coordinator creation and gRPC node wrapper for the distributed LLM API server."""
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from loguru import logger
@@ -15,6 +16,28 @@ __all__ = [
     "create_coordinator",
     "_CoordinatorNode",
 ]
+
+
+def _resolve_cluster_key() -> str | None:
+    """Resolve the shared cluster key the same way `cluster join` does.
+
+    Resolution order: ``DISTLLM_CLUSTER_KEY`` env var, then
+    ``~/.distllm/cluster_key``.  Without this the API server always built its
+    coordinator with ``cluster_key=None``, so the NodeService gRPC servicer
+    fail-closed rejected every worker RPC — `cluster join` on a fresh machine
+    could never register a node against a server started by `cluster start`.
+    """
+    key = os.environ.get("DISTLLM_CLUSTER_KEY", "")
+    if key:
+        return key
+    key_path = os.path.expanduser("~/.distllm/cluster_key")
+    if os.path.isfile(key_path):
+        try:
+            with open(key_path) as f:
+                return f.read().strip() or None
+        except OSError:
+            return None
+    return None
 
 
 def create_coordinator(
@@ -55,6 +78,9 @@ def create_coordinator(
         metrics_exporter=state.metrics_exporter,
         wide_area_config=wide_area_config,
         plugin_system=getattr(state, "plugin_system", None),
+        cluster_key=(
+            getattr(settings.coordinator, "cluster_key", None) if settings else None
+        ) or _resolve_cluster_key(),
     )
 
     if local:
@@ -63,9 +89,28 @@ def create_coordinator(
     else:
         logger.info(f"Coordinator ready for distributed mode: {model_name}")
 
+    # Start the coordinator's background services (health probing, failover
+    # state machine, discovery, batch scheduler wiring, ...).  Nothing in the
+    # API-server path used to call this: the server only loaded the model and
+    # started the gRPC listener, so `subsystems` stayed empty and a worker
+    # that crashed remained healthy=True forever (the health loop that would
+    # have flipped it never ran).  blocking=False keeps the call returning;
+    # the lifespan owns shutdown via coord.stop().
+    try:
+        coord.start(blocking=False)
+        logger.info("Coordinator background services started")
+    except Exception as e:
+        logger.warning(f"Coordinator background services failed to start: {e}")
+
     # Start gRPC server for worker connections
     # Create a minimal node-like object for the gRPC server
+    # The port is configurable (DISTLLM_COORDINATOR__PORT / config.yaml
+    # coordinator.port): `distllm cluster start --port N` passes it through,
+    # and a launcher that advertises one port while the server binds another
+    # leaves every worker's join attempt hitting a dead port.
     coord_port = 50050  # Default coordinator gRPC port
+    if settings is not None:
+        coord_port = int(getattr(settings.coordinator, "port", 50050) or 50050)
     try:
         from distllm.dist.node_service import NodeServer
 

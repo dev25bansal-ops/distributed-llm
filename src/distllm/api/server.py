@@ -1841,6 +1841,8 @@ def main() -> None:
         help="Quantization method for model loading")
     parser.add_argument("--nodes", type=str, nargs="+", help="host:port:start:end per node")
     parser.add_argument("--total-layers", type=int, help="Total layers in model")
+    parser.add_argument("--coordinator-port", type=int, default=None,
+        help="gRPC port workers connect to (overrides config; default 50050)")
     parser.add_argument("--workers", type=int, default=None,
         help="Uvicorn worker processes (env DISTLLM_UVICORN_WORKERS, default 1)")
     parser.add_argument("--limit-concurrency", type=int, default=None,

@@ -561,6 +561,19 @@ def main():
     cluster_key = args.cluster_key
     model_cache_dir = args.model_cache_dir
     insecure = args.insecure
+    # Tri-state TLS intent (the contract of NodeServer.start): --insecure
+    # forces off, config tls.enabled forces on, otherwise None lets the
+    # server consult DISTLLM_TLS_ENABLED at start time (default: off).
+    # The old `use_tls = not insecure` made TLS ON for every worker whose
+    # operator had not passed --insecure; the O-04 fail-closed check then
+    # refused to start for lack of certs, so NO worker could ever join a
+    # cluster from a stock config.
+    tls_requested: bool | None = None
+    if insecure:
+        tls_requested = False
+    elif args.tls_cert and args.tls_key:
+        # Cert material on the command line is explicit intent.
+        tls_requested = True
 
     if settings is not None:
         if not args.model:
@@ -568,7 +581,7 @@ def main():
         if not args.dtype:
             dtype = settings.model.dtype
         if settings.tls.enabled:
-            insecure = False  # TLS required by settings
+            tls_requested = True
             if not args.tls_cert and settings.tls.cert_file:
                 tls_cert = str(settings.tls.cert_file)
             if not args.tls_key and settings.tls.key_file:
@@ -646,7 +659,6 @@ def main():
         privacy_config=privacy_config,
     )
 
-    use_tls = not insecure
     if insecure:
         logger.warning(
             "TLS DISABLED via --insecure flag. "
@@ -656,7 +668,7 @@ def main():
 
     try:
         node.start(
-            use_tls=use_tls,
+            use_tls=tls_requested,
             cert_file=tls_cert,
             key_file=tls_key,
             ca_cert=tls_ca,

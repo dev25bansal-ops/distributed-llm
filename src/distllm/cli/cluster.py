@@ -184,102 +184,123 @@ def _validate_model_or_exit(model: str) -> None:
         return
 
 
-def _cluster_start(model: str, port: int, api_port: int, local: bool, dtype: str, debug: bool):
-    """Start a coordinator and optionally the REST API."""
+def _stop_child(proc: subprocess.Popen | None) -> None:
+    """Terminate a launcher-spawned child, escalating to kill.
+
+    Called for every child on every exit path: the launcher used to clean up
+    only on Ctrl+C, so whenever the coordinator exited on its own the API
+    server stayed behind, holding port 8000 (the next `cluster start` then
+    looked like it did nothing).
+    """
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    except OSError:
+        pass
+
+
+def _cluster_start(model: str, port: int, api_port: int, local: bool, dtype: str,
+                   debug: bool, qr: bool = False):
+    """Start the cluster; block until stopped.
+
+    One process serves everything: ``distllm.api.server`` hosts the REST API
+    on ``api_port`` AND the coordinator's NodeService gRPC listener on
+    ``port`` (the port workers join) — the same shape the integration
+    docker-compose documents.  The launcher used to also spawn the bare
+    coordinator module, which loaded a second copy of the model in local mode
+    (2x VRAM on a single-GPU box) and raced the API server for the gRPC port.
+    Every spawned child is terminated on all paths — no orphans on 8000/50050.
+    """
+    from distllm.cli.main import _display_qr
+
     _validate_model_or_exit(model)
 
-    console.print("[bold]Starting coordinator...[/bold]")
+    console.print("[bold]Starting cluster...[/bold]")
     console.print(f"  Model: {model}")
     console.print(f"  gRPC port: {port}")
     console.print(f"  API port: {api_port}")
     console.print(f"  Mode: {'local' if local else 'distributed'}")
 
-    coord_args = [
-        sys.executable, "-m", "distllm.core.coordinator",
-        "--model", model,
-        "--port", str(port),
-        "--dtype", dtype,
-    ]
-    if local:
-        coord_args.append("--local")
-    if debug:
-        coord_args.append("--debug")
-
-    api_args = [
+    args = [
         sys.executable, "-m", "distllm.api.server",
         "--model", model,
         "--port", str(api_port),
+        "--coordinator-port", str(port),
         "--dtype", dtype,
     ]
     if local:
-        api_args.append("--local")
+        args.append("--local")
     if debug:
-        api_args.append("--debug")
+        args.append("--debug")
 
+    proc: subprocess.Popen | None = None
     try:
-        coord_proc = subprocess.Popen(coord_args)
-        console.print(f"[green]Coordinator started[/green] (PID: {coord_proc.pid})")
+        proc = subprocess.Popen(args)
+        console.print(f"[green]Server started[/green] (PID: {proc.pid})")
 
-        # Wait for coordinator to be ready by polling health endpoint
-        import httpx
-        coord_ready = False
-        for attempt in range(15):
-            time.sleep(1)
-            try:
-                r = httpx.get(f"http://localhost:{port}/health", timeout=2.0)
-                if r.status_code < 500:
-                    coord_ready = True
-                    break
-            except (httpx.ConnectError, httpx.TimeoutException):
-                continue
-        if coord_ready:
-            console.print(f"[green]Coordinator ready[/green] on port {port}")
-        else:
-            console.print("[yellow]Coordinator may not be ready[/yellow] (timeout)")
-
-        api_proc = subprocess.Popen(api_args)
-        console.print(f"[green]API server started[/green] (PID: {api_proc.pid})")
-
-        # Wait for API server
-        api_ready = False
-        for attempt in range(15):
-            time.sleep(1)
-            try:
-                r = httpx.get(f"http://localhost:{api_port}/health", timeout=2.0)
-                if r.status_code < 500:
-                    api_ready = True
-                    break
-            except (httpx.ConnectError, httpx.TimeoutException):
-                continue
+        # Readiness = the REST API answers /health AND the gRPC port accepts
+        # TCP (the socket workers connect to). Probing the gRPC port with an
+        # HTTP GET never worked — it speaks gRPC — so that check is a plain
+        # TCP connect.
+        import socket
+        api_ready = grpc_ready = False
+        for _ in range(60):
+            time.sleep(0.5)
+            if proc.poll() is not None:
+                console.print(
+                    f"[red]Server exited during startup[/red] "
+                    f"(code {proc.returncode})"
+                )
+                return
+            if not api_ready:
+                try:
+                    r = httpx.get(f"http://localhost:{api_port}/health", timeout=2.0)
+                    api_ready = r.status_code < 500
+                except (httpx.ConnectError, httpx.TimeoutException):
+                    pass
+            if not grpc_ready:
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1.0).close()
+                    grpc_ready = True
+                except OSError:
+                    pass
+            if api_ready and grpc_ready:
+                break
         if api_ready:
-            console.print(f"[green]API server ready[/green] on port {api_port}")
+            console.print(f"[green]API ready[/green] on port {api_port}")
         else:
             console.print("[yellow]API server may not be ready[/yellow] (timeout)")
+        if grpc_ready:
+            console.print(f"[green]Worker port open[/green] on {port}")
+        else:
+            console.print(
+                f"[yellow]gRPC worker port {port} is not accepting "
+                f"connections yet[/yellow]"
+            )
 
         console.print()
         console.print(f"Workers join: distllm cluster join --coordinator localhost:{port}")
         console.print(f"API: http://localhost:{api_port}/v1/chat/completions")
+        # QR goes out now, at startup: the launcher blocks below, so
+        # displaying it after _cluster_start returns would never run.
+        if qr:
+            _display_qr(port)
         console.print("Press Ctrl+C to stop")
 
         try:
-            coord_proc.wait()
+            proc.wait()
         except KeyboardInterrupt:
             console.print("[yellow]Stopping cluster...[/yellow]")
-            coord_proc.terminate()
-            api_proc.terminate()
-            try:
-                coord_proc.wait(timeout=5)
-            except Exception:
-                # CQ-08: failure is recorded/handled inline (caller-visible or cleanup); not propagated.
-                coord_proc.kill()
-            try:
-                api_proc.wait(timeout=5)
-            except Exception:
-                # CQ-08: failure is recorded/handled inline (caller-visible or cleanup); not propagated.
-                api_proc.kill()
-            console.print("[yellow]Cluster stopped[/yellow]")
     except FileNotFoundError:
         console.print("[red]Error:[/red] distllm modules not found")
+    finally:
+        _stop_child(proc)
 
 
 def _cluster_join(
@@ -324,21 +345,34 @@ def _cluster_join(
     if model_name == "unknown":
         try:
             import httpx
-            # Try to get model from coordinator's health endpoint
-            resp = httpx.get(
-                f"http://{coordinator_host}:{coordinator_port + 1}/health",
-                timeout=5.0,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                model_name = data.get("model", "unknown")
-            if model_name == "unknown":
-                # Try to get from /v1/models
-                resp2 = httpx.get(f"http://{coordinator_host}:{coordinator_port + 1}/v1/models", timeout=5.0)
-                if resp2.status_code == 200:
-                    models = resp2.json().get("data", [])
-                    if models:
-                        model_name = models[0].get("id", "unknown")
+            # The coordinator's REST API listens on 8000 (api_port), not
+            # coordinator_port+1 — that arithmetic dated from a design where
+            # REST sat beside gRPC, so the probe always hit a dead port and
+            # join without --model failed to find the model name.
+            api_probe_port = int(os.environ.get("DISTLLM_API_PORT", "8000"))
+            for probe_port in (api_probe_port, coordinator_port + 1):
+                try:
+                    resp = httpx.get(
+                        f"http://{coordinator_host}:{probe_port}/health",
+                        timeout=5.0,
+                    )
+                except Exception:
+                    continue
+                if resp.status_code == 200:
+                    data = resp.json()
+                    model_name = data.get("model", "unknown")
+                if model_name == "unknown":
+                    # Try to get from /v1/models
+                    try:
+                        resp2 = httpx.get(f"http://{coordinator_host}:{probe_port}/v1/models", timeout=5.0)
+                        if resp2.status_code == 200:
+                            models = resp2.json().get("data", [])
+                            if models:
+                                model_name = models[0].get("id", "unknown")
+                    except Exception:
+                        pass
+                if model_name != "unknown":
+                    break
         except Exception:
             # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
             pass
@@ -367,12 +401,20 @@ def _cluster_join(
     if cluster_key:
         env["DISTLLM_CLUSTER_KEY"] = cluster_key
     try:
-        proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # errors="replace": the child's log lines carry non-ASCII (box-drawing
+        # in tables, progress bars). Decoding with the Windows console
+        # codepage (cp1252) raised UnicodeDecodeError on the first such line
+        # and killed the join command after a successful worker start.
+        proc = subprocess.Popen(
+            args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace",
+        )
         console.print(f"[green]Worker started[/green] (PID: {proc.pid})")
         console.print(f"[dim]Connected to {coordinator_host}:{coordinator_port}[/dim]")
 
         # Register with coordinator — wait for worker gRPC port to be ready
-        api_port = 8000
+        # (honour DISTLLM_API_PORT: the REST port is the coordinator's api_port)
+        api_port = int(os.environ.get("DISTLLM_API_PORT", "8000"))
         try:
             import socket as _sock
             import time

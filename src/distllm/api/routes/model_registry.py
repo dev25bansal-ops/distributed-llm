@@ -249,6 +249,20 @@ async def load_model(body: LoadModelRequest):
         # manager configured, or the model could not be loaded).  Reporting
         # ``status: ok`` here would be a 200 that loaded nothing.
         if result is False:
+            # ...but "not loaded" is only true when the model is not already
+            # the one serving.  A local-mode coordinator has no hot-swap
+            # manager, so loading the active model returned 409 "was not
+            # loaded" — a self-contradictory message for a model that is, in
+            # fact, loaded.  The postcondition of `load` already holds, so
+            # report idempotent success.
+            active = getattr(coord, "model_name", None)
+            if active and body.model == active:
+                _get_registry(force=True)
+                return {
+                    "status": "ok",
+                    "model": body.model,
+                    "already_loaded": True,
+                }
             return JSONResponse(
                 status_code=409,
                 content={"error": f"model '{body.model}' was not loaded"},
@@ -295,6 +309,22 @@ async def unload_model(body: UnloadModelRequest):
         # manager is configured and when the model is not loaded.  Both mean
         # nothing was unloaded, so a 200 ``status: ok`` would be a lie.
         if result is False:
+            # Distinguish the two falses.  In local mode the active model is
+            # the process's own serving model with no hot-swap manager behind
+            # it — nothing can unload it, and "was not unloaded" read as if
+            # the unload had failed for an unknown reason.
+            active = getattr(coord, "model_name", None)
+            if active and body.model == active:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "error": (
+                            f"model '{body.model}' is the active serving model "
+                            f"and no hot-swap manager is configured; it cannot be "
+                            f"unloaded without stopping the cluster"
+                        )
+                    },
+                )
             return JSONResponse(
                 status_code=409,
                 content={"error": f"model '{body.model}' was not unloaded"},

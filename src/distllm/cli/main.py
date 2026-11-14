@@ -933,9 +933,9 @@ def cluster_start(
 ):
     """Start a coordinator node and begin accepting workers."""
     from distllm.cli.cluster import _cluster_start
-    _cluster_start(model, port, api_port, local, dtype, debug)
-    if qr:
-        _display_qr(port)
+    # qr is handled inside the launcher: it blocks until the cluster stops,
+    # so displaying the code here would only run after shutdown.
+    _cluster_start(model, port, api_port, local, dtype, debug, qr=qr)
 
 
 @cluster_app.command("join")
@@ -955,6 +955,16 @@ def cluster_join(
     """Join an existing cluster as a worker node."""
     if cluster_key:
         console.print("[yellow]Warning:[/yellow] --cluster-key is deprecated. Set DISTLLM_CLUSTER_KEY env var instead.")
+    # `--coordinator host:port` is the form every error message and docstring
+    # advertises, so accept it as one value: leaving "50050" inside the host
+    # built registration URLs like http://localhost:50050:8000/... , which
+    # httpx rejects with "Invalid port: '50050:8000'". The split must happen
+    # before discovery/defaults so an explicit port wins.
+    if coordinator_host and ":" in coordinator_host:
+        _host, _, _port = coordinator_host.rpartition(":")
+        if _port.isdigit():
+            coordinator_host = _host
+            coordinator_port = int(_port)
     resolved_key = cluster_key or os.environ.get("DISTLLM_CLUSTER_KEY", "")
     if not resolved_key:
         key_path = os.path.expanduser("~/.distllm/cluster_key")
