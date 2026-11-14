@@ -122,7 +122,7 @@ class TestFreshProcessRoundTrip:
 
     def test_unregister_unknown_is_reported(self):
         result = runner.invoke(_cli(), ["unregister", PUBLIC_URL], catch_exceptions=False)
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Not found" in result.output
 
 

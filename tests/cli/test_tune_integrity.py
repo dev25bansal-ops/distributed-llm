@@ -13,6 +13,7 @@ built from a fabricated measurement. These tests pin the fixed contract:
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -30,7 +31,14 @@ def _strict_loads(text: str):
 
 
 def _fake_client(*, fail: bool, latency_s: float = 0.02):
-    """Build a patched httpx.Client whose posts either succeed or fail."""
+    """Build a patched httpx.Client whose posts either succeed or fail.
+
+    ``latency_s`` is slept inside ``post`` so the probe measures a realistic
+    latency. Without it the mocked call returns in ~0.1 ms, the measured
+    latency is pure scheduler noise, and the "largest viable batch wins"
+    assertion becomes a coin flip: a single hiccup on the batch=4 sample
+    gives it a lower throughput than batch=2.
+    """
 
     def post(url, **kwargs):
         if fail:
@@ -41,6 +49,7 @@ def _fake_client(*, fail: bool, latency_s: float = 0.02):
                 response=MagicMock(status_code=401),
             )
             return resp
+        time.sleep(latency_s)
         return MagicMock()  # raise_for_status() is a no-op
 
     inst = MagicMock()

@@ -177,8 +177,8 @@ def _model_info(host: str, port: int, model_id: str):
         return False
 
 
-def _load_model(host: str, port: int, model: str, dtype: str = "float16"):
-    """Load a model into the server."""
+def _load_model(host: str, port: int, model: str, dtype: str = "float16") -> bool:
+    """Load a model into the server. Returns False when the load failed."""
     try:
         with _get_client(host, port) as client:
             resp = client.post("/api/models/load", json={
@@ -189,21 +189,27 @@ def _load_model(host: str, port: int, model: str, dtype: str = "float16"):
             data = resp.json()
 
         console.print(f"[green]Model loaded:[/green] {data.get('model', model)}")
+        return True
     except httpx.ConnectError:
         _report_connect_error(host, port)
+        return False
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Error:[/red] {format_http_error(e)}")
+        return False
 
 
-def _unload_model(host: str, port: int, model_id: str):
-    """Unload a model from the server."""
+def _unload_model(host: str, port: int, model_id: str) -> bool:
+    """Unload a model from the server. Returns False when nothing was unloaded."""
     try:
         with _get_client(host, port) as client:
             resp = client.post("/api/models/unload", json={"model": model_id})
             resp.raise_for_status()
 
         console.print(f"[green]Model unloaded:[/green] {model_id}")
+        return True
     except httpx.ConnectError:
         _report_connect_error(host, port)
+        return False
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Error:[/red] {format_http_error(e)}")
+        return False

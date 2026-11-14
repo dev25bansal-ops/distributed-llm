@@ -1690,7 +1690,9 @@ class TestCliWebhook:
         result = runner.invoke(webhook_app, [
             "unregister", "https://hooks.example.com/missing",
         ], catch_exceptions=False)
-        assert result.exit_code == 0
+        # Nothing was removed, so the command must not report success --
+        # scripts chaining on `unregister X && ...` would otherwise proceed.
+        assert result.exit_code == 1
 
     @patch("distllm.cli.webhook.WebhookManager")
     def test_webhook_test_delivers_synchronously(self, mock_mgr_cls):

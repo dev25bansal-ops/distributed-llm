@@ -83,7 +83,7 @@ def prompt_show(
     """Show full details of a specific prompt template."""
     prompt = get_prompt(prompt_id)
     if prompt is None:
-        _console.print(f"[red]Prompt '{prompt_id}' not found. Use 'distllm prompt list' to see available prompts.[/red]")
+        _console.print(f"[red]Prompt '{prompt_id}' not found. Use 'distllm model prompt list' to see available prompts.[/red]")
         raise typer.Exit(1)
 
     if json:

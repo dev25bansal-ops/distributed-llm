@@ -145,6 +145,9 @@ class CertificateManager:
                 fingerprint_sha256=fp,
                 cert_path=str(cert_path),
                 key_path=str(self._cert_dir / f"{common_name}.key"),
+                # A cert whose issuer is itself is self-signed. Comparing the
+                # DN objects (not a string) avoids formatting differences.
+                is_self_signed=cert.issuer == cert.subject,
             )
         except ImportError:
             logger.warning("cryptography not available, cannot read cert metadata")

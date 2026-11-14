@@ -721,7 +721,10 @@ class WebhookManager:
                 )
                 duration = (time.monotonic() - t0) * 1000
                 final_status = resp.status_code
-                if resp.status_code < 500:
+                # A 2xx means the endpoint accepted the event. 4xx is a
+                # client-side rejection (bad URL, auth, method) — retrying
+                # usually helps, but it must never be reported as success.
+                if 200 <= resp.status_code < 300:
                     target.last_success = time.time()
                     target.consecutive_failures = 0
                     delivery = WebhookDelivery(

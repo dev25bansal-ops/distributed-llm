@@ -76,6 +76,7 @@ def webhook_unregister(
         console.print(f"[green]Unregistered:[/] {url}")
     else:
         console.print(f"[red]Not found:[/] {url}")
+        raise typer.Exit(1)
 
 
 @webhook_app.command("test")

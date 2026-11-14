@@ -66,17 +66,30 @@ def run_deploy(
         console.print(f"  GPU type: {gpu_type}")
     console.print()
 
-    # Auto-estimate layers based on model name
+    # Geometry from the model's real config.json; None when it cannot be resolved.
     estimated_layers = _estimate_layers(model)
     estimated_params = _estimate_params(model)
 
-    if auto_partition:
-        layers_per_node = max(1, estimated_layers // nodes)
+    # Show deployment plan. Never present a guessed size as if it were measured.
+    if estimated_layers is not None and estimated_params is not None:
+        layers_per_node = max(1, estimated_layers // nodes) if auto_partition else max(1, 32 // nodes)
+        total_layers = estimated_layers
+        console.print(
+            f"[bold]Model geometry:[/bold] {estimated_params:.3g}B parameters, "
+            f"{estimated_layers} layers (from config.json)"
+        )
     else:
-        layers_per_node = max(1, 32 // nodes)
-
-    # Show deployment plan
-    console.print(f"[bold]Model estimate:[/bold] ~{estimated_params}B parameters, ~{estimated_layers} layers")
+        # Without a real layer count there is no honest range to print. Showing
+        # a placeholder "0-15 / 16-31" is exactly the invented plan this
+        # command used to emit for a 30-layer model.
+        layers_per_node = 0
+        total_layers = 0
+        console.print(
+            "[yellow]Model geometry unknown[/yellow] — the model's config.json was "
+            "not found in the local HuggingFace cache, so the layer split cannot be "
+            "computed. Cache the model (or pass a local path) for a real plan; the "
+            "server picks the actual split when the deployment runs."
+        )
     console.print()
 
     from rich.table import Table
@@ -87,17 +100,21 @@ def run_deploy(
     table.add_column("Layer Range", style="yellow")
     table.add_column("Est. VRAM", style="magenta")
 
-    vram_per_layer = _estimate_vram_per_layer(estimated_params, dtype, quantization)
+    vram_per_layer = (
+        _estimate_vram_per_layer(estimated_params, dtype, quantization, total_layers)
+        if estimated_params is not None and total_layers else 0.0
+    )
     for i in range(nodes):
         start_layer = i * layers_per_node
-        end_layer = min((i + 1) * layers_per_node, estimated_layers) - 1
+        end_layer = min((i + 1) * layers_per_node, total_layers) - 1
         vram_gb = layers_per_node * vram_per_layer
+        layer_range = f"{start_layer}-{end_layer}" if layers_per_node else "server-assigned"
         table.add_row(
             f"node_{i}",
             "localhost",
             str(50051 + i),
-            f"{start_layer}-{end_layer}",
-            f"~{vram_gb:.1f} GB",
+            layer_range,
+            f"~{vram_gb:.1f} GB" if vram_per_layer else "unknown",
         )
 
     console.print(table)
@@ -162,61 +179,46 @@ def run_deploy(
         _print_usage_example(host, port, model)
 
 
-def _estimate_layers(model_name: str) -> int:
-    """Estimate number of transformer layers from model name."""
-    name = model_name.lower()
-    if "70b" in name or "65b" in name:
-        return 80
-    if "34b" in name:
-        return 64
-    if "13b" in name or "14b" in name:
-        return 40
-    if "7b" in name or "8b" in name:
-        return 32
-    if "3b" in name:
-        return 28
-    if "1b" in name or "1.5b" in name:
-        return 24
-    if "0.5b" in name or "350m" in name:
-        return 16
-    return 32  # Default
+def _estimate_layers(model_name: str) -> int | None:
+    """Real transformer layer count from the model's config.json.
+
+    Returns ``None`` when the geometry cannot be resolved. Name-pattern
+    guessing used to live here and produced "~32 layers, 16-31" for a
+    30-layer SmolLM-135M; callers must render "unknown" rather than a guess.
+    """
+    try:
+        from distllm.cli.tune import ModelGeometryError, resolve_model_geometry
+
+        return resolve_model_geometry(model_name).num_hidden_layers
+    except Exception:
+        # Deliberately broad: an unresolved model (offline, not cached, no
+        # config) is a normal "unknown", never a reason to abort a deploy.
+        return None
 
 
-def _estimate_params(model_name: str) -> float:
-    """Estimate parameter count in billions from model name."""
-    name = model_name.lower()
-    if "70b" in name:
-        return 70.0
-    if "65b" in name:
-        return 65.0
-    if "34b" in name:
-        return 34.0
-    if "13b" in name:
-        return 13.0
-    if "7b" in name or "8b" in name:
-        return 7.0
-    if "3b" in name:
-        return 3.0
-    if "1.5b" in name:
-        return 1.5
-    if "1b" in name:
-        return 1.0
-    if "0.5b" in name or "350m" in name:
-        return 0.5
-    return 7.0  # Default
+def _estimate_params(model_name: str) -> float | None:
+    """Real parameter count (billions) from the model's config.json.
+
+    Returns ``None`` when it cannot be resolved — see ``_estimate_layers``.
+    """
+    try:
+        from distllm.cli.tune import resolve_model_geometry
+
+        return resolve_model_geometry(model_name).num_params / 1e9
+    except Exception:
+        return None
 
 
-def _estimate_vram_per_layer(params_b: float, dtype: str, quantization: str) -> float:
-    """Estimate VRAM per layer in GB."""
-    # Rough estimate: params_b * 2 bytes (fp16) / num_layers
+def _estimate_vram_per_layer(params_b: float, dtype: str, quantization: str,
+                             layers: int | None = None) -> float:
+    """Estimate VRAM per layer in GB from a real parameter count and layer count."""
     bytes_per_param = 2 if dtype == "float16" else 4
     if "4bit" in quantization:
         bytes_per_param = 0.5
     elif "8bit" in quantization:
         bytes_per_param = 1
     total_bytes = params_b * 1e9 * bytes_per_param
-    layers = _estimate_layers(f"{params_b}b")
-    return (total_bytes / layers) / 1e9
+    return (total_bytes / max(layers or 1, 1)) / 1e9
 
 
 def _deploy_local(model: str, dtype: str, quantization: str, nodes: int, console: Console) -> None:

@@ -506,7 +506,7 @@ def defrag_run(
 
     if "error" in data:
         console.print(f"[red]{data['error']}[/red]")
-        return
+        raise typer.Exit(1)
 
     from rich.table import Table
     for backend_key, result in data.items():
@@ -569,7 +569,7 @@ def defrag_stats(
 @system_app.command("schedule-viz")
 def system_schedule_viz(
     host: str = typer.Option("localhost", help="Coordinator host"),
-    port: int = typer.Option(50050, help="Coordinator API port"),
+    port: int = typer.Option(8000, help="Coordinator API port"),
     output: str | None = typer.Option(None, "--output", "-o", help="HTML output file path"),
     last_n: int = typer.Option(20, "--last", "-n", help="Number of recent iterations to show"),
     api_key: str | None = typer.Option(None, "--api-key", help="[DEPRECATED] Use API_KEY env var instead. API key for authentication"),
@@ -866,7 +866,8 @@ def model_load(
 ):
     """Load a model into the server."""
     from distllm.cli.models import _load_model
-    _load_model(host, port, model, dtype)
+    if not _load_model(host, port, model, dtype):
+        raise typer.Exit(code=1)
 
 
 @model_app.command("unload")
@@ -877,7 +878,8 @@ def model_unload(
 ):
     """Unload a model from the server."""
     from distllm.cli.models import _unload_model
-    _unload_model(host, port, model_id)
+    if not _unload_model(host, port, model_id):
+        raise typer.Exit(code=1)
 
 
 # --- cluster group ---
@@ -1767,6 +1769,10 @@ def daas_status(
             console.print(f"  Cost: ${metrics.get('cost_per_hour', 0):.2f}/hr")
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to DaaS server at {host}:{port}[/red]")
+        raise typer.Exit(1)
+    except httpx.HTTPStatusError as e:
+        console.print(f"[red]DaaS server error: {e}[/red]")
+        raise typer.Exit(1)
 
 
 @daas_app.command("benchmark")
@@ -1820,8 +1826,10 @@ def daas_benchmark(
             console.print(f"  Latency p99: {latencies[int(len(latencies) * 0.99)] * 1000:.1f}ms")
         else:
             console.print("[red]All requests failed[/red]")
+            return 1
+        return 0
 
-    asyncio.run(_bench())
+    raise typer.Exit(code=asyncio.run(_bench()))
 
 
 # --- Draft fleet management ---
