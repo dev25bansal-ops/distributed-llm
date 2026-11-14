@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -298,11 +299,19 @@ def _topology_info() -> dict[str, Any]:
     """Best-effort NVLink / PCIe link info (empty if not discoverable)."""
     info: dict[str, Any] = {"nvlink": False, "pcie_links": []}
 
-    # nvidia-smi topo -m prints an ASCII matrix; just confirm the binary works.
+    # nvidia-smi topo -m prints an ASCII matrix plus a LEGEND that mentions
+    # "NVLink" on every machine — even a single-GPU laptop with zero links.
+    # Substring-matching "NVLink" therefore always reported nvlink=true.
+    # Real NVLink links appear in the matrix rows as NV1/NV2/.../NV# markers,
+    # so require one of those; fall back to "NVLink" only in the body above
+    # the legend.
     if shutil.which("nvidia-smi"):
         out = _safe_run(["nvidia-smi", "topo", "-m"])
-        if out and "NVLink" in out:
-            info["nvlink"] = True
+        if out:
+            # Only the matrix body (above the legend) can carry real link
+            # markers; the legend names NVLink on every machine.
+            body = out.split("Legend:", 1)[0]
+            info["nvlink"] = re.search(r"\bNV\d+\b", body) is not None
         info["pcie_links"] = []  # Don't dump the full matrix — too noisy for CLI
 
     # Linux: enumerate PCIe devices matching NVIDIA vendor 0x10de.

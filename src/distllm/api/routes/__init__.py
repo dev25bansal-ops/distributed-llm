@@ -21,6 +21,7 @@ from .model_registry import router as model_registry_router
 from .prompts import router as prompts_router
 from .router_admin import router as router_admin_router
 from .scheduler import router as scheduler_router
+from .speculative import router as speculative_router
 from .webrtc import router as webrtc_router
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "leaderboard_router",
     "scheduler_router",
     "router_admin_router",
+    "speculative_router",
     "defrag_router",
     "batch_router",
     "eval_router",

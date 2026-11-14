@@ -53,6 +53,7 @@ from distllm.api.routes import (
     router_admin_router,
     # Additional SHOULD_MOUNT routers
     scheduler_router,  # OPS_RUNBOOK docs; tests/api/test_scheduler.py mounts & exercises
+    speculative_router,  # `distllm draft fleet-status` / `migration-status`
     webrtc_router,
 )
 
@@ -913,6 +914,7 @@ app.include_router(leaderboard_router)
 app.include_router(prompts_router)
 app.include_router(model_registry_router)
 app.include_router(router_admin_router)
+app.include_router(speculative_router)
 app.include_router(batch_router)
 app.include_router(eval_router)
 app.include_router(metrics_history_router)

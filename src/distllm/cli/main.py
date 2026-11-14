@@ -731,7 +731,10 @@ def model_list(
 ):
     """List available and loaded models."""
     from distllm.cli.models import _list_models
-    _list_models(host, port)
+    if _list_models(host, port) is False:
+        # Unreachable server / HTTP error already printed: exit nonzero so a
+        # script sees the failure instead of reading exit 0 as success.
+        raise typer.Exit(code=1)
 
 
 @model_app.command("info")
@@ -742,7 +745,8 @@ def model_info(
 ):
     """Show detailed model information."""
     from distllm.cli.models import _model_info
-    _model_info(host, port, model_id)
+    if _model_info(host, port, model_id) is False:
+        raise typer.Exit(code=1)
 
 
 @model_app.command("search")
@@ -1848,6 +1852,21 @@ def draft_fleet_status(
                 console.print(table)
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to coordinator at {host}:{port}[/red]")
+    except httpx.HTTPStatusError as e:
+        # The route may be absent on a coordinator older than this CLI, or
+        # the key may lack inference-admin. Report which, not a raw traceback.
+        if e.response.status_code == 404:
+            console.print(
+                "[yellow]This coordinator does not expose the draft fleet "
+                "API (upgrade the coordinator).[/yellow]"
+            )
+        elif e.response.status_code in (401, 403):
+            console.print(
+                "[yellow]Not authorized to read the draft fleet "
+                "(needs an inference-admin key).[/yellow]"
+            )
+        else:
+            console.print(f"[red]Draft fleet status failed: HTTP {e.response.status_code}[/red]")
 
 
 @draft_app.command("migration-status")
@@ -1876,6 +1895,19 @@ def draft_migration_status(
                 console.print(f"  GPU low threshold: {config.get('gpu_low_threshold', 40)}%")
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to coordinator at {host}:{port}[/red]")
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            console.print(
+                "[yellow]This coordinator does not expose the draft migration "
+                "API (upgrade the coordinator).[/yellow]"
+            )
+        elif e.response.status_code in (401, 403):
+            console.print(
+                "[yellow]Not authorized to read draft migration status "
+                "(needs an inference-admin key).[/yellow]"
+            )
+        else:
+            console.print(f"[red]Draft migration status failed: HTTP {e.response.status_code}[/red]")
 
 
 @app.command()

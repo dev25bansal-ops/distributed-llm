@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import typer
 from pydantic import BaseModel, Field, field_validator, model_validator
 from rich.console import Console
 from rich.table import Table
@@ -122,7 +123,7 @@ def _list_models(host: str, port: int):
         models = data.get("data", [])
         if not models:
             console.print("[yellow]No models available[/yellow]")
-            return
+            return True
 
         table = Table(title="Models")
         table.add_column("ID", style="cyan")
@@ -133,10 +134,13 @@ def _list_models(host: str, port: int):
             table.add_row(m.get("id", ""), m.get("object", ""), m.get("owned_by", ""))
 
         console.print(table)
+        return True
     except httpx.ConnectError:
         _report_connect_error(host, port)
+        return False
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Error:[/red] {format_http_error(e)}")
+        return False
 
 
 def _model_info(host: str, port: int, model_id: str):
@@ -152,7 +156,9 @@ def _model_info(host: str, port: int, model_id: str):
 
         if not target:
             console.print(f"[red]Model '{model_id}' not found[/red]")
-            return
+            # A missing model is a failed lookup: the command exits nonzero so
+            # scripts can detect it instead of reading exit 0 as "found".
+            return False
 
         table = Table(title=f"Model: {model_id}")
         table.add_column("Property", style="cyan")
@@ -162,10 +168,13 @@ def _model_info(host: str, port: int, model_id: str):
             table.add_row(key, str(value))
 
         console.print(table)
+        return True
     except httpx.ConnectError:
         _report_connect_error(host, port)
+        return False
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Error:[/red] {format_http_error(e)}")
+        return False
 
 
 def _load_model(host: str, port: int, model: str, dtype: str = "float16"):
