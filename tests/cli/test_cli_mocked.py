@@ -40,7 +40,10 @@ class TestClusterCommands:
         client.set_get(side_effect=httpx.ConnectError("refused"))
         monkeypatch.setattr("distllm.cli.cluster._get_client", StubFn(return_value=client))
         result = runner.invoke(app, ["cluster", "status"])
-        assert result.exit_code == 0
+        # A dead coordinator is a failure: the command prints the diagnostic
+        # and must exit nonzero so `distllm cluster status || alert` fires.
+        assert result.exit_code != 0
+        assert "Could not connect" in result.output
 
 
 class _StubSession:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import typer
 from rich.console import Console
@@ -104,6 +105,16 @@ def config_openapi(output: str = "", format: str = "json") -> None:
     that can be used with code generators (openapi-generator, swagger-codegen),
     API gateways, and documentation tools.
     """
+    # Reject unknown formats instead of silently emitting JSON: the help text
+    # documents ``json`` or ``yaml`` only, and writing JSON into e.g. a .xml
+    # path while printing a success banner claims a format we never produced.
+    fmt = (format or "json").strip().lower()
+    if fmt not in ("json", "yaml"):
+        console.print(
+            f"[red]Unsupported format:[/red] {format!r} (expected 'json' or 'yaml')"
+        )
+        raise typer.Exit(2)
+
     # Build the FastAPI app to extract the schema
     from distllm.api.server import app as fastapi_app
 
@@ -113,13 +124,17 @@ def config_openapi(output: str = "", format: str = "json") -> None:
     schema["info"]["x-distllm-version"] = "0.4.0"
     schema["info"]["x-sdk-version"] = "1.0.0"
 
-    if format == "yaml":
+    if fmt == "yaml":
         try:
             import yaml
             content = yaml.dump(schema, default_flow_style=False, sort_keys=False)
         except ImportError:
-            console.print("[yellow]PyYAML not installed, falling back to JSON[/yellow]")
-            content = json.dumps(schema, indent=2)
+            # --format yaml was explicitly requested; silently falling back to
+            # JSON hands the caller a format it did not ask for.
+            console.print(
+                "[red]PyYAML is required for --format yaml but is not installed[/red]"
+            )
+            raise typer.Exit(1) from None
     else:
         content = json.dumps(schema, indent=2)
 
@@ -128,4 +143,8 @@ def config_openapi(output: str = "", format: str = "json") -> None:
             f.write(content)
         console.print(f"[green]OpenAPI spec written to {output}[/green]")
     else:
-        console.print(content)
+        # write() rather than console.print(): Rich wraps long lines at the
+        # terminal width, which inserts newlines inside JSON/YAML scalars and
+        # makes stdout unparseable (the -o file path is unaffected).
+        sys.stdout.write(content + "\n")
+        sys.stdout.flush()

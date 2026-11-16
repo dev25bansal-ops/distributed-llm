@@ -124,8 +124,22 @@ def run_quickstart(
             "Qwen/Qwen2.5-7B-Instruct[/cyan]"
         )
         return 1
+    if model:
+        # The user named this model, so nothing here measured its fit -- and a
+        # typo would otherwise fail minutes later inside the spawned server.
+        # Run the same pre-flight `cluster start` uses: a repository that does
+        # not exist exits 1 now; network trouble does not block the start.
+        from distllm.cli.cluster import _validate_model_or_exit
+
+        try:
+            _validate_model_or_exit(chosen)
+        except SystemExit as exc:
+            return int(exc.code or 1)
     console.print(f"\n[bold]2. Model:[/bold] [green]{chosen}[/green]")
-    console.print("[dim]   (largest one measured to fit this hardware)[/dim]")
+    if model:
+        console.print("[dim]   (your --model; not measured against this hardware)[/dim]")
+    else:
+        console.print("[dim]   (largest one measured to fit this hardware)[/dim]")
 
     if no_start:
         console.print(

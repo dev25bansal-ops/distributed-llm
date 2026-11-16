@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import os
 import socket
 import sys
 import time
@@ -136,9 +137,33 @@ def _check_catalog(timeout: float = 15.0) -> Check:
 
 
 def _check_port_free(port: int) -> Check:
-    """A default port that is already taken will break cluster start."""
+    """A default port that is already taken will break cluster start.
+
+    A bind probe alone is not enough: with SO_REUSEADDR set, Windows lets a
+    second socket bind an address that is actively served (the coordinator
+    listens on the IPv6 wildcard, yet an IPv4 bind to 127.0.0.1 still
+    succeeds), so that probe called live ports free. A completed TCP
+    connect is the definitive "something answers here" signal; the bind,
+    without SO_REUSEADDR, additionally catches a socket that holds the
+    address without accepting connections.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(0.5)
+    try:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            return Check(f"port {port}", WARN, "already in use")
+    finally:
+        probe.close()
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name != "nt":
+            # POSIX reads SO_REUSEADDR as "ignore TIME_WAIT", not "share a
+            # live listener", so a just-stopped server's port is not
+            # misreported as in use; an active listener still refuses the
+            # bind. Windows' SO_REUSEADDR lets a second socket hijack a
+            # served port, which is why the connect probe above exists and
+            # the bind here stays strict there.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", port))
         except OSError:

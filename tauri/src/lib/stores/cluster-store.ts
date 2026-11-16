@@ -94,7 +94,11 @@ function stopPoll() {
 function handleVisibility() {
   if (document.hidden) {
     stopPoll();
-  } else {
+  } else if (listeners.length > 0) {
+    // Only resume when something is actually listening. The last
+    // unsubscribe already stopped the poller; restarting on a tab focus
+    // change after that left a timer polling the backend forever with no
+    // subscribers (and no backoff consumer) to justify it.
     startPoll();
   }
 }

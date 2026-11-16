@@ -152,17 +152,26 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
                     elif isinstance(roster, list):
                         nodes = roster
 
-            # /v1/models — model count
+            # /v1/models — model count. /health is unauthenticated, so a bad
+            # API key still passes the liveness check while /v1/models answers
+            # 401; swallowing that reported OK with models=0 under an invalid
+            # credential. A rejected key (or an unreadable models payload)
+            # means the count is unknown — say so instead of inventing 0.
             models: list[dict[str, Any]] = []
+            models_known = True
+            auth_rejected = False
             try:
                 models_resp = client.get(f"{base_url}/v1/models")
                 if models_resp.status_code == 200:
                     models_data = models_resp.json()
                     if isinstance(models_data, dict):
                         models = list(models_data.get("data", []))
+                else:
+                    models_known = False
+                    auth_rejected = models_resp.status_code in (401, 403)
             except Exception:
-                # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
-                pass
+                # CQ-08: best-effort: the count stays unknown (models=unknown) rather than 0.
+                models_known = False
 
             healthy_nodes = sum(
                 1
@@ -183,7 +192,11 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
             load = (mem_used / mem_total) if mem_total > 0 else 0.0
 
             overall = health.get("status", "unknown")
-            if overall not in ("ok", "healthy"):
+            if auth_rejected:
+                # The liveness endpoint answered but the credential was
+                # rejected: the health picture is unverified, not OK.
+                status = "degraded"
+            elif overall not in ("ok", "healthy"):
                 status = "degraded"
             elif total_nodes > 0 and healthy_nodes < total_nodes:
                 status = "degraded"
@@ -194,16 +207,19 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
                 {
                     "status": status,
                     "nodes": total_nodes,
-                    "models": len(models),
+                    "models": len(models) if models_known else None,
                     "load": round(load, 3),
                 }
             )
 
+            models_field = str(len(models)) if models_known else "unknown"
             line = (
                 f"{status.upper():4}  coordinator={host}:{port}  "
                 f"nodes={total_nodes}  healthy={healthy_nodes}  "
-                f"models={len(models)}  load={load:.0%}"
+                f"models={models_field}  load={load:.0%}"
             )
+            if auth_rejected:
+                line += "  (API key rejected: set DISTLLM_API_KEY or API_KEY)"
             summary["line"] = line
             return json.dumps(summary)
 

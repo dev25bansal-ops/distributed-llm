@@ -4,6 +4,7 @@ Owns the ``cert_app`` Typer group registered by :mod:`distllm.cli.main`
 on the ``security cert`` sub-group (``distllm security cert ...``).
 """
 
+import contextlib
 import datetime
 import json
 import os
@@ -28,28 +29,56 @@ def _revocations_path(cert_dir: str) -> Path:
     return Path(cert_dir) / REVOCATIONS_FILENAME
 
 
-def _load_revocations(cert_dir: str) -> dict[str, dict]:
-    """Read the revocation ledger; an unreadable ledger reads as empty."""
+def _load_revocations(cert_dir: str, *, strict: bool = False) -> dict[str, dict]:
+    """Read the revocation ledger; an unreadable ledger reads as empty.
+
+    ``strict`` is for a caller that is about to rewrite the ledger: a
+    missing file is an empty ledger, but an existing file that cannot be
+    parsed (or has a foreign shape) raises instead of reading as empty --
+    silently rewriting from an empty base discarded every earlier record.
+    """
     try:
         payload = json.loads(_revocations_path(cert_dir).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError, UnicodeDecodeError):
+        if strict:
+            raise
         return {}
     entries = payload.get("revoked") if isinstance(payload, dict) else None
-    if not isinstance(entries, dict):
+    if entries is None:
+        if strict and payload:
+            raise ValueError("existing ledger has an unrecognised shape")
         return {}
-    return {host: rec for host, rec in entries.items() if isinstance(rec, dict)}
+    if not isinstance(entries, dict):
+        if strict:
+            raise ValueError("existing ledger has an unrecognised shape")
+        return {}
+    valid = {host: rec for host, rec in entries.items() if isinstance(rec, dict)}
+    if strict and len(valid) != len(entries):
+        raise ValueError("existing ledger contains malformed records")
+    return valid
 
 
 def _write_revocations(cert_dir: str, entries: dict[str, dict]) -> None:
-    """Atomically persist the revocation ledger."""
+    """Atomically persist the revocation ledger.
+
+    The temporary file must not survive a failed replace: a leftover
+    ``revocations.json.tmp`` next to a ledger that could not be written
+    looked like state the command had created.
+    """
     path = _revocations_path(cert_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(
-        json.dumps({"revoked": entries}, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(
+            json.dumps({"revoked": entries}, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
 def _cert_serial(cert_path: Path | None) -> str | None:
@@ -169,7 +198,20 @@ def cert_revoke(
     mgr = CertificateManager(cert_dir=cert_dir)
     cert_path = mgr.cert_path(common_name)
     key_path = mgr.key_path(common_name)
-    existing_record = _load_revocations(cert_dir).get(common_name)
+    try:
+        existing_entries = _load_revocations(cert_dir, strict=True)
+    except (OSError, ValueError) as e:
+        console.print(
+            f"[red]Revocation ledger could not be read:[/] {_revocations_path(cert_dir)}"
+        )
+        console.print(f"  {e}")
+        console.print(
+            "Refusing to revoke: rewriting the ledger from an empty base would "
+            "discard the earlier revocation records it still holds."
+        )
+        console.print("Nothing was revoked.")
+        raise typer.Exit(1)
+    existing_record = existing_entries.get(common_name)
     if cert_path is None and key_path is None:
         if existing_record:
             console.print(
@@ -182,7 +224,7 @@ def cert_revoke(
         raise typer.Exit(1)
 
     serial = _cert_serial(cert_path)
-    entries = _load_revocations(cert_dir)
+    entries = existing_entries
     entries[common_name] = {
         "host": common_name,
         "serial": serial,

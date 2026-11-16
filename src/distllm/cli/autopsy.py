@@ -83,27 +83,75 @@ def _looks_like_auth_failure(value: Any) -> bool:
     return False
 
 
+def _collection_error(value: Any) -> str:
+    """Error text if *value* is a bare ``{"error": ...}`` stub, else "".
+
+    ``_fetch_json`` and the metrics fetch record transport failures
+    (connection refused, timeout, non-JSON body) as ``{"error": "..."}`` in
+    place of the payload. A report whose coordinator sections are all such
+    stubs contains no cluster data at all.
+    """
+    if not isinstance(value, dict) or set(value) != {"error"}:
+        return ""
+    err = value["error"]
+    if isinstance(err, dict):
+        return str(err.get("message") or err.get("detail") or err)
+    return str(err)
+
+
+def _looks_like_collection_error(value: Any) -> bool:
+    """True if *value* is an ``{"error": ...}`` stub rather than data."""
+    return bool(_collection_error(value))
+
+
 def _finish_report(
     data: dict,
     output_path: str,
     rejected_sections: set[str],
 ) -> str:
-    """Write the report, surface auth failures, and fail hard when total.
+    """Write the report, surface auth/transport failures, fail hard when total.
 
     A 401 from one admin route still leaves a partially useful report, so it
     only produces a warning; when every core admin section was rejected the
-    report contains nothing diagnostic and the command exits non-zero.
+    report contains nothing diagnostic and the command exits non-zero. Same
+    rule for an unreachable coordinator: the local data (system, GPU, configs)
+    is still written, but a run that collected nothing from the coordinator
+    must not exit 0 with a bare "Health: unknown".
     """
     failed: list[str] = []
-    for section in ("health", "metrics", *_AUTH_CORE_SECTIONS):
+    unreachable: list[str] = []
+    coordinator_sections = ("health", "metrics", *_AUTH_CORE_SECTIONS)
+    for section in coordinator_sections:
         if section not in data:
             continue
         if section in rejected_sections or _looks_like_auth_failure(data.get(section)):
             failed.append(section)
+        elif _looks_like_collection_error(data.get(section)):
+            unreachable.append(section)
     if failed:
         data["auth_failures"] = failed
+    if unreachable:
+        data["unreachable_sections"] = unreachable
 
     path = _write_report(data, output_path)
+
+    if unreachable:
+        coordinator = data.get("coordinator", "the coordinator")
+        print(
+            f"WARNING: {len(unreachable)} section(s) could not be collected "
+            f"from {coordinator}: {', '.join(unreachable)}",
+            file=sys.stderr,
+        )
+        present = [s for s in coordinator_sections if s in data]
+        if len(unreachable) == len(present):
+            print(
+                f"Error: the coordinator at {coordinator} returned no usable "
+                "data; the report contains only locally collected diagnostics "
+                "(system, GPU, config files) and must not be read as a cluster "
+                "health report.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
 
     if failed:
         print(
@@ -342,6 +390,12 @@ def _write_report(data: dict, output_path: str) -> str:
     health = data.get("health", {})
     if _looks_like_auth_failure(health):
         print("  Health: unknown (health endpoint rejected the request with 401)")
+    elif _looks_like_collection_error(health):
+        coordinator = data.get("coordinator", "the coordinator")
+        print(
+            f"  Health: unknown (could not reach {coordinator}: "
+            f"{health.get('error')})"
+        )
     elif data.get("auth_failures"):
         # A status from a partial report must not be read as "everything is
         # fine" -- the admin sections that would confirm it were rejected.
@@ -353,14 +407,18 @@ def _write_report(data: dict, output_path: str) -> str:
         status = health.get("status", "unknown") if isinstance(health, dict) else "unknown"
         print(f"  Health: {status}")
     nodes_data = data.get("nodes", {})
-    if isinstance(nodes_data, dict):
+    if _looks_like_collection_error(nodes_data):
+        print("  Nodes: unknown (node list could not be collected)")
+    elif _looks_like_auth_failure(nodes_data):
+        print("  Nodes: unknown (node list was rejected with 401)")
+    elif isinstance(nodes_data, dict):
         node_list = nodes_data.get("nodes", [])
         node_count = len(node_list) if isinstance(node_list, (list, dict)) else "unknown"
+        print(f"  Nodes: {node_count}")
     elif isinstance(nodes_data, int):
-        node_count = nodes_data
+        print(f"  Nodes: {nodes_data}")
     else:
-        node_count = "unknown"
-    print(f"  Nodes: {node_count}")
+        print("  Nodes: unknown")
     print(f"  GPU: {len(data.get('gpu', []))} devices")
     return output_path
 

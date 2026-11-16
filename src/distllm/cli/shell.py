@@ -171,11 +171,24 @@ def read_file_for_context(path_str: str) -> dict[str, str] | None:
     return {"path": str(path), "content": text}
 
 
-def expand_at_files(prompt: str, attached: list[dict[str, str]], console_: Console) -> str:
+def _note_failure(failures: list[str] | None, message: str) -> None:
+    """Record *message* when the caller wants failures collected for the exit code."""
+    if failures is not None:
+        failures.append(message)
+
+
+def expand_at_files(
+    prompt: str,
+    attached: list[dict[str, str]],
+    console_: Console,
+    failures: list[str] | None = None,
+) -> str:
     """Replace ``@path`` tokens with the file's contents.
 
     Attachments collected via ``/file`` are prepended as a context block so the
     model sees them even when the prompt does not mention the path again.
+    *failures*, when supplied, collects every ``@path`` that could not be read,
+    so a scripted run exits nonzero instead of looking successful.
     """
     for match in list(_AT_FILE.finditer(prompt)):
         token = match.group(1)
@@ -183,6 +196,8 @@ def expand_at_files(prompt: str, attached: list[dict[str, str]], console_: Conso
         if loaded:
             attached.append(loaded)
             prompt = prompt.replace(f"@{token}", f"[attached: {token}]", 1)
+        else:
+            _note_failure(failures, f"could not attach @{token}")
 
     if not attached:
         return prompt
@@ -321,8 +336,12 @@ async def stream_turn(session: Session, base_url: str, *, request_id: str = ""):
                     )
 
 
-def handle_slash(line: str, session: Session) -> bool:
-    """Execute a slash command. Returns True when the shell should exit."""
+def handle_slash(line: str, session: Session, failures: list[str] | None = None) -> bool:
+    """Execute a slash command. Returns True when the shell should exit.
+
+    *failures*, when supplied, collects every command that failed, so a
+    scripted stdin run exits nonzero instead of looking successful.
+    """
     parts = line.split(None, 1)
     cmd = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
@@ -344,6 +363,7 @@ def handle_slash(line: str, session: Session) -> bool:
                 console.print(f"[green]Temperature:[/green] {session.temperature}")
             except ValueError:
                 console.print("[red]Temperature must be a number[/red]")
+                _note_failure(failures, f"/temp rejected {arg!r}")
         else:
             console.print(f"[cyan]Temperature:[/cyan] {session.temperature}")
     elif cmd == "/max":
@@ -353,6 +373,7 @@ def handle_slash(line: str, session: Session) -> bool:
                 console.print(f"[green]Max tokens:[/green] {session.max_tokens}")
             except ValueError:
                 console.print("[red]Max tokens must be an integer[/red]")
+                _note_failure(failures, f"/max rejected {arg!r}")
         else:
             console.print(f"[cyan]Max tokens:[/cyan] {session.max_tokens}")
     elif cmd == "/system":
@@ -366,12 +387,15 @@ def handle_slash(line: str, session: Session) -> bool:
         loaded = read_file_for_context(arg) if arg else None
         if not arg:
             console.print("[dim]Usage: /file <path>[/dim]")
+            _note_failure(failures, "/file called without a path")
         elif loaded:
             session.attached.append(loaded)
             console.print(
                 f"[green]Attached[/green] {loaded['path']} "
                 f"({len(loaded['content'])} chars) — sent with your next message"
             )
+        else:
+            _note_failure(failures, f"/file could not attach {arg}")
     elif cmd == "/files":
         if not session.attached:
             console.print("[dim]Nothing attached. Use /file <path> or @path.[/dim]")
@@ -392,6 +416,7 @@ def handle_slash(line: str, session: Session) -> bool:
                 loaded_session = load_session(arg)
             except FileNotFoundError as exc:
                 console.print(f"[red]{exc}[/red]")
+                _note_failure(failures, f"/load: {exc}")
             else:
                 session.__dict__.update(loaded_session.__dict__)
                 console.print(
@@ -405,6 +430,7 @@ def handle_slash(line: str, session: Session) -> bool:
     else:
         console.print(f"[red]Unknown command:[/red] {cmd}")
         console.print("[dim]Type /help for the list.[/dim]")
+        _note_failure(failures, f"unknown command {cmd}")
     return False
 
 
@@ -490,7 +516,7 @@ def run_shell(
     max_tokens: int = 1024,
     session_name: str = "",
 ) -> int:
-    """Interactive loop. Returns a process exit code."""
+    """Interactive loop. Returns a process exit code (1 when a turn failed)."""
     import asyncio
 
     session = Session(
@@ -514,6 +540,16 @@ def run_shell(
 
     render_welcome(model, base_url, session)
 
+    # True once any turn fails (connection refused, HTTP 4xx/5xx, ...). A
+    # scripted run must not look successful just because the REPL kept going:
+    # `distllm shell < script && next` would otherwise proceed as if the turn
+    # had been answered.
+    turn_failed = False
+    # Failed slash commands and unreadable @file attachments are failures too:
+    # the user asked for something the shell could not deliver, so a scripted
+    # run must signal it through the exit code as well.
+    failures: list[str] = []
+
     while True:
         try:
             line = prompt_session.prompt("> ").strip()
@@ -527,11 +563,11 @@ def run_shell(
             continue
 
         if line.startswith("/"):
-            if handle_slash(line, session):
+            if handle_slash(line, session, failures):
                 break
             continue
 
-        text = expand_at_files(line, session.attached, console)
+        text = expand_at_files(line, session.attached, console, failures)
         session.attached.clear()
         session.messages.append({"role": "user", "content": text})
 
@@ -550,6 +586,7 @@ def run_shell(
             session.messages.pop()
             continue
         except Exception as exc:  # surfaced, never swallowed
+            turn_failed = True
             console.print(f"\n[red]Error:[/red] {exc}")
             session.messages.pop()
             console.print(
@@ -570,4 +607,4 @@ def run_shell(
         except OSError:
             pass
     console.print("[dim]Goodbye.[/dim]")
-    return 0
+    return 1 if turn_failed or failures else 0

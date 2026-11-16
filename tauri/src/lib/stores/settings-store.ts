@@ -54,7 +54,11 @@ function loadSettings(): AppSettings {
 }
 
 function saveSettings(settings: AppSettings) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Quota exceeded / storage disabled — settings still apply in memory.
+  }
 }
 
 export function applyTheme(theme?: "dark" | "light" | "auto") {

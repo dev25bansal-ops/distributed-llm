@@ -163,7 +163,9 @@ class TestClusterListNodes:
         ):
             result = runner.invoke(app, ["cluster", "list-nodes"])
 
-        assert result.exit_code == 0, result.output
+        # A 401 is a failed lookup: the message is friendly but the exit
+        # status must say "this did not work".
+        assert result.exit_code != 0, result.output
         assert "Unauthorized" in result.output
         assert "DISTLLM_API_KEY" in result.output
 
@@ -176,7 +178,7 @@ class TestClusterListNodes:
                 app, ["cluster", "list-nodes", "--coordinator", "localhost", "--port", "9999"]
             )
 
-        assert result.exit_code == 0, result.output
+        assert result.exit_code != 0, result.output
         assert "Could not connect to coordinator at localhost:9999" in result.output
         assert "distllm cluster start" in result.output
 
@@ -246,7 +248,7 @@ class TestClusterStatus:
                 app, ["cluster", "status", "--host", "localhost", "--port", "9999"]
             )
 
-        assert result.exit_code == 0, result.output
+        assert result.exit_code != 0, result.output
         assert "Could not connect to coordinator at localhost:9999" in result.output
         assert "distllm cluster start" in result.output
 
@@ -535,7 +537,9 @@ class TestClusterLeavePortDefaults:
         ):
             result = runner.invoke(app, ["cluster", "leave", "ghost"])
 
-        assert result.exit_code == 0, result.output
+        # 'not registered' means nothing was left, so the exit status must
+        # not claim the leave succeeded.
+        assert result.exit_code != 0, result.output
         assert "not registered" in result.output
 
     def test_drain_also_talks_to_rest_port(self, monkeypatch):

@@ -342,15 +342,23 @@ def _start_metrics_server(coordinator_url: str, port: int):
 
     Binds synchronously so callers learn immediately whether the port is
     available (OSError propagates), then serves in a daemon thread.
+    A port already served on localhost is rejected up front: binding
+    0.0.0.0 does not conflict with a foreign 127.0.0.1 listener on Windows,
+    and the advertised localhost URL would then reach that listener instead
+    of this server.
     Returns the live :class:`http.server.HTTPServer` so the caller can
     shut it down.
     """
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
+    # Uptime is seconds since this endpoint started serving — never a unix
+    # epoch, which would make rate()/restart detection meaningless.
+    started_at = time.monotonic()
+
     class MetricsHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/metrics":
-                metrics = _collect_metrics(coordinator_url)
+                metrics = _collect_metrics(coordinator_url, started_at)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; version=0.0.4")
                 self.end_headers()
@@ -367,6 +375,14 @@ def _start_metrics_server(coordinator_url: str, port: int):
         def log_message(self, format, *args):
             pass  # Suppress request logging
 
+    # A foreign listener on 127.0.0.1:<port> does not make the 0.0.0.0 bind
+    # below fail (Windows allows it), but it shadows the advertised
+    # localhost URL — refuse instead of claiming a dead endpoint.
+    if _check_port(port):
+        raise OSError(
+            f"port {port} is already in use on localhost by another process"
+        )
+
     server = HTTPServer(("0.0.0.0", port), MetricsHandler)
     thread = threading.Thread(
         target=server.serve_forever,
@@ -377,8 +393,13 @@ def _start_metrics_server(coordinator_url: str, port: int):
     return server
 
 
-def _collect_metrics(coordinator_url: str) -> str:
-    """Collect metrics from the coordinator and format as Prometheus text."""
+def _collect_metrics(coordinator_url: str, started_at: float | None = None) -> str:
+    """Collect metrics from the coordinator and format as Prometheus text.
+
+    ``started_at`` is a :func:`time.monotonic` timestamp marking when the
+    metrics endpoint began serving; ``distllm_uptime_seconds`` is the time
+    elapsed since then (not the wall clock).
+    """
     import httpx
 
     lines = []
@@ -400,6 +421,7 @@ def _collect_metrics(coordinator_url: str) -> str:
     lines.append("# TYPE distllm_up gauge")
     lines.append("distllm_up 1")
     lines.append("# TYPE distllm_uptime_seconds gauge")
-    lines.append(f"distllm_uptime_seconds {time.time()}")
+    uptime = time.monotonic() - started_at if started_at is not None else 0.0
+    lines.append(f"distllm_uptime_seconds {uptime:.3f}")
 
     return "\n".join(lines) + "\n"

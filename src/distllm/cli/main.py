@@ -310,7 +310,7 @@ def completion_command(
 ) -> None:
     """Generate shell autocomplete scripts for distllm CLI.
 
-    For one-step installation in your current shell, prefer::
+    For one-step installation in your current shell, prefer:
 
         distllm --install-completion
 
@@ -372,6 +372,15 @@ Register-ArgumentCompleter -Native -CommandName distllm -ScriptBlock {
 """
     else:
         script = ""
+
+    # `distllm completion bash >> ~/.bashrc` is the documented install. When
+    # stdout is redirected, emit only the script: the banner and footer are
+    # not shell syntax, and writing them into an rc file made every new shell
+    # print "Generated: command not found".
+    if not sys.stdout.isatty():
+        sys.stdout.write(script)
+        sys.stdout.flush()
+        return
 
     console.print(f"[green]Generated {shell} completion script:[/green]")
     console.print()
@@ -579,10 +588,11 @@ def system_schedule_viz(
         logger.warning("--api-key is deprecated. Set API_KEY env var instead.")
     import httpx
 
-    from distllm.core.schedule_viz import ScheduleVisualizer
-
     base_url = f"http://{host}:{port}"
-    headers = {}
+    # The flag is deprecated in favour of the env var, so the env var must
+    # actually be read: building headers only from --api-key meant the
+    # recommended invocation was the one that got a 401.
+    headers = _cli_auth_headers()
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
@@ -612,9 +622,28 @@ def system_schedule_viz(
             console.print(f"  {key}: {val}")
 
     if output:
-        # Generate HTML from current stats
-        viz = ScheduleVisualizer()
-        html = viz.to_html(output)
+        # The coordinator API only exposes current counters, not the
+        # per-iteration history the visualizer's timeline needs — so a bare
+        # visualizer rendered an empty "No scheduling history captured."
+        # placeholder. Emit the live stats as the report instead: real
+        # numbers now, rather than a truthful-but-empty page.
+        rows = "".join(
+            f"<tr><td>{key.replace('_', ' ')}</td><td>{val}</td></tr>"
+            for key, val in stats.items()
+            if not isinstance(val, (dict, list))
+        )
+        html = (
+            "<!DOCTYPE html><html><head><title>DistLLM Scheduler Stats</title>"
+            "<style>body{font-family:monospace;background:#1a1a2e;color:#e0e0e0;"
+            "padding:20px}table{border-collapse:collapse}td{border:1px solid #333;"
+            "padding:6px 10px}th{background:#16213e;color:#00d4ff;padding:6px 10px}"
+            "</style></head><body><h1>DistLLM Scheduler Stats</h1>"
+            f"<table><tr><th>Metric</th><th>Value</th></tr>{rows}</table>"
+            f"<p style='color:#666;font-size:11px;'>Source: {base_url}/v1/scheduler/stats"
+            f" — {time.strftime('%Y-%m-%d %H:%M:%S')}</p></body></html>"
+        )
+        with open(output, "w", encoding="utf-8") as f:
+            f.write(html)
         console.print(f"\n[green]HTML written to {output}[/green]")
 
 
@@ -696,6 +725,16 @@ def config_openapi(
     """
     import json
 
+    # Reject unknown formats instead of silently emitting JSON: the help
+    # documents json or yaml only, and writing JSON into e.g. a .xml path
+    # while printing a success banner claims a format that was never produced.
+    fmt = (format or "json").strip().lower()
+    if fmt not in ("json", "yaml"):
+        console.print(
+            f"[red]Unsupported format:[/red] {format!r} (expected 'json' or 'yaml')"
+        )
+        raise typer.Exit(2)
+
     # Build the FastAPI app to extract the schema
     from distllm.api.server import app as fastapi_app
 
@@ -705,13 +744,17 @@ def config_openapi(
     schema["info"]["x-distllm-version"] = _distllm_version()
     schema["info"]["x-sdk-version"] = "1.0.0"
 
-    if format == "yaml":
+    if fmt == "yaml":
         try:
             import yaml
             content = yaml.dump(schema, default_flow_style=False, sort_keys=False)
         except ImportError:
-            console.print("[yellow]PyYAML not installed, falling back to JSON[/yellow]")
-            content = json.dumps(schema, indent=2)
+            # --format yaml was explicitly requested; a silent JSON fallback
+            # would hand the caller a format it did not ask for.
+            console.print(
+                "[red]PyYAML is required for --format yaml but is not installed[/red]"
+            )
+            raise typer.Exit(1) from None
     else:
         content = json.dumps(schema, indent=2)
 
@@ -720,7 +763,11 @@ def config_openapi(
             f.write(content)
         console.print(f"[green]OpenAPI spec written to {output}[/green]")
     else:
-        console.print(content)
+        # write() rather than console.print(): Rich wraps long lines at the
+        # terminal width, inserting raw newlines inside JSON/YAML scalars and
+        # making stdout unparseable (json.loads: "Invalid control character").
+        sys.stdout.write(content + "\n")
+        sys.stdout.flush()
 
 
 # --- model group ---
@@ -783,6 +830,15 @@ def model_search(
             f"[dim]Target: {hw.gpu_name or 'GPU'} — "
             f"{hw.total_vram_gb:.1f} GB VRAM across {hw.gpu_count} device(s)[/dim]"
         )
+
+    # An unknown --source used to fall through to the all-catalog search and
+    # exit 0, so a typo produced a full results table for a catalog the user
+    # did not ask for. Reject anything but the documented values.
+    if source not in ("hf", "ollama", "all"):
+        console.print(
+            f"[red]Invalid --source '{source}':[/red] choose hf, ollama, or all."
+        )
+        raise typer.Exit(1)
 
     if source == "hf":
         found = search_huggingface(query, limit=max(limit * 3, 30))
@@ -1103,7 +1159,10 @@ def model_compress(
 
 
 # --- federated training group ---
-federate_app = typer.Typer(help="Federated fine-tuning: train, merge, status")
+# merge runs inside `train` (POST /v1/federated/rounds/merge); there is no
+# separate `merge` subcommand, so advertising one sent users to a command
+# that exits 2 "No such command 'merge'".
+federate_app = typer.Typer(help="Federated fine-tuning: train, status")
 model_app.add_typer(federate_app, name="federate")
 
 
@@ -1225,6 +1284,8 @@ def federate_status(
                 console.print(f"  Avg loss (last round): {stats['avg_loss_last_round']:.4f}")
     except httpx.ConnectError:
         console.print("[red]Could not connect to coordinator[/red]")
+        # Unreachable is a failed read: a script must not read exit 0 as success.
+        raise typer.Exit(1)
 
 
 # --- benchmark group ---
@@ -1264,6 +1325,38 @@ def benchmark_run(
         if not ok:
             raise typer.Exit(2)
     else:
+        # /v1/completions echoes whatever model id it is given, so a typo
+        # used to produce a full results table attributed to a model that
+        # exists nowhere. Check the server's registry first; the
+        # "distributed-llm" alias and an empty model are accepted by the
+        # API without appearing in the list.
+        import httpx
+
+        available: list[str] = []
+        try:
+            models_resp = httpx.get(
+                f"http://{host}:{port}/v1/models",
+                timeout=5.0,
+                headers=_cli_auth_headers(),
+            )
+            models_resp.raise_for_status()
+            payload = models_resp.json()
+            if isinstance(payload, dict):
+                available = [
+                    m.get("id", "")
+                    for m in payload.get("data", [])
+                    if isinstance(m, dict)
+                ]
+        except Exception:
+            # Unreachable or unauthorised server: let the benchmark itself
+            # surface that failure (it exits nonzero when no request works).
+            available = []
+        if available and model and model != "distributed-llm" and model not in available:
+            console.print(
+                f"[red]Model '{model}' not found.[/red] Available: {available}"
+            )
+            raise typer.Exit(1)
+
         from distllm.cli.benchmark import run_benchmark
         run_benchmark(
             model=model,
@@ -1319,10 +1412,11 @@ def cli_doctor_command(
 ) -> None:
     """Local environment health check (Python, PyTorch, CUDA, ports, disk).
 
-    Companion to ``distllm doctor`` (which checks a *running* cluster).
-    This checks the *local environment* in which the CLI runs.
+    Companion to "distllm system doctor" (full system diagnostics: CUDA,
+    GPU capabilities, network latency, model fit). This checks the local
+    environment in which the CLI runs.
 
-    Use ``--fix`` to auto-install missing optional packages and clean
+    Use --fix to auto-install missing optional packages and clean
     the HuggingFace cache when disk is tight.
     """
     argv: list[str] = []
@@ -1361,7 +1455,7 @@ def benchmark_eval(
 ):
     """Run evaluation benchmarks (MMLU, GSM8K, HumanEval, MT-Bench, Arena).
 
-    Examples::
+    Examples:
 
         distllm benchmark eval my-model
         distllm benchmark eval my-model --benchmarks mmlu,gsm8k,humaneval
@@ -1424,7 +1518,7 @@ def devices_command(
 
     Useful before joining a cluster to confirm the worker can see its GPUs,
     NUMA layout, and link topology. Works on Linux and Windows hosts; the
-    network section requires ``psutil`` if installed (falls back to
+    network section requires psutil if installed (falls back to
     hostname-only otherwise).
     """
     from distllm.cli.devices import print_devices, run_devices
@@ -1450,12 +1544,12 @@ def cache_inspect(
 ):
     """Look up a token_hash in the running server's KV cache and report its metadata.
 
-    Queries ``GET /v1/cache/inspect/{token_hash}`` on the server at
-    ``--host``/``--port``, falling back to in-process caches (coordinator /
+    Queries GET /v1/cache/inspect/{token_hash} on the server at
+    --host/--port, falling back to in-process caches (coordinator /
     registered managers) when the server has no such entry or is not running.
 
-    Returns ``model_id``, ``layer_index``, ``sequence_id``, ``block_count``,
-    and ``last_access_ts``.  Useful for diagnosing cache hit rates or
+    Returns model_id, layer_index, sequence_id, block_count,
+    and last_access_ts.  Useful for diagnosing cache hit rates or
     verifying that a specific prompt-prefix is being cached.
     """
     from distllm.cli.cache import print_cache_inspect, run_cache_inspect
@@ -1484,8 +1578,8 @@ def chat_stream_command(
     """Streaming interactive chat with token-by-token Rich Live display.
 
     Supports multi-line input (Enter=newline, Meta+Enter=submit),
-    persistent history (``~/.distllm/chat_history``), and slash commands
-    (``/help`` for details).
+    persistent history (~/.distllm/chat_history), and slash commands
+    (/help for details).
     """
     from distllm.cli.chat_stream import run_chat_stream
     run_chat_stream(
@@ -1589,8 +1683,8 @@ def dashboard(
     """Open the dashboard in the default browser.
 
     The standalone dashboard was removed in v0.4.0.  The dashboard is now
-    embedded in the API server at ``/dashboard`` (default port 8000).
-    Use ``distllm serve --port <port>`` to run the API server.
+    embedded in the API server at /dashboard (default port 8000).
+    Use "distllm system api --port <port>" to run the API server.
     """
     import webbrowser
 
@@ -1628,6 +1722,7 @@ def system_slo_report(
     from rich.table import Table
     try:
         resp = httpx.get(f"http://{host}:{port}/api/cluster/reputation", timeout=5, headers=_cli_auth_headers())
+        resp.raise_for_status()
         data = resp.json()
         table = Table(title="Cluster SLO Report")
         table.add_column("Metric")
@@ -1638,9 +1733,12 @@ def system_slo_report(
         console = Console()
         console.print(table)
     except Exception as e:
-        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
+        # A dead port or 401 rendered the error as a table row and still
+        # exited 0, so scripts read a failed report as success. Print the
+        # failure and exit nonzero instead of inventing a report.
         console = Console()
         console.print(f"[red]Failed to fetch SLO data: {e}[/red]")
+        raise typer.Exit(1)
 
 
 @benchmark_app.command("profile")
@@ -1706,7 +1804,12 @@ app.add_typer(daas_app, name="daas")
 
 @daas_app.command("serve")
 def daas_serve(
-    model: str = typer.Option("SmolLM-135M", "--model", "-m", help="Draft model name"),
+    model: str = typer.Option(
+        "HuggingFaceTB/SmolLM-135M",
+        "--model",
+        "-m",
+        help="Draft model name (a bare 'SmolLM-135M' is not a resolvable id)",
+    ),
     host: str = typer.Option("0.0.0.0", "--host", help="Bind host"),
     port: int = typer.Option(9000, "--port", "-p", help="Bind port"),
     api_key: str = typer.Option("", "--api-key", help="API key for authentication"),
@@ -1721,9 +1824,9 @@ def daas_serve(
     Exposes an OpenAI-compatible /v1/completions endpoint that serves
     draft tokens for speculative decoding from any CPU/edge device.
 
-    Example::
+    Example:
 
-        distllm daas serve --model SmolLM-135M --port 9000
+        distllm daas serve --model HuggingFaceTB/SmolLM-135M --port 9000
     """
     from distllm.dist.daas_server import DaaSConfig, DaaSServer
 
@@ -1746,12 +1849,21 @@ def daas_serve(
 def daas_status(
     host: str = typer.Option("localhost", "--host", help="DaaS server host"),
     port: int = typer.Option(9000, "--port", "-p", help="DaaS server port"),
+    api_key: str = typer.Option(
+        "", "--api-key", help="API key for a key-protected DaaS server"
+    ),
 ):
     """Show DaaS server status and metrics."""
     import httpx
 
+    # /metrics is admin-gated on a key-protected server; the env-resolved
+    # headers alone cannot reach one that was started with a different key.
+    headers = _cli_auth_headers()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
     try:
-        with httpx.Client(timeout=5.0, headers=_cli_auth_headers()) as client:
+        with httpx.Client(timeout=5.0, headers=headers) as client:
             resp = client.get(f"http://{host}:{port}/metrics")
             resp.raise_for_status()
             metrics = resp.json()
@@ -1782,11 +1894,31 @@ def daas_benchmark(
     requests: int = typer.Option(100, "--requests", "-n", help="Number of requests"),
     tokens: int = typer.Option(16, "--tokens", "-t", help="Tokens per request"),
     concurrent: int = typer.Option(4, "--concurrent", "-c", help="Concurrent requests"),
+    api_key: str = typer.Option(
+        "", "--api-key", help="API key for a key-protected DaaS server"
+    ),
 ):
     """Benchmark a DaaS server's throughput and latency."""
     import asyncio
 
     import httpx
+
+    # The async client used to be built bare, so it could never benchmark a
+    # key-protected DaaS server -- the only kind whose /metrics daas status
+    # can read. Send credentials like the synchronous siblings do.
+    headers = _cli_auth_headers()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    # Semaphore(0) never admits a waiter, so `-c 0` hung forever on the
+    # gather with no output. Reject it up front instead.
+    if requests < 1 or tokens < 1 or concurrent < 1:
+        console.print(
+            "[red]Invalid benchmark parameters:[/red] "
+            f"--requests={requests}, --tokens={tokens}, --concurrent={concurrent} "
+            "must all be at least 1."
+        )
+        raise typer.Exit(2)
 
     async def _bench():
         url = f"http://{host}:{port}/v1/completions"
@@ -1808,7 +1940,7 @@ def daas_benchmark(
                     # CQ-08: count the failure and continue (reported at the end); do not abort the batch.
                     errors += 1
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=headers) as client:
             tasks = [_single_request(client) for _ in range(requests)]
             total_start = time.monotonic()
             await asyncio.gather(*tasks)
@@ -1833,7 +1965,10 @@ def daas_benchmark(
 
 
 # --- Draft fleet management ---
-draft_app = typer.Typer(help="Manage draft model fleet: list, status, migrate")
+# The help used to promise `list, status, migrate` — three subcommands that
+# do not exist, so `draft list` and friends exited 2 "No such command". Name
+# the two commands that are actually registered.
+draft_app = typer.Typer(help="Manage draft model fleet: fleet-status, migration-status")
 app.add_typer(draft_app, name="draft")
 
 
@@ -1879,6 +2014,7 @@ def draft_fleet_status(
                 console.print(table)
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to coordinator at {host}:{port}[/red]")
+        raise typer.Exit(1)
     except httpx.HTTPStatusError as e:
         # The route may be absent on a coordinator older than this CLI, or
         # the key may lack inference-admin. Report which, not a raw traceback.
@@ -1894,6 +2030,8 @@ def draft_fleet_status(
             )
         else:
             console.print(f"[red]Draft fleet status failed: HTTP {e.response.status_code}[/red]")
+        # Nothing was read: a script must not see exit 0 for a 404/401.
+        raise typer.Exit(1)
 
 
 @draft_app.command("migration-status")
@@ -1922,6 +2060,7 @@ def draft_migration_status(
                 console.print(f"  GPU low threshold: {config.get('gpu_low_threshold', 40)}%")
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to coordinator at {host}:{port}[/red]")
+        raise typer.Exit(1)
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
             console.print(
@@ -1935,6 +2074,8 @@ def draft_migration_status(
             )
         else:
             console.print(f"[red]Draft migration status failed: HTTP {e.response.status_code}[/red]")
+        # Nothing was read: a script must not see exit 0 for a 404/401.
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -1983,7 +2124,7 @@ def system_observe(
     Starts a Prometheus-compatible metrics endpoint and generates Grafana
     dashboard provisioning for distributed inference monitoring.
 
-    Examples::
+    Examples:
 
         distllm system observe                          # Full stack
         distllm system observe --metrics-only           # Just metrics
@@ -2045,6 +2186,44 @@ def tune_batch(
     output: str | None = typer.Option(None, "--output", "-o", help="Output file path (JSON)"),
 ):
     """Profile different batch sizes and recommend optimal batch configuration."""
+    # /v1/completions echoes whatever model id it is given, so a typo used to
+    # yield a success table attributed to a model that exists nowhere. Check
+    # the server's registry first, like benchmark run: the "distributed-llm"
+    # alias and an empty model are accepted by the API without being listed.
+    import httpx
+
+    available: list[str] = []
+    try:
+        models_resp = httpx.get(
+            f"http://{host}:{port}/v1/models",
+            timeout=5.0,
+            headers=_cli_auth_headers(),
+        )
+        models_resp.raise_for_status()
+        payload = models_resp.json()
+        if isinstance(payload, dict):
+            available = [
+                m.get("id", "")
+                for m in payload.get("data", [])
+                if isinstance(m, dict)
+            ]
+    except Exception:
+        # Unreachable or unauthorised server: let run_tune_batch surface
+        # that failure (it exits nonzero when every probe fails).
+        available = []
+    # A local model directory / config.json path is a documented --model form
+    # (it never appears in the server's registry), so only reject plain ids.
+    is_local_path = os.path.isdir(model) or os.path.isfile(model)
+    if (
+        available
+        and model
+        and not is_local_path
+        and model != "distributed-llm"
+        and model not in available
+    ):
+        console.print(f"[red]Model '{model}' not found.[/red] Available: {available}")
+        raise typer.Exit(1)
+
     from distllm.cli.tune import run_tune_batch
     run_tune_batch(
         model=model,
@@ -2088,7 +2267,7 @@ def audit(
     CORS, CSRF, API key store, quota, DHT, pipeline TLS).  Designed to
     be wired into CI to catch misconfigured production deployments.
 
-    Examples::
+    Examples:
 
         distllm audit             # human-readable table
         distllm audit --json      # JSON output for CI

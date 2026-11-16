@@ -475,7 +475,10 @@ export async function streamChatCompletion(
         if (data === "[DONE]") {
           const totalTime = (performance.now() - startTime) / 1000;
           callbacks.onDone({
-            ttft: ttft ?? 0,
+            // Contract: null when the stream produced no tokens (see
+            // StreamCallbacks). Coercing to 0 made InferenceMetrics render
+            // "0ms TTFT" for an empty completion instead of "—".
+            ttft,
             tokens_per_sec: tokenCount / totalTime,
             inter_token_latency:
               tokenTimes.length > 1
@@ -484,6 +487,10 @@ export async function streamChatCompletion(
             total_tokens: tokenCount,
             total_time: totalTime,
           });
+          // Release the body reader: returning without cancelling left the
+          // SSE response open until the server closed it, holding one
+          // connection per completed chat turn.
+          void reader.cancel().catch(() => {});
           return;
         }
 
@@ -511,7 +518,7 @@ export async function streamChatCompletion(
     // Stream ended without [DONE]
     const totalTime = (performance.now() - startTime) / 1000;
     callbacks.onDone({
-      ttft: ttft ?? 0,
+      ttft,
       tokens_per_sec: tokenCount / totalTime,
       inter_token_latency:
         tokenTimes.length > 1
@@ -536,9 +543,15 @@ export async function runBenchmark(
 ): Promise<BenchmarkRun[]> {
   const base = baseUrl || apiBaseUrl();
   const results: BenchmarkRun[] = [];
-  const prompt = "Explain the theory of relativity in detail. ".repeat(
-    Math.ceil(config.prompt_length / 10),
-  );
+  // The UI labels prompt_length "Prompt Length (chars)" and prompt_tokens is
+  // derived from it. The base sentence is 47 chars, so repeating it
+  // ceil(n/10) times produced ~5x the requested length (a 200-char request
+  // sent 940 chars while the table reported 50 prompt tokens). Slice to the
+  // requested length so the label and the reported counts are true.
+  const basePrompt = "Explain the theory of relativity in detail. ";
+  const prompt = basePrompt
+    .repeat(Math.max(1, Math.ceil(config.prompt_length / basePrompt.length)))
+    .slice(0, config.prompt_length);
 
   // Same model-id resolution as chat: use config.model only when the server
   // advertises it, else the first advertised id.
@@ -578,6 +591,11 @@ export async function runBenchmark(
 
       const decoder = new TextDecoder();
       let buffer = "";
+      // `[DONE]` must stop reading the HTTP stream, not just the current
+      // batch of lines: a `break` inside the inner for-loop only exits that
+      // loop, so a coordinator that keeps the SSE connection open after
+      // [DONE] (keep-alive) left the run hanging in reader.read() forever.
+      let streamDone = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -591,7 +609,10 @@ export async function runBenchmark(
           const trimmed = line.trim();
           if (!trimmed || !trimmed.startsWith("data: ")) continue;
           const data = trimmed.slice(6);
-          if (data === "[DONE]") break;
+          if (data === "[DONE]") {
+            streamDone = true;
+            break;
+          }
 
           try {
             const parsed = JSON.parse(data);
@@ -606,6 +627,11 @@ export async function runBenchmark(
           } catch {
             // skip
           }
+        }
+
+        if (streamDone) {
+          void reader.cancel().catch(() => {});
+          break;
         }
       }
 
@@ -978,20 +1004,31 @@ export async function pullOllamaModel(config: OllamaConfig, modelName: string): 
   return body.status ?? "success";
 }
 
-// 5.7: Tray commands — pure Tauri chrome; resolve to no-ops in the browser
-// because callers (App.svelte) invoke them without awaiting or catching.
+// 5.7: Tray commands — pure Tauri chrome; resolve to no-ops in the browser.
+// Callers (App.svelte's cluster subscription, the deep-link handler,
+// Dashboard.svelte) invoke these fire-and-forget, so a rejecting invoke()
+// would surface as an unhandled promise rejection. Tray chrome is
+// best-effort: swallow the error.
 export async function updateTrayStatus(
   running: boolean,
   nodeCount: number,
   addr?: string,
 ): Promise<void> {
   if (!isTauri()) return;
-  return invoke<void>("update_tray_status", { running, nodeCount, addr: addr ?? null });
+  try {
+    await invoke<void>("update_tray_status", { running, nodeCount, addr: addr ?? null });
+  } catch {
+    // tray not available (e.g. shutting down) — nothing to report
+  }
 }
 
 export async function addRecentCluster(addr: string): Promise<void> {
   if (!isTauri()) return;
-  return invoke<void>("add_recent_cluster", { addr });
+  try {
+    await invoke<void>("add_recent_cluster", { addr });
+  } catch {
+    // best-effort
+  }
 }
 
 // ── Notifications ──────────────────────────────────────────────
@@ -1010,9 +1047,9 @@ export async function initNotifications(): Promise<boolean> {
       return false;
     }
   }
-  let granted = await isPermissionGranted();
+  let granted = await isPermissionGranted().catch(() => false);
   if (!granted) {
-    const permission = await requestPermission();
+    const permission = await requestPermission().catch(() => "denied" as const);
     granted = permission === "granted";
   }
   return granted;
@@ -1031,7 +1068,15 @@ export function notify(title: string, body: string): void {
     }
     return;
   }
-  sendNotification({ title, body });
+  // Notify runs from store-subscription callbacks (cluster join/leave), not
+  // from a user gesture; if the OS notification constructor throws (e.g.
+  // permission was denied or the platform has no Notification API) it must
+  // not escape into the polling loop as an unhandled rejection.
+  try {
+    sendNotification({ title, body });
+  } catch (e) {
+    console.info(`[notification] ${title}: ${body}`, e);
+  }
 }
 
 // ── Updater ────────────────────────────────────────────────────
@@ -1040,12 +1085,12 @@ import type { Update } from "@tauri-apps/plugin-updater";
 
 export async function checkForUpdates(): Promise<Update | null> {
   if (!isTauri()) return null;
-  try {
-    const update = await check();
-    return update;
-  } catch {
-    return null;
-  }
+  // Errors propagate: Settings.svelte has an explicit "error" state for a
+  // failed manual check, and swallowing the rejection made that branch
+  // unreachable — an offline check reported "You have the latest version".
+  // The startup check in App.svelte wraps this in its own try/catch, so it
+  // stays silent.
+  return await check();
 }
 
 export async function installUpdate(): Promise<void> {

@@ -112,6 +112,15 @@ def _get_client(host: str, port: int) -> httpx.Client:
     return client_for(host, port)
 
 
+def _format_bytes(n: float) -> str:
+    """Byte count as GiB/MiB/KiB for weight and KV-cache estimates."""
+    if n >= 1024**3:
+        return f"{n / (1024**3):.2f} GiB"
+    if n >= 1024**2:
+        return f"{n / (1024**2):.1f} MiB"
+    return f"{n / 1024:.1f} KiB"
+
+
 def _list_models(host: str, port: int):
     """List available and loaded models."""
     try:
@@ -143,6 +152,69 @@ def _list_models(host: str, port: int):
         return False
 
 
+def _print_geometry(model_id: str) -> None:
+    """Append measured geometry and memory estimates to ``model info``.
+
+    ``docs/TROUBLESHOOTING.md`` sends users to ``distllm model info`` for
+    "estimated memory per node", and ``tune`` points here when geometry
+    cannot be resolved, so this shows the same real config.json-derived
+    numbers ``tune`` uses. When the model is absent from the local
+    HuggingFace cache, say so — never invent dimensions.
+    """
+    from distllm.cli.tune import ModelGeometryError, resolve_model_geometry
+
+    try:
+        geometry = resolve_model_geometry(model_id)
+    except ModelGeometryError:
+        console.print(
+            f"[yellow]Geometry unavailable[/yellow] for '{model_id}': no "
+            "config.json in the local HuggingFace cache, so weight and memory "
+            f"estimates need the model cached locally (e.g. "
+            f"[cyan]distllm model load {model_id}[/cyan])."
+        )
+        return
+
+    weights_fp16 = geometry.size_bytes("float16")
+    kv_per_token = geometry.kv_bytes_per_token("float16")
+
+    table = Table(title=f"Geometry: {model_id}")
+    table.add_column("Property", style="cyan")
+    table.add_column("Value", style="green")
+    table.add_row(
+        "Parameters",
+        f"{geometry.num_params:,} "
+        + (
+            "(exact, from safetensors headers)"
+            if geometry.params_exact
+            else "(estimated from config)"
+        ),
+    )
+    table.add_row("Layers", str(geometry.num_hidden_layers))
+    table.add_row("Hidden size", str(geometry.hidden_size))
+    table.add_row(
+        "Attention heads",
+        f"{geometry.num_attention_heads} "
+        f"(kv: {geometry.num_key_value_heads}, head_dim: {geometry.head_dim})",
+    )
+    table.add_row("Checkpoint dtype", geometry.native_dtype or "unknown")
+    table.add_row("Weights (fp16)", _format_bytes(weights_fp16))
+    table.add_row("KV cache", f"{_format_bytes(kv_per_token)} per token (fp16)")
+    table.add_row("Config", str(geometry.config_path))
+    console.print(table)
+
+    per_node = Table(title="Estimated memory per node (fp16, layers split evenly)")
+    per_node.add_column("Nodes", style="cyan", justify="right")
+    per_node.add_column("Weights per node", justify="right")
+    per_node.add_column("KV cache per token", justify="right")
+    for nodes in (1, 2, 4, 8):
+        per_node.add_row(
+            str(nodes),
+            _format_bytes(weights_fp16 / nodes),
+            _format_bytes(kv_per_token / nodes),
+        )
+    console.print(per_node)
+
+
 def _model_info(host: str, port: int, model_id: str):
     """Show detailed model information."""
     try:
@@ -168,6 +240,7 @@ def _model_info(host: str, port: int, model_id: str):
             table.add_row(key, str(value))
 
         console.print(table)
+        _print_geometry(model_id)
         return True
     except httpx.ConnectError:
         _report_connect_error(host, port)

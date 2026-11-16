@@ -53,8 +53,13 @@ def _fmt_gib(value) -> str:
         return "?"
 
 
-def _cluster_status(host: str, port: int):
-    """Show cluster status and node health (GET /v1/health)."""
+def _cluster_status(host: str, port: int) -> None:
+    """Show cluster status and node health (GET /v1/health).
+
+    An unreachable coordinator raises ``typer.Exit(1)``: a monitoring script
+    running ``distllm cluster status || alert`` must not read a dead
+    coordinator as success.
+    """
     try:
         with _get_client(host, port) as client:
             resp = client.get("/v1/health")
@@ -91,6 +96,7 @@ def _cluster_status(host: str, port: int):
             console.print(nodes_table)
     except httpx.ConnectError:
         _connect_error(host, port)
+        raise typer.Exit(code=1)
     except httpx.TransportError as e:
         console.print(f"[red]Error:[/red] Could not reach coordinator at {host}:{port} ({type(e).__name__})")
     except httpx.HTTPStatusError as e:
@@ -272,7 +278,10 @@ def _cluster_start(model: str, port: int, api_port: int, local: bool, dtype: str
                     f"[red]Server exited during startup[/red] "
                     f"(code {proc.returncode})"
                 )
-                return
+                # Never came up: exit with the child's own nonzero code so
+                # `distllm cluster start && ...` does not treat a dead
+                # cluster as a success.
+                raise typer.Exit(code=proc.returncode or 1)
             if not api_ready:
                 try:
                     r = httpx.get(f"http://localhost:{api_port}/health", timeout=2.0)
@@ -394,11 +403,35 @@ def _cluster_join(
 
     if model_name == "unknown":
         console.print("[red]Error:[/red] Could not determine model name. Use --model option.")
-        return
+        # Nothing was joined: exit nonzero so `cluster join && ...` scripts
+        # do not read this as a successful join.
+        raise typer.Exit(code=1)
 
     # Get actual IP address of this machine before spawning worker
     import socket
     worker_host = socket.gethostbyname(socket.gethostname())
+
+    # Pre-flight: the coordinator's gRPC port must accept TCP before a worker
+    # is spawned. The worker process itself tolerates an unreachable
+    # coordinator (it retries forever), so without this check `cluster join`
+    # against a dead port printed "Connected to <host>:<port>" for a port
+    # nothing was listening on, never failed, and leaked an orphan worker
+    # when the user Ctrl+C'd. Refuse to start instead.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(3.0)
+    try:
+        reachable = probe.connect_ex((coordinator_host, coordinator_port)) == 0
+    except OSError:
+        # Unresolvable hostname / invalid address: equally not reachable.
+        reachable = False
+    finally:
+        probe.close()
+    if not reachable:
+        console.print(
+            f"[red]Error:[/red] Could not connect to coordinator at "
+            f"{coordinator_host}:{coordinator_port} (gRPC port not open)."
+        )
+        raise typer.Exit(code=1)
 
     args = [
         sys.executable, "-m", "distllm.dist.worker",
@@ -528,22 +561,29 @@ def _cluster_leave(node_id: str, coordinator_host: str, coordinator_port: int):
                     "[red]Unauthorized:[/red] draining a node requires an admin API key. "
                     "Set the [bold]DISTLLM_API_KEY[/bold] environment variable and retry."
                 )
-                return
+                # The node was not drained or deregistered: exit nonzero so
+                # a refused leave is not read as success by scripts.
+                raise typer.Exit(code=1)
             elif resp.status_code == 404:
                 console.print(f"[yellow]Node {node_id} is not registered[/yellow]")
-                return
+                # Nothing was removed: exit nonzero so `cluster leave X && ...`
+                # does not proceed as if the node left the cluster.
+                raise typer.Exit(code=1)
             else:
                 console.print(f"[yellow]Drain returned: {resp.status_code}[/yellow]")
-                return
+                raise typer.Exit(code=1)
 
             removed = client.delete(f"/admin/v1/nodes/{node_id}", headers=_admin_headers())
             if removed.status_code == 200:
                 console.print(f"[green]Node {node_id} left the cluster[/green]")
             else:
                 console.print(
-                    f"[yellow]Deregister returned {removed.status_code}; the node is "
-                    f"still listed as draining and will need manual removal[/yellow]"
+                    f"[red]Deregister returned {removed.status_code}[/red]; the node is "
+                    "still listed as draining and will need manual removal"
                 )
+                # The drain succeeded but the removal did not: the node is
+                # still in the cluster, so a script must not read success.
+                raise typer.Exit(code=1)
     except httpx.ConnectError:
         console.print(f"[red]Could not connect to {coordinator_host}:{coordinator_port}[/red]")
         # The node was not drained or deregistered: exit nonzero so a failed
@@ -561,7 +601,9 @@ def _cluster_list_nodes(coordinator_host: str, coordinator_port: int):
                     "[red]Unauthorized:[/red] /admin/v1/nodes requires an admin API key. "
                     "Set the [bold]DISTLLM_API_KEY[/bold] environment variable and retry."
                 )
-                return
+                # The roster was not read: exit nonzero so a 401 is not
+                # mistaken for an empty/successful listing by scripts.
+                raise typer.Exit(code=1)
             resp.raise_for_status()
             data = resp.json()
 
@@ -603,6 +645,9 @@ def _cluster_list_nodes(coordinator_host: str, coordinator_port: int):
         console.print(summary)
     except httpx.ConnectError:
         _connect_error(coordinator_host, coordinator_port)
+        # The roster was not read: exit nonzero so a monitoring script does
+        # not read an unreachable coordinator as a successful listing.
+        raise typer.Exit(code=1)
     except httpx.TransportError as e:
         console.print(
             f"[red]Error:[/red] Could not reach coordinator at "

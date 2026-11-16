@@ -12,7 +12,12 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from distllm.core.webhook_manager import WebhookEvent, WebhookManager
+from distllm.core.webhook_manager import (
+    WebhookEvent,
+    WebhookManager,
+    WebhookTarget,
+    is_safe_webhook_url,
+)
 
 webhook_app = typer.Typer(help="Manage webhook endpoints")
 console = Console()
@@ -60,7 +65,15 @@ def webhook_list() -> None:
 
     for t in targets:
         status = "[green]Active[/]" if t.active else "[red]Inactive[/]"
-        rate = f"{t.success_rate:.0%}" if hasattr(t, "success_rate") else f"{mgr.success_rate():.0%}"
+        # Per-target honesty: a one-shot CLI process has no delivery log, so
+        # manager-level success_rate() would report a fabricated 100% for
+        # every target.  Show "n/a" until the store records a delivery.
+        if not t.last_success and not t.last_failure:
+            rate = "[dim]n/a[/]"
+        elif t.consecutive_failures:
+            rate = f"[red]failing[/] ({t.consecutive_failures}x)"
+        else:
+            rate = "[green]ok[/]"
         events_str = f"{len(t.events)} event(s)"
         table.add_row(t.url, events_str, status, rate, t.label or "")
     console.print(table)
@@ -89,26 +102,11 @@ def webhook_test(
 ) -> None:
     """Send a test webhook event and report the real HTTP result.
 
-    The previous version constructed a manager, called dispatch() (which only
-    enqueues) and never started the worker, then printed "sent" -- nothing was
-    ever delivered. It also used "test.ping", which is not in WebhookEvent and
-    silently fell back to node.joined. This delivers synchronously and reports
-    the actual status, so a failing endpoint is visible.
+    Delivers synchronously against the registered target when the URL is
+    already registered, or against a transient in-memory target otherwise —
+    testing a URL must not register it, so a failed test never leaves a
+    phantom target behind in ``webhook list`` or the server's /v1/webhooks.
     """
-    mgr = _manager()
-    mgr.reload()  # honor an existing persisted registration
-    already_registered = any(t.url == url for t in mgr.list_targets())
-    if not already_registered and not mgr.register(url=url, events=["*"]):
-        console.print(
-            f"[red]Refused:[/red] {url} is not an allowed webhook target "
-            "(private/loopback addresses are blocked unless DISTLLM_WEBHOOK_ALLOWLIST permits them)."
-        )
-        raise typer.Exit(1)
-    target = next((t for t in mgr._targets if t.url == url), None)
-    if target is None:
-        console.print(f"[red]Could not resolve registered target for[/red] {url}")
-        raise typer.Exit(1)
-
     try:
         event_enum = WebhookEvent(event)
     except ValueError:
@@ -117,6 +115,19 @@ def webhook_test(
             f"[red]Unknown event:[/red] {event!r}. Valid events: {valid}"
         )
         raise typer.Exit(2)
+
+    mgr = _manager()
+    mgr.reload()  # honor an existing persisted registration
+    target = next((t for t in mgr.list_targets() if t.url == url), None)
+    if target is None:
+        if not is_safe_webhook_url(url):
+            console.print(
+                f"[red]Refused:[/red] {url} is not an allowed webhook target "
+                "(private/loopback addresses are blocked unless DISTLLM_WEBHOOK_ALLOWLIST permits them)."
+            )
+            raise typer.Exit(1)
+        # Transient target: the test must not persist a registration.
+        target = WebhookTarget(url=url, events=["*"])
 
     payload = {"test": True, "message": "Test webhook from CLI", "event": event}
     delivery = mgr._deliver(target, event_enum, payload)

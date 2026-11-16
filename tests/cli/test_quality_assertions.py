@@ -19,6 +19,8 @@ import io
 from unittest.mock import MagicMock, patch
 
 import httpx
+import pytest
+import typer
 from rich.console import Console
 
 
@@ -410,7 +412,8 @@ class TestClusterQuality:
 
         with patch("distllm.cli.cluster.client_for", return_value=client):
             with patch("distllm.cli.cluster.console", console):
-                cluster._cluster_status("localhost", 8000)
+                with pytest.raises(typer.Exit):
+                    cluster._cluster_status("localhost", 8000)
 
         out = buf.getvalue()
         assert "Could not connect to coordinator at localhost:8000" in out

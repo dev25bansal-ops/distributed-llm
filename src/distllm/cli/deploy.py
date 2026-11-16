@@ -7,6 +7,7 @@ across nodes. Supports one-line HuggingFace deployment.
 import time
 
 import httpx
+import typer
 from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
@@ -149,10 +150,14 @@ def run_deploy(
     except httpx.ConnectError:
         console.print(f"[yellow]Could not reach API at {host}:{port}. Starting local mode...[/yellow]")
         _deploy_local(model, dtype, quantization, nodes, console)
-        return
+        # The cluster deploy never happened. The guidance above is still
+        # useful, but a script chaining `cluster deploy ... && next-step`
+        # must not read exit 0 as "deployed". Distinct code 7 keeps this
+        # separable from a server-rejected deploy (1).
+        raise typer.Exit(7)
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Deployment failed: {e.response.text}[/red]")
-        return
+        raise typer.Exit(1)
 
     if wait:
         console.print("[bold]Waiting for deployment to complete...[/bold]")
@@ -175,6 +180,9 @@ def run_deploy(
             time.sleep(5)
 
         console.print("[red]Deployment timed out after 5 minutes.[/red]")
+        # A deployment that never became ready is a failure; exiting 0 made
+        # `cluster deploy ... && next-step` continue as if it had.
+        raise typer.Exit(1)
     else:
         _print_usage_example(host, port, model)
 

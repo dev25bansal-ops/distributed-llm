@@ -1,7 +1,7 @@
 """``distllm-cli doctor`` — environment health check.
 
-Companion to the richer ``distllm doctor`` (which focuses on a running
-cluster); ``distllm-cli doctor`` focuses on **the local environment**
+Companion to the richer ``distllm system doctor`` (which focuses on a
+running cluster); ``distllm-cli doctor`` focuses on **the local environment**
 that the CLI itself runs in. Run it before any first install, before
 opening an issue, or after upgrading torch / transformers.
 
@@ -100,42 +100,53 @@ def _check_cuda() -> CheckResult:
     return CheckResult("CUDA", "ok", f"available — {n} device(s)")
 
 
-def _check_bitsandbytes() -> CheckResult:
+def _installed_version(pkg: str) -> str | None:
+    """Installed distribution version, without importing the package.
+
+    A cold ``import transformers`` / ``import bitsandbytes`` loads native
+    CUDA libraries and costs 30-120s under load. These checks only ask
+    whether the package is installed, so reading the distribution
+    metadata is both faster and keeps the command inside timeout budgets.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
     try:
-        import bitsandbytes  # noqa: F401
-    except ImportError:
+        return version(pkg)
+    except PackageNotFoundError:
+        return None
+
+
+def _check_bitsandbytes() -> CheckResult:
+    installed = _installed_version("bitsandbytes")
+    if installed is None:
         return CheckResult(
             "bitsandbytes",
             "warn",
             "not installed (pip install 'distllm[gpu]' for 4-bit / 8-bit quant)",
         )
-    import bitsandbytes
-
-    return CheckResult("bitsandbytes", "ok", bitsandbytes.__version__)
+    return CheckResult("bitsandbytes", "ok", installed)
 
 
 def _check_transformers() -> CheckResult:
-    try:
-        import transformers  # noqa: F401
-    except ImportError:
+    installed = _installed_version("transformers")
+    if installed is None:
         return CheckResult(
             "transformers",
             "fail",
             "not installed (pip install 'distllm[cuda]' or 'distllm[gpu]')",
         )
-    import transformers
     from packaging.version import InvalidVersion, Version
 
     try:
-        if Version(transformers.__version__) >= Version(MIN_TRANSFORMERS):
-            return CheckResult("transformers", "ok", transformers.__version__)
+        if Version(installed) >= Version(MIN_TRANSFORMERS):
+            return CheckResult("transformers", "ok", installed)
         return CheckResult(
             "transformers",
             "warn",
-            f"{transformers.__version__} (recommend ≥ {MIN_TRANSFORMERS})",
+            f"{installed} (recommend ≥ {MIN_TRANSFORMERS})",
         )
     except InvalidVersion:
-        return CheckResult("transformers", "warn", transformers.__version__)
+        return CheckResult("transformers", "warn", installed)
 
 
 def _check_hf_reachable() -> CheckResult:
@@ -371,7 +382,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     console = Console()
-    results = [fn() for _name, fn in CHECKS]
+    # Announce each check on stderr before it runs, so a slow check (CUDA
+    # init, a busy machine) can never leave the user staring at silence
+    # for the whole run. stdout stays reserved for the table / JSON.
+    progress = Console(stderr=True)
+    results: list[CheckResult] = []
+    for i, (_name, fn) in enumerate(CHECKS, 1):
+        progress.print(f"[dim]({i}/{len(CHECKS)}) {_name}...[/dim]")
+        results.append(fn())
 
     if args.fix:
         results = attempt_fixes(results, console)

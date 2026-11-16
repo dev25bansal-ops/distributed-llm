@@ -51,6 +51,29 @@ def _url_targets_local_network(url: str) -> bool:
     )
 
 
+def _registered_model_ids(client: DistLLMClient) -> list[str] | None:
+    """Return the model IDs the target server advertises, or None.
+
+    ``None`` means the registry could not be read (unreachable server,
+    non-JSON body, unexpected shape); callers then skip the existence
+    check and let the evaluation request itself surface the failure.
+    """
+    try:
+        response = client.get("/v1/models", timeout=10.0)
+    except Exception:
+        return None
+    if not isinstance(response, dict):
+        return None
+    data = response.get("data")
+    if not isinstance(data, list):
+        return None
+    return [
+        m.get("id", "")
+        for m in data
+        if isinstance(m, dict) and m.get("id")
+    ]
+
+
 def eval_run(
     model: str = typer.Argument(..., help="Model identifier to evaluate"),
     benchmarks: str = typer.Option(
@@ -157,7 +180,29 @@ def eval_run(
 
     try:
         client = DistLLMClient(base_url=coordinator_url, api_key=api_key_resolved)
+
+        # A nonexistent model used to produce a full, "successful" result
+        # table: the API evaluates its own loaded model and stamps whatever
+        # model_id it is handed onto the report. Verify the requested model
+        # against the server's registry first, exactly like ``benchmark run``
+        # does; only when the registry is readable and non-empty. The
+        # "distributed-llm" alias and an empty model are accepted by the API
+        # without appearing in the list.
+        available = _registered_model_ids(client)
+        if (
+            available
+            and model
+            and model != "distributed-llm"
+            and model not in available
+        ):
+            console.print(
+                f"[red]Model '{model}' not found.[/red] Available: {available}"
+            )
+            raise typer.Exit(1)
+
         response = client.post("/v1/eval/run", json=payload, timeout=600.0)
+    except typer.Exit:
+        raise
     except Exception as exc:
         console.print(f"[red]Error connecting to coordinator: {exc}[/red]")
         raise typer.Exit(1)

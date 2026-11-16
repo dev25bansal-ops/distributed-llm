@@ -15,6 +15,10 @@
     "forceConsistentCasingInFileNames": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "include": ["src/**/*.ts", "src/**/*.svelte"]
+  // The former `references: [{ "path": "./tsconfig.node.json" }]` failed with
+  // TS6306/TS6310: the referenced config disabled emit and was not a
+  // composite project. Nothing here consumes tsconfig.node.json (Vite
+  // transpiles vite.config.ts itself), so the reference was removed rather
+  // than turning the config into a composite build it does not need.
 }

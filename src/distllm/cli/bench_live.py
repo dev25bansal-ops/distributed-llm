@@ -35,6 +35,8 @@ import typer
 from loguru import logger
 from rich.console import Console
 
+console = Console()
+
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
@@ -242,6 +244,5 @@ def run_bench_live(model: str, port: int = 8765, interval: float = 1.0) -> None:
 
 
 if __name__ == "__main__":
-    console = Console()
     console.print("[yellow]Usage:[/yellow] distllm bench live --model <name>")
     sys.exit(1)

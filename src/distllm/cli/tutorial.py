@@ -96,7 +96,7 @@ def _run_tutorial() -> None:
     print('    curl http://localhost:8000/v1/chat/completions \\')
     print('      -H "Content-Type: application/json" \\')
     print('      -H "Authorization: Bearer $API_KEY" \\')
-    print('      -d \'{"messages":[{"role":"user","content":"Hello!"}],"model":"default"}\'')
+    print('      -d \'{"messages":[{"role":"user","content":"Hello!"}],"model":"distributed-llm"}\'')
     print()
 
     _print_step(5, "Adding Worker Nodes (Multi-Device)")
@@ -119,7 +119,7 @@ def _run_tutorial() -> None:
     print("  You're ready to run distributed inference!")
     print("  Next steps:")
     print("    - Try larger models: distllm cluster start --model meta-llama/Llama-3.2-7B")
-    print("    - Run benchmarks: distllm benchmark --model HuggingFaceTB/SmolLM-135M")
+    print("    - Run benchmarks: distllm benchmark run --model HuggingFaceTB/SmolLM-135M")
     print("    - Check docs: https://github.com/distributed-llm/distributed-llm#readme")
     print(f"{'='*60}")
     print()

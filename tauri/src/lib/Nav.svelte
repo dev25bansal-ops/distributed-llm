@@ -24,12 +24,12 @@
 </script>
 
 <nav class="sidebar" aria-label="Main">
-  <a class="logo" href="#" onclick={(e) => { e.preventDefault(); onNavigate("dashboard"); }}>
+  <button class="logo" onclick={() => onNavigate("dashboard")} aria-label="Go to Dashboard">
     <span class="logo-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6l9-3 9 3-9 3zM3 12l9-3 9 3-9 3zM3 18l9-3 9 3-9 3z"/></svg>
     </span>
     <span class="logo-text">Distributed<br />LLM</span>
-  </a>
+  </button>
 
   <div class="nav-items">
     {#each items as item}
@@ -70,6 +70,15 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    background: none;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+    width: 100%;
+    text-align: left;
   }
   .logo-mark {
     display: grid;

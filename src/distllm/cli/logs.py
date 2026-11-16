@@ -29,6 +29,12 @@ console = Console()
 LOGS_PATH = "/admin/v1/logs"
 _POLL_INTERVAL_S = 2.0
 
+# Levels the admin logs route understands.  It silently coerces anything else
+# to INFO (``LEVEL_ORDER.get(level.upper(), 2)``), so an unknown level must be
+# rejected here — otherwise a typo'd ``-l BOGUSLEVEL`` is indistinguishable
+# from a legitimately empty log buffer.
+_VALID_LEVELS: tuple[str, ...] = ("TRACE", "DEBUG", "INFO", "WARNING", "ERROR")
+
 
 def _entry_key(entry: dict) -> tuple[str, str, str, str]:
     """Identity of one log entry, used to dedupe follow polls."""
@@ -89,11 +95,20 @@ def _stream_logs(
         max_polls: Stop after this many polls (used by tests; None = follow
             until interrupted).
     """
+    # The admin route silently maps an unknown level to INFO, so a typo here
+    # would look exactly like an empty log buffer.  Reject it client-side.
+    if level is not None and level.strip().upper() not in _VALID_LEVELS:
+        console.print(
+            f"[red]Error:[/red] invalid log level {level!r} — "
+            f"choose one of: {', '.join(_VALID_LEVELS)}"
+        )
+        raise typer.Exit(code=1)
+
     # The admin route caps ``limit`` at 1000 (422 above that) — clamp here so
     # ``--lines 5000`` degrades instead of failing the request.
     params: dict[str, object] = {"lines": lines, "limit": max(1, min(lines, 1000))}
     if level:
-        params["level"] = level
+        params["level"] = level.strip().upper()
     if search:
         params["search"] = search
 

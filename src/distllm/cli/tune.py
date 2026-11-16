@@ -384,9 +384,30 @@ def run_tune_quantize(
     console: Console,
 ) -> None:
     """Run Adaptive Precision Optimizer to select optimal quantization per device."""
+    # In --json mode stdout must carry the JSON document and nothing else
+    # (--help: "Output as JSON instead of human-readable text"). Progress and
+    # preamble lines go to stderr so json.loads(stdout) stays valid.
+    info = Console(stderr=True) if json_output else console
+
+    if nodes < 1:
+        info.print(
+            f"[red]Invalid --nodes {nodes}: must be at least 1[/red]"
+        )
+        raise SystemExit(1)
+
+    # --help documents a (0.0-1.0) range. An out-of-range threshold was
+    # silently used, producing a plan under an impossible quality
+    # constraint; reject it instead of reporting a success-shaped result.
+    if not (0.0 <= max_quality_loss <= 1.0):
+        info.print(
+            f"[red]Invalid --max-quality-loss {max_quality_loss}: "
+            "must be between 0.0 and 1.0[/red]"
+        )
+        raise SystemExit(1)
+
     # Fail before profiling hardware or printing anything if the model
     # cannot be resolved — tuned advice must come from real geometry.
-    geometry = _geometry_or_exit(model, console)
+    geometry = _geometry_or_exit(model, info)
 
     try:
         from distllm.dist.partition.quant_report import ReportGenerator
@@ -399,13 +420,13 @@ def run_tune_quantize(
         if benchmark:
             from distllm.dist.partition.quant_bench import QuantBenchmarker
 
-            console.print("[bold]Running live hardware benchmarks...[/bold]")
+            info.print("[bold]Running live hardware benchmarks...[/bold]")
             benchmarker = QuantBenchmarker()
             suites = benchmarker.benchmark_all_gpus()
             for suite in suites:
-                console.print(suite.summary())
+                info.print(suite.summary())
         else:
-            console.print(
+            info.print(
                 "[dim]Using static quantization profiles (use --benchmark for live data)[/dim]"
             )
 
@@ -421,21 +442,39 @@ def run_tune_quantize(
             node_infos.append(NodeInfo.from_gpu_profile(gp, node_id=f"node-{i}"))
 
         if not node_infos:
-            console.print("[red]No GPUs found. Cannot generate quantization plan.[/red]")
+            info.print("[red]No GPUs found. Cannot generate quantization plan.[/red]")
             raise SystemExit(1)
 
         model_size_bytes = geometry.size_bytes("float16")
         num_layers = geometry.num_hidden_layers
 
-        console.print(f"\n[bold]Model:[/bold] {model}")
-        console.print(f"[dim]Geometry: {geometry.describe()}[/dim]")
-        console.print(f"[bold]Size:[/bold] {model_size_bytes / (1024**3):.2f} GB (fp16)")
-        console.print(f"[bold]Layers:[/bold] {num_layers}")
-        console.print(
+        # --nodes is the planning topology; the locally profiled GPUs are the
+        # per-node hardware assumption. Replicate that profile (or take the
+        # first N) across the requested node count and split layers evenly,
+        # so the plan and report cover every requested node — not just one.
+        local_profiled = len(node_infos)
+        if nodes != local_profiled:
+            per_node = num_layers // nodes
+            extra = num_layers % nodes
+            node_infos = [
+                node_infos[i % local_profiled].model_copy(
+                    update={
+                        "node_id": f"node-{i}",
+                        "num_layers_assigned": per_node + (1 if i < extra else 0),
+                    }
+                )
+                for i in range(nodes)
+            ]
+
+        info.print(f"\n[bold]Model:[/bold] {model}")
+        info.print(f"[dim]Geometry: {geometry.describe()}[/dim]")
+        info.print(f"[bold]Size:[/bold] {model_size_bytes / (1024**3):.2f} GB (fp16)")
+        info.print(f"[bold]Layers:[/bold] {num_layers}")
+        info.print(
             f"[bold]Nodes:[/bold] {nodes} "
-            f"[dim]({len(node_infos)} local GPU(s) profiled)[/dim]"
+            f"[dim]({local_profiled} local GPU(s) profiled)[/dim]"
         )
-        console.print()
+        info.print()
 
         tuner = QuantizationAutoTuner(
             max_quality_loss=max_quality_loss,
@@ -451,20 +490,20 @@ def run_tune_quantize(
             report_data = report.to_json()
             if output:
                 Path(output).write_text(report_data, encoding="utf-8")
-                console.print(f"[green]Report saved to {output}[/green]")
+                info.print(f"[green]Report saved to {output}[/green]")
             if json_output:
                 console.print(report_data)
         else:
             console.print(report.to_text())
 
     except ImportError as exc:
-        console.print(f"[red]Missing dependency: {exc}[/red]")
-        console.print("[dim]Install with: pip install distllm[self-hosted][/dim]")
+        info.print(f"[red]Missing dependency: {exc}[/red]")
+        info.print("[dim]Install with: pip install distllm[self-hosted][/dim]")
         raise SystemExit(1) from exc
     except SystemExit:
         raise
     except Exception as exc:
-        console.print(f"[red]Error: {exc}[/red]")
+        info.print(f"[red]Error: {exc}[/red]")
         raise SystemExit(1) from exc
 
 
@@ -497,6 +536,17 @@ def run_tune_batch(
     omitted rather than guessed.
     """
     import httpx
+
+    # An empty --model cannot denote any served model: every request would be
+    # rejected while the report still printed a recommendation. Fail fast.
+    if not model.strip():
+        console.print("[red]Invalid --model: must not be empty[/red]")
+        raise SystemExit(1)
+    if max_batch < 1:
+        console.print(
+            f"[red]Invalid --max-batch {max_batch}: must be at least 1[/red]"
+        )
+        raise SystemExit(1)
 
     try:
         geometry: ModelGeometry | None = resolve_model_geometry(model)
@@ -705,6 +755,22 @@ def run_tune_cache(
     numbers and every other name — real, nonexistent, or nonsense — printed
     the same hardcoded 7B guess. That is gone: no config, no output.
     """
+    # Degenerate sizing inputs produced success-shaped 0-block
+    # "recommendations": a non-positive GPU budget is physically impossible,
+    # and concurrency < 1 silently divided per-request tokens by 1 while the
+    # header echoed the invalid value. Both are input errors, not advice.
+    if not (gpu_memory_gb > 0):
+        console.print(
+            f"[red]Invalid --gpu-memory {gpu_memory_gb}: "
+            "must be a positive number of GB[/red]"
+        )
+        raise SystemExit(1)
+    if concurrency < 1:
+        console.print(
+            f"[red]Invalid --concurrency {concurrency}: must be at least 1[/red]"
+        )
+        raise SystemExit(1)
+
     geometry = _geometry_or_exit(model, console)
 
     gpu_memory_bytes = int(gpu_memory_gb * 1024**3)

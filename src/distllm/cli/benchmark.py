@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import httpx
+import typer
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
@@ -164,6 +165,12 @@ def run_benchmark(
 
     results = _run_benchmarks(model, host, port, num_prompts, max_tokens, console)
     _print_results(results, console, "Benchmark Results")
+    if not results:
+        # Zero successful requests is a failed benchmark, not a pass. The
+        # --json path already exits nonzero here (a dead server or a rejected
+        # key used to look like a green CI run); the human-readable path must
+        # not report success on the same failure.
+        raise typer.Exit(2)
     return results
 
 
@@ -258,7 +265,9 @@ def run_benchmark_compare(
     # Run current benchmark
     results = _run_benchmarks(model, host, port, num_prompts, max_tokens, console)
     if not results:
-        return
+        # No measurement means no comparison and no baseline: exit nonzero
+        # so a dead server or a rejected key cannot look like a pass.
+        raise typer.Exit(2)
 
     cur_avg_time, cur_avg_tokens, cur_avg_tps = _print_results(results, console, "Current Results")
 
@@ -283,9 +292,19 @@ def run_benchmark_compare(
     if not baseline_file.exists():
         console.print(f"[yellow]No baseline found at {baseline_file}[/yellow]")
         console.print("Run with --save-baseline to create one first.")
-        return
+        # The command's entire purpose is the comparison; without a baseline
+        # nothing was compared, so this is a failure, not a success.
+        raise typer.Exit(2)
 
-    baseline = json.loads(baseline_file.read_text())
+    try:
+        baseline = json.loads(baseline_file.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        # The local baseline file is what failed to parse. Letting the
+        # exception escape made the CLI's generic handler blame "a server
+        # response"; name the real culprit instead.
+        console.print(f"[red]Could not read baseline {baseline_file}:[/red] {exc}")
+        console.print("Fix or delete the file, then rerun (or use --save-baseline).")
+        raise typer.Exit(1) from exc
     bl_avg_time = baseline.get("avg_latency", 0)
     bl_avg_tokens = baseline.get("avg_tokens", 0)
     bl_avg_tps = baseline.get("avg_throughput", 0)

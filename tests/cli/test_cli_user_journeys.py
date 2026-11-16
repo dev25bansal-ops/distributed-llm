@@ -131,7 +131,9 @@ class TestQuickstart:
         result = runner.invoke(
             app, ["quickstart", "--model", "my/own-model", "--no-start"]
         )
-        assert result.exit_code == 0
+        # quickstart now validates a user-supplied model; an unresolvable one
+        # is a failure rather than a plan built on a made-up name.
+        assert result.exit_code != 0
         assert "my/own-model" in result.output
 
 

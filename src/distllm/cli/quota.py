@@ -42,6 +42,18 @@ def quota_set(
     """Set usage quota for a tenant."""
     from distllm.core.usage_meter import QuotaLimit
 
+    # A negative quota is meaningless (any positive usage would immediately be
+    # over quota), so reject it instead of persisting it verbatim.
+    for flag, value in (
+        ("--tokens-per-day", max_tokens_per_day),
+        ("--rpm", max_requests_per_minute),
+        ("--tokens-per-request", max_tokens_per_request),
+        ("--concurrent", max_concurrent),
+        ("--budget", cost_budget),
+    ):
+        if value < 0:
+            raise typer.BadParameter(f"{flag} must be >= 0 (got {value})")
+
     meter = _get_meter()
     quota = QuotaLimit(
         tenant_id=tenant_id,
@@ -66,8 +78,8 @@ def quota_show(
     usage = meter.tenant_usage(tenant_id)
 
     if not quota and not usage:
-        console.print(f"[yellow]No data for tenant:[/] {tenant_id}")
-        return
+        console.print(f"[red]No data for tenant:[/] {tenant_id}")
+        raise typer.Exit(1)
 
     table = Table(title=f"Tenant: {tenant_id}")
     table.add_column("Metric", style="cyan")
@@ -128,6 +140,13 @@ def quota_invoice(
 ) -> None:
     """Generate an invoice for a tenant's current billing period."""
     meter = _get_meter()
+    # A nonexistent tenant has neither a quota nor any usage; generating an
+    # all-zero invoice for it would fabricate a billing document for an
+    # entity that does not exist.
+    if meter.get_quota(tenant_id) is None and meter.tenant_usage(tenant_id) is None:
+        console.print(f"[red]No data for tenant:[/] {tenant_id}")
+        raise typer.Exit(1)
+
     invoice = meter.generate_invoice(tenant_id)
     console.print(Panel(
         f"[bold]Invoice for:[/] {tenant_id}\n"
@@ -151,6 +170,16 @@ def quota_report(
     """Generate a detailed usage report with per-model breakdown."""
     meter = _get_meter()
     period_start = time.time() - days * 86400
+
+    # Reporting on a named tenant that has no quota and no usage would print a
+    # fabricated all-zero report for an entity that does not exist.
+    if (
+        tenant_id
+        and meter.get_quota(tenant_id) is None
+        and meter.tenant_usage(tenant_id) is None
+    ):
+        console.print(f"[red]No data for tenant:[/] {tenant_id}")
+        raise typer.Exit(1)
 
     report = meter.generate_report(
         tenant_id=tenant_id or None,
@@ -222,13 +251,46 @@ def quota_import(
         with open(filepath) as f:
             data = json.load(f)
     except Exception as e:
-        # CQ-08: failure is surfaced via console output; not propagated.
         console.print(f"[red]Failed to load file:[/] {e}")
-        return
+        raise typer.Exit(1) from None
 
-    quotas = data if isinstance(data, list) else data.get("quotas", data.get("keys", []))
+    if isinstance(data, list):
+        quotas = data
+    elif isinstance(data, dict):
+        quotas = data.get("quotas", data.get("keys", []))
+    else:
+        console.print("[red]Invalid quota file:[/] expected a JSON object or list")
+        raise typer.Exit(1)
     if isinstance(quotas, dict):
         quotas = [quotas]
+    if not isinstance(quotas, list):
+        console.print("[red]Invalid quota file:[/] 'quotas' must be a list of objects")
+        raise typer.Exit(1)
+
+    # Validate every entry before importing any of them, so one bad entry can
+    # never leave the earlier quotas of the same file persisted (no partial
+    # mutation when the operation fails).
+    for index, entry in enumerate(quotas):
+        if not isinstance(entry, dict):
+            console.print(f"[red]Invalid quota entry #{index + 1}:[/] expected an object")
+            raise typer.Exit(1)
+        if not isinstance(entry.get("tenant_id"), str) or not entry["tenant_id"]:
+            console.print(f"[red]Invalid quota entry #{index + 1}:[/] missing 'tenant_id'")
+            raise typer.Exit(1)
+        for field_name in (
+            "max_tokens_per_day",
+            "max_requests_per_minute",
+            "max_tokens_per_request",
+            "max_concurrent_requests",
+            "cost_budget_per_month",
+            "overage_multiplier",
+        ):
+            value = entry.get(field_name)
+            if value is not None and not isinstance(value, (int, float)):
+                console.print(
+                    f"[red]Invalid quota entry #{index + 1}:[/] '{field_name}' must be a number"
+                )
+                raise typer.Exit(1)
 
     count = meter.import_quotas(quotas)
     console.print(f"[green]Imported {count} quota(s)[/]")

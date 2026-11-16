@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 import httpx
+import typer
 from rich.console import Console
 from rich.table import Table
 
@@ -86,7 +87,10 @@ def run_profile(
     successful = [r for r in results if "error" not in r]
     if not successful:
         console.print("[red]No successful iterations. Check that the API server is running.[/red]")
-        return
+        # Zero successful iterations is a failed profile run, not a pass. A
+        # dead server or a rejected key used to print this and exit 0; the
+        # sibling benchmark commands exit 2 on the same failure.
+        raise typer.Exit(2)
 
     latencies = [r["total_latency_ms"] for r in successful]
     ttfts = [r["ttft_ms"] for r in successful]

@@ -194,6 +194,16 @@ def _gpu_info() -> list[dict[str, Any]]:
         except ImportError:
             pass
 
+    # 1c) torch exposes no driver version, so the torch branch above can only
+    # say "n/a". Fill it from nvidia-smi — the only public source for it —
+    # matched by GPU index. Without this a CUDA box reports n/a for the
+    # Driver column and --json even though nvidia-smi knows the version.
+    if gpus and any(g.get("driver_version") in (None, "", "n/a") for g in gpus):
+        smi_drivers = _nvidia_smi_driver_versions()
+        for g in gpus:
+            if g.get("driver_version") in (None, "", "n/a"):
+                g["driver_version"] = smi_drivers.get(g.get("index"), "n/a")
+
     # 2) Fallback to nvidia-smi so the command works even when torch is
     # CPU-only or missing; preserves order and fills in driver/CUDA versions.
     if not gpus:
@@ -249,6 +259,31 @@ def _nvidia_smi_cuda_version() -> str:
                 value = line.split(marker, 1)[1].strip().strip("|").strip()
                 return value or "unknown"
     return "unknown"
+
+
+def _nvidia_smi_driver_versions() -> dict[int, str]:
+    """Return {gpu_index: driver_version} from nvidia-smi, or {} if unavailable.
+
+    Used to fill the driver version on the torch path, where
+    ``torch.cuda`` exposes no way to read it.
+    """
+    smi = _safe_run([
+        "nvidia-smi",
+        "--query-gpu=index,driver_version",
+        "--format=csv,noheader,nounits",
+    ])
+    drivers: dict[int, str] = {}
+    for line in smi.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2:
+            continue
+        try:
+            idx = int(parts[0])
+        except ValueError:
+            continue
+        if parts[1]:
+            drivers[idx] = parts[1]
+    return drivers
 
 
 def _driver_version_linux() -> str | None:

@@ -62,7 +62,10 @@ class TestClusterStatus:
             mock_client_cls.return_value = mock_client
 
             from distllm.cli.cluster import _cluster_status
-            _cluster_status("localhost", 8000)
+            # An unreachable coordinator must raise typer.Exit, not return
+            # quietly with a success exit code.
+            with pytest.raises(typer.Exit):
+                _cluster_status("localhost", 8000)
 
 
 class TestClusterScale:

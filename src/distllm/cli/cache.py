@@ -26,7 +26,7 @@ from urllib.parse import quote
 
 import httpx
 
-from distllm.cli.http_client import client_for
+from distllm.cli.http_client import client_for, format_http_error
 
 # Short probe timeout: the server lookup is advisory. If nothing answers
 # within this many seconds we fall back to the in-process strategies
@@ -37,6 +37,19 @@ _SERVER_TIMEOUT_S = 2.0
 # answered 404), "unavailable" (connect/transport error), or
 # "error:<code>" (server rejected the request, e.g. 401/503).
 _last_server_status: str = ""
+
+# Human-readable detail for the most recent failed probe — the transport
+# error text or the server's HTTP error body — for the caller to surface.
+_last_server_detail: str = ""
+
+
+class CacheServerError(RuntimeError):
+    """The cache server answered the inspect probe with an error status.
+
+    A rejection (401 bad key, 503 coordinator not initialized, ...) is not
+    a cache miss; callers must let it fail the command instead of falling
+    back to the in-process strategies.
+    """
 
 
 def last_server_status() -> str:
@@ -53,34 +66,48 @@ def _server_inspect(
     """Ask the live server for *token_hash*; record the probe outcome.
 
     Returns the entry dict when the server knows the hash, else ``None``.
-    All failures degrade to ``None`` (with ``_last_server_status`` set) so
-    callers can fall back to in-process strategies.
+    Transport errors and 404s degrade to ``None`` (with
+    ``_last_server_status`` set) so callers can fall back to in-process
+    strategies.  A rejection (HTTP >= 400 other than 404) is recorded as
+    ``error:<code>`` for the caller to surface — it is not the documented
+    "no such entry or is not running" fallback and must not masquerade as
+    an ordinary cache miss.
     """
-    global _last_server_status
+    global _last_server_status, _last_server_detail
     url = f"/v1/cache/inspect/{quote(token_hash, safe='')}"
     try:
         with client_for(host, port, timeout=timeout) as client:
             resp = client.get(url)
-    except (httpx.RequestError, OSError):
+    except (httpx.RequestError, OSError) as exc:
         _last_server_status = "unavailable"
+        _last_server_detail = str(exc).strip() or type(exc).__name__
         return None
 
     if resp.status_code == 404:
         _last_server_status = "missing"
+        _last_server_detail = ""
         return None
     if resp.status_code >= 400:
         _last_server_status = f"error:{resp.status_code}"
+        _last_server_detail = format_http_error(
+            httpx.HTTPStatusError(
+                f"HTTP {resp.status_code}", request=resp.request, response=resp
+            )
+        )
         return None
     try:
         data = resp.json()
     except ValueError:
         _last_server_status = "unavailable"
+        _last_server_detail = "response body was not JSON"
         return None
     entry = data.get("entry") if isinstance(data, dict) else None
     if not isinstance(entry, dict):
         _last_server_status = "unavailable"
+        _last_server_detail = "response did not contain a cache entry"
         return None
     _last_server_status = "found"
+    _last_server_detail = ""
     # `token_hash`/`found` are envelope fields; the entry itself carries
     # source, model_id, block_count, timestamps, etc.
     return {k: v for k, v in entry.items() if k not in ("token_hash", "found")}
@@ -119,6 +146,13 @@ def run_cache_inspect(
         ``last_access_ts`` and a few debugging fields like
         ``created_at`` and ``prefix_hash`` for completeness.  Entries that
         came from the server also carry ``source``.
+
+    Raises:
+        CacheServerError: the server at *host*:*port* answered the probe
+            with an HTTP error other than 404 (e.g. 401 bad key, 503
+            coordinator not initialized).  That is a rejection, not the
+            documented "no such entry or is not running" fallback, so it
+            must fail the command rather than read as an ordinary miss.
     """
     norm = (token_hash or "").strip().lower()
     if not norm:
@@ -129,6 +163,26 @@ def run_cache_inspect(
         entry = _server_inspect(norm, host, port)
         if entry is not None:
             return entry
+        status = _last_server_status
+        if status.startswith("error:"):
+            detail = _last_server_detail or "server rejected the request"
+            raise CacheServerError(
+                f"Server at {host}:{port} rejected the cache probe: {detail}\n"
+                "Check --host/--port and the API key (API_KEY / "
+                "DISTLLM_API_KEY / the server's key file), or run with "
+                "--verbose for details."
+            )
+        if status == "unavailable":
+            # The documented fallback applies (help: "when the server has
+            # no such entry or is not running"), but staying silent made
+            # `--json` output indistinguishable from a completed miss.
+            # Say the server was never consulted; keep exit 0.
+            detail = _last_server_detail or "connection failed"
+            print(
+                f"warning: no response from the cache server at "
+                f"{host}:{port} ({detail}); checked in-process caches only",
+                file=sys.stderr,
+            )
 
     entry = _inprocess_inspect(norm)
     if entry is not None:

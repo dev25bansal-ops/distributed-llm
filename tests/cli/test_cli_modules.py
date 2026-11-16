@@ -84,8 +84,10 @@ class TestCliAutopsy:
         from distllm.cli.autopsy import collect_autopsy
 
         mock_httpx_get.side_effect = ConnectionError("refused")
-        result = collect_autopsy("badhost", 8000, 60, "/tmp/test-report-err.zip")
-        assert result.endswith(".zip")
+        # A report whose every cluster section failed to collect must not be
+        # presented as a saved-and-fine run.
+        with pytest.raises((SystemExit, typer.Exit)):
+            collect_autopsy("badhost", 8000, 60, "/tmp/test-report-err.zip")
 
     @patch("distllm.cli.autopsy.httpx.get")
     @patch("distllm.cli.autopsy.os.path.exists")
@@ -607,8 +609,10 @@ class TestCliDeploy:
             mc.return_value.__enter__ = MagicMock(return_value=inst)
             mc.return_value.__exit__ = MagicMock(return_value=False)
 
-            run_deploy("test-model", 2, "float16", "none", None, False,
-                       False, "badhost", 9999, console)
+            # A failed cluster deploy must not report success.
+            with pytest.raises((SystemExit, typer.Exit)):
+                run_deploy("test-model", 2, "float16", "none", None, False,
+                           False, "badhost", 9999, console)
 
     def test_deploy_http_error(self):
         from distllm.cli.deploy import run_deploy
@@ -628,8 +632,10 @@ class TestCliDeploy:
             mc.return_value.__enter__ = MagicMock(return_value=inst)
             mc.return_value.__exit__ = MagicMock(return_value=False)
 
-            run_deploy("test-model", 2, "float16", "none", None, False,
-                       False, "localhost", 8000, console)
+            # An HTTP error from the deploy endpoint must not report success.
+            with pytest.raises((SystemExit, typer.Exit)):
+                run_deploy("test-model", 2, "float16", "none", None, False,
+                           False, "localhost", 8000, console)
 
 
 # ===========================================================================
@@ -973,7 +979,9 @@ class TestCliProfile:
             inst.post.side_effect = httpx.ConnectError("refused")
             mc.return_value.__enter__ = MagicMock(return_value=inst)
             mc.return_value.__exit__ = MagicMock(return_value=False)
-            run_profile("test", "badhost", 9999, 10, 20, 2, None, console)
+            # Zero successful iterations is a failed profile run.
+            with pytest.raises((SystemExit, typer.Exit)):
+                run_profile("test", "badhost", 9999, 10, 20, 2, None, console)
 
         # Should print no-successful message
         assert any(
@@ -1204,7 +1212,8 @@ class TestCliQuota:
 
         result = runner.invoke(quota_app, ["show", "missing-tenant"],
                                catch_exceptions=False)
-        assert result.exit_code == 0
+        # The tenant has no data, so the lookup failed: exit nonzero.
+        assert result.exit_code != 0
 
     @patch("distllm.cli.quota.UsageMeter")
     def test_quota_list_empty(self, mock_meter_cls):
