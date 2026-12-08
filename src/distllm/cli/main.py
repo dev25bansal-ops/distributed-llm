@@ -1018,6 +1018,11 @@ def cluster_join(
     port: int = typer.Option(50051, "--listen-port", help="This node's gRPC port"),
     device: str = typer.Option("auto", "--device", help="Device (auto, cuda, cpu)"),
     cluster_key: str = typer.Option(None, "--cluster-key", help="[DEPRECATED] Use DISTLLM_CLUSTER_KEY env var instead. Shared cluster authentication key"),
+    api_port: int = typer.Option(
+        None, "--api-port",
+        help="Coordinator REST API port for registration/model discovery "
+             "(default: DISTLLM_API_PORT or 8000). Must match `cluster start --api-port`.",
+    ),
 ):
     """Join an existing cluster as a worker node."""
     if cluster_key:
@@ -1044,6 +1049,7 @@ def cluster_join(
         start_layer, end_layer, total_layers, port, device, resolved_key or None,
         discover=discover,
         model=model,
+        api_port=api_port,
     )
 
 
@@ -1229,38 +1235,89 @@ def federate_train(
             console.print(f"  [red]Error:[/red] {e}")
             raise typer.Exit(1)
 
-        # 2. Submit to coordinator for merging
+        # 2. Persist the trained weights where we submit them
+        # start_federated_training returns the weights in memory; the submit
+        # call below references a path, so write it or the coordinator is told
+        # to read a file that does not exist.
+        import torch
+
+        weights = result.get("weights") or {}
+        import tempfile as _tempfile
+
+        adapter_dir = os.path.join(_tempfile.gettempdir(), "distllm-federated")
+        os.makedirs(adapter_dir, exist_ok=True)
+        adapter_path = os.path.join(adapter_dir, f"{adapter}.pt")
+        if weights:
+            torch.save(weights, adapter_path)
+            console.print(f"  Saved adapter: {adapter_path}")
+        else:
+            console.print("  [yellow]No adapter weights produced[/yellow]")
+
+        # 3. Submit to coordinator for merging
         console.print("  Submitting to coordinator...")
+        round_ok = False
         try:
             with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
                 resp = client.post(
                     f"{base_url}/v1/federated/rounds/submit",
                     json={
                         "node_id": f"cli-{adapter}",
-                        "adapter_path": f"/tmp/distllm-federated/{adapter}.pt",
+                        "adapter_path": adapter_path,
                         "loss": result["avg_loss"],
                         "dataset_size": result["steps"],
                     },
                 )
                 if resp.status_code == 200:
                     console.print("  [green]Submitted successfully[/green]")
+                    round_ok = True
                 else:
-                    console.print(f"  [yellow]Submission returned {resp.status_code}[/yellow]")
+                    console.print(
+                        f"  [yellow]Submission returned {resp.status_code}: "
+                        f"{resp.text[:120]}[/yellow]"
+                    )
         except httpx.ConnectError:
-            console.print("  [yellow]Coordinator not reachable (local-only mode)[/yellow]")
+            console.print("  [yellow]Coordinator not reachable[/yellow]")
+        except httpx.HTTPStatusError as e:
+            console.print(f"  [yellow]Submission failed: {e}[/yellow]")
 
-        # 3. Trigger merge if coordinator available
-        try:
-            with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
-                resp = client.post(f"{base_url}/v1/federated/rounds/merge")
-                if resp.status_code == 200:
-                    data = resp.json()
-                    console.print(f"  [green]Merged:[/green] {data.get('path', 'OK')}")
-        except Exception:
-            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
-            pass
+        # 4. Trigger merge. A failure here must be reported — the previous
+        # version swallowed it in a bare `pass` and then declared success.
+        if round_ok:
+            try:
+                with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
+                    resp = client.post(f"{base_url}/v1/federated/rounds/merge")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        console.print(f"  [green]Merged:[/green] {data.get('path', 'OK')}")
+                    else:
+                        console.print(
+                            f"  [red]Merge failed ({resp.status_code}):[/red] "
+                            f"{resp.text[:160]}"
+                        )
+                        round_ok = False
+            except httpx.ConnectError:
+                console.print("  [red]Merge failed:[/red] coordinator unreachable")
+                round_ok = False
+            except Exception as e:
+                console.print(f"  [red]Merge failed:[/red] {e}")
+                round_ok = False
 
-    console.print("\n[green]Federated training complete[/green]")
+        if not round_ok:
+            succeeded_rounds = round_num - 1
+            console.print(
+                f"\n[red]Federated round {round_num} did not complete.[/red]"
+            )
+            if succeeded_rounds == 0:
+                console.print(
+                    "[red]No federated round completed — no adapter was merged.[/red]"
+                )
+                raise typer.Exit(1)
+            console.print(
+                f"[yellow]{succeeded_rounds}/{rounds} round(s) completed.[/yellow]"
+            )
+            raise typer.Exit(1)
+
+    console.print(f"\n[green]Federated training complete[/green] ({rounds} round(s))")
 
 
 @federate_app.command("status")

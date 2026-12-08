@@ -40,6 +40,9 @@ class ConfigResolver:
 
     COMMON_CONFIG_CANDIDATES = [
         "config.yaml",
+        # `distllm onboard` writes here and tells the user to edit it, so the
+        # resolver must look here or the wizard's deliverable is inert.
+        "~/.distllm/config.yaml",
         "~/.config/distllm/config.yaml",
         "/etc/distllm/config.yaml",
     ]

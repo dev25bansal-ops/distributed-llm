@@ -335,6 +335,7 @@ def _cluster_join(
     cluster_key: str | None = None,
     discover: bool = False,
     model: str | None = None,
+    api_port: int | None = None,
 ):
     """Start a worker node and connect to an existing coordinator."""
     if node_id is None:
@@ -373,7 +374,10 @@ def _cluster_join(
             # coordinator_port+1 — that arithmetic dated from a design where
             # REST sat beside gRPC, so the probe always hit a dead port and
             # join without --model failed to find the model name.
-            api_probe_port = int(os.environ.get("DISTLLM_API_PORT", "8000"))
+            api_probe_port = int(
+                api_port if api_port is not None
+                else os.environ.get("DISTLLM_API_PORT", "8000")
+            )
             for probe_port in (api_probe_port, coordinator_port + 1):
                 try:
                     resp = httpx.get(
@@ -460,9 +464,13 @@ def _cluster_join(
         console.print(f"[green]Worker started[/green] (PID: {proc.pid})")
         console.print(f"[dim]Connected to {coordinator_host}:{coordinator_port}[/dim]")
 
-        # Register with coordinator — wait for worker gRPC port to be ready
-        # (honour DISTLLM_API_PORT: the REST port is the coordinator's api_port)
-        api_port = int(os.environ.get("DISTLLM_API_PORT", "8000"))
+        # Register with coordinator — wait for worker gRPC port to be ready.
+        # The REST port is the coordinator's api_port: an explicit --api-port
+        # wins, then DISTLLM_API_PORT, then 8000.
+        api_port = int(
+            api_port if api_port is not None
+            else os.environ.get("DISTLLM_API_PORT", "8000")
+        )
         try:
             import socket as _sock
             import time

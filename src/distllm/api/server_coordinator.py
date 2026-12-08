@@ -171,4 +171,18 @@ def create_coordinator(
     state.coordinator = coord
     state.monitor = monitor_inst
 
+    # Federated merge coordinator. Every /v1/federated route reads
+    # g.get("federated_merge") and answers 503 when it is absent — and nothing
+    # in the codebase ever assigned it, so the whole federated group was dead
+    # while `model federate train` still printed success. Wire it here.
+    # min_nodes_per_round is 1: a single node must be able to run a round, which
+    # is what a laptop testing the feature expects.
+    try:
+        from distllm.dist.federated_merge import FederatedMergeCoordinator
+
+        state.federated_merge = FederatedMergeCoordinator(min_nodes_per_round=1)
+        logger.info("Federated merge coordinator registered")
+    except Exception as e:
+        logger.warning(f"Federated merge coordinator unavailable: {e}")
+
     return coord
