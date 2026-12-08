@@ -47,6 +47,7 @@ def create_coordinator(
     max_batch_size: int = 1,
     max_tokens_per_batch: int = 4096,
     settings: DistLLMSettings | None = None,
+    download_dir: str | None = None,
 ) -> Coordinator:
     """Create and configure the coordinator."""
     if settings:
@@ -81,6 +82,7 @@ def create_coordinator(
         cluster_key=(
             getattr(settings.coordinator, "cluster_key", None) if settings else None
         ) or _resolve_cluster_key(),
+        model_cache_dir=download_dir,
     )
 
     if local:

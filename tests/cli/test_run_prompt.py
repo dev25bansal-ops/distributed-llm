@@ -50,7 +50,7 @@ class TestRunPromptSingleShot:
         )
         # coordinator was created for this model
         mock_create.assert_called_once_with(
-            model_name="test-model", dtype="float16", local=True
+            model_name="test-model", dtype="float16", local=True, download_dir=None
         )
         # uvicorn was NOT started
         mock_uvicorn.run.assert_not_called()

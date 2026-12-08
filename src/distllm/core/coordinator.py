@@ -147,6 +147,10 @@ class Coordinator:
         self.port = self.config.port
         self.dtype = self.config.dtype
         self.trust_remote_code = self.config.trust_remote_code
+        # Where downloaded weights live. CoordinatorConfig.from_settings() maps
+        # settings.model_hub.cache_dir into this field; None means the
+        # HuggingFace default cache, i.e. exactly the previous behaviour.
+        self.model_cache_dir = self.config.model_cache_dir
         self.total_layers = 0
 
         self._resource_mgr = ResourceManager()
@@ -236,6 +240,7 @@ class Coordinator:
             reputation=self._reputation,
             node_order_property=lambda: self.node_order,
             recovery_manager=self._recovery_manager,
+            cache_dir=self.model_cache_dir,
         )
 
         # Pass the same recovery callbacks that _wire_recovery_callbacks()
@@ -1095,7 +1100,11 @@ class Coordinator:
         timeout = int(os.environ.get("DISTLLM_HOT_SWAP_TIMEOUT", "300"))
 
         def _load():
-            partitioner = ModelPartitioner(model_name=path, dtype=self.dtype)
+            partitioner = ModelPartitioner(
+                model_name=path,
+                dtype=self.dtype,
+                cache_dir=getattr(self, "model_cache_dir", None),
+            )
             partitioner.load_full_model()
             mem_gb = torch.cuda.memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
             return partitioner, partitioner.tokenizer, mem_gb

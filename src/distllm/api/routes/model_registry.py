@@ -17,6 +17,9 @@ router = APIRouter(tags=["models"])
 class LoadModelRequest(BaseModel):
     model: str
     dtype: str = "float16"
+    # Where to place the downloaded weights. Omitted -> the server's configured
+    # cache (settings.model_hub.cache_dir) or the HuggingFace default.
+    download_dir: str | None = None
 
 
 class UnloadModelRequest(BaseModel):

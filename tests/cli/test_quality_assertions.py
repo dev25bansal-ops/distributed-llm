@@ -240,7 +240,11 @@ class TestModelCommandsQuality:
         client.get.assert_called_once_with("/v1/models")
 
     def test_list_models_empty_reports_no_models(self):
-        _client, out = self._invoke("_list_models", ("localhost", 8000), {"data": []})
+        # _list_models also enumerates models downloaded on the local disk, so
+        # stub that out — otherwise this assertion depends on whatever happens
+        # to be in the running machine's HuggingFace cache.
+        with patch("distllm.cli.models._local_downloads", return_value=[]):
+            _client, out = self._invoke("_list_models", ("localhost", 8000), {"data": []})
         assert "No models available" in out
         # No table headers were rendered.
         assert "Owned By" not in out

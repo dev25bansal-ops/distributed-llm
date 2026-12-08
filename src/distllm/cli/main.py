@@ -667,6 +667,10 @@ def system_run(
     temperature: float = typer.Option(0.7, "--temperature", help="Sampling temperature"),
     prompt: str | None = typer.Option(None, "--prompt", help="Single prompt (non-interactive)"),
     debug: bool = typer.Option(False, "--debug", help="Enable debug mode with tensor shape logging"),
+    download_dir: str | None = typer.Option(
+        None, "--download-dir",
+        help="Directory to download model weights into (default: HuggingFace cache)",
+    ),
 ):
     """Run the distributed LLM system."""
     from distllm.cli.run import run_inference
@@ -681,6 +685,7 @@ def system_run(
         prompt=prompt,
         console=console,
         debug=debug,
+        download_dir=download_dir,
     )
 
 

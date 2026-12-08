@@ -165,8 +165,10 @@ class TestSyntheticCache:
         # emb 2*1000*128; per layer:
         #   attn q+o: 2*128*8*16, attn k+v: 2*128*2*16, norms 2*128,
         #   mlp 3*128*352
+        # plus the final norm after the last block (one hidden_size), which the
+        # formula used to omit — it under-counted every model by exactly that.
         attn = 2 * 128 * 8 * 16 + 2 * 128 * 2 * 16
-        expected = 2 * 1000 * 128 + 4 * (attn + 2 * 128 + 3 * 128 * 352)
+        expected = 2 * 1000 * 128 + 4 * (attn + 2 * 128 + 3 * 128 * 352) + 128
         assert g.num_params == expected
 
     def test_tune_cache_uses_synthetic_geometry(self, tmp_path, monkeypatch):

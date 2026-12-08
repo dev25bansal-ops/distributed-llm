@@ -121,35 +121,102 @@ def _format_bytes(n: float) -> str:
     return f"{n / 1024:.1f} KiB"
 
 
+def _local_downloads() -> list[dict[str, str]]:
+    """Models already downloaded to a HuggingFace cache on this machine.
+
+    `model list` used to show only what the running server had loaded, so a
+    user who had downloaded several models saw one row and could not tell
+    where the rest went. These are read straight off disk.
+    """
+    import os
+    from pathlib import Path
+
+    seen: dict[str, dict[str, str]] = {}
+    try:
+        from distllm.cli.tune import _hub_cache_dirs
+        roots = _hub_cache_dirs()
+    except Exception:
+        roots = [Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"]
+
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+        except OSError:
+            continue
+        for entry in root.iterdir():
+            if not entry.is_dir() or not entry.name.startswith("models--"):
+                continue
+            repo = entry.name[len("models--"):].replace("--", "/")
+            if repo in seen:
+                continue
+            size_gb = 0.0
+            try:
+                for dirpath, _dirnames, files in os.walk(entry):
+                    for f in files:
+                        try:
+                            size_gb += os.path.getsize(os.path.join(dirpath, f))
+                        except OSError:
+                            pass
+                size_gb /= 1e9
+            except OSError:
+                pass
+            seen[repo] = {"id": repo, "path": str(entry), "size": f"{size_gb:.2f} GB"}
+    return list(seen.values())
+
+
 def _list_models(host: str, port: int):
-    """List available and loaded models."""
+    """List loaded models and models already downloaded on this machine."""
+    loaded: list[dict] = []
+    server_reachable = True
     try:
         with _get_client(host, port) as client:
             resp = client.get("/v1/models")
             resp.raise_for_status()
-            data = resp.json()
+            loaded = resp.json().get("data", [])
+    except httpx.ConnectError:
+        server_reachable = False
+    except httpx.HTTPStatusError as e:
+        console.print(f"[red]Error:[/red] {format_http_error(e)}")
+        return False
 
-        models = data.get("data", [])
-        if not models:
+    local = _local_downloads()
+    loaded_ids = {m.get("id", "") for m in loaded}
+
+    if not loaded and not local:
+        if server_reachable:
             console.print("[yellow]No models available[/yellow]")
-            return True
+        else:
+            _report_connect_error(host, port)
+        return server_reachable
 
+    if not server_reachable:
+        console.print(
+            f"[yellow]Server at {host}:{port} unreachable — "
+            f"showing models downloaded on this machine only.[/yellow]"
+        )
+
+    if loaded:
         table = Table(title="Models")
         table.add_column("ID", style="cyan")
         table.add_column("Object", style="dim")
         table.add_column("Owned By", style="dim")
-
-        for m in models:
+        for m in loaded:
             table.add_row(m.get("id", ""), m.get("object", ""), m.get("owned_by", ""))
-
         console.print(table)
-        return True
-    except httpx.ConnectError:
-        _report_connect_error(host, port)
-        return False
-    except httpx.HTTPStatusError as e:
-        console.print(f"[red]Error:[/red] {format_http_error(e)}")
-        return False
+
+    if local:
+        t2 = Table(title="Downloaded on this machine")
+        t2.add_column("ID", style="cyan")
+        t2.add_column("Size", style="green", justify="right")
+        t2.add_column("Status", style="dim")
+        t2.add_column("Cache path", style="dim")
+        for m in sorted(local, key=lambda x: x["id"]):
+            status = "loaded" if m["id"] in loaded_ids else ""
+            t2.add_row(m["id"], m["size"], status, m["path"])
+        console.print(t2)
+
+    return True
 
 
 def _print_geometry(model_id: str) -> None:

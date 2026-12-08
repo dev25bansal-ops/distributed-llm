@@ -114,9 +114,12 @@ class InferenceEngine:
         recovery_manager=None,
         draft_model_fn=None,
         draft_model_fns: list | None = None,
+        cache_dir: str | None = None,
     ):
         self.model_name = model_name
         self.dtype = dtype
+        # Where HuggingFace downloads land; None keeps the library default.
+        self.cache_dir = cache_dir
         # O-02: never forward an ambiguous None to from_pretrained — HF
         # treats a repo as trusted when None is allowed to leak through the
         # deep loader's own defaulting. Explicit caller value wins; else
@@ -200,12 +203,14 @@ class InferenceEngine:
             model_name=self.model_name,
             dtype=self.dtype,
             trust_remote_code=self.trust_remote_code,
+            cache_dir=self.cache_dir,
         )
         self.local_partitioner.load_full_model()
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=self.trust_remote_code,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
         self.model_info = get_model_info(self.model_name, self.trust_remote_code)
         self.total_layers = self.model_info["num_layers"]

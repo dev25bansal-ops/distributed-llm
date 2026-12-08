@@ -146,7 +146,7 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 class ModelPartitioner:
     """Splits a model's layers across multiple nodes for pipeline parallelism."""
 
-    def __init__(self, model_name: str, device: str = "auto", dtype: str = "float16", trust_remote_code: bool | None = None, quantization_config: QuantizationConfig | None = None, compression_config: Any = None):
+    def __init__(self, model_name: str, device: str = "auto", dtype: str = "float16", trust_remote_code: bool | None = None, quantization_config: QuantizationConfig | None = None, compression_config: Any = None, cache_dir: str | None = None):
         self.model_name = model_name
         self.device = device
         self.dtype = dtype
@@ -154,6 +154,10 @@ class ModelPartitioner:
         self.model_revision = hf_revision()
         self.quantization_config = quantization_config
         self.compression_config = compression_config
+        # Where HuggingFace downloads land. None means "use the library default"
+        # ($HF_HOME/~/.cache/huggingface), which is what every call site did
+        # before this parameter existed — so passing None changes nothing.
+        self.cache_dir = cache_dir
         self.config = None
         self.tokenizer = None
 
@@ -196,11 +200,13 @@ class ModelPartitioner:
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
 
         torch_dtype = _dtype_map().get(self.dtype, torch.float16)
@@ -219,6 +225,7 @@ class ModelPartitioner:
         self.full_model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
             **model_kwargs,
         )
 
@@ -285,11 +292,13 @@ class ModelPartitioner:
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
 
         device = device or self.device
@@ -317,6 +326,7 @@ class ModelPartitioner:
         model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
             **model_kwargs,
         )
         model.eval()
@@ -854,6 +864,7 @@ class ModelPartitioner:
                 self.model_name,
                 trust_remote_code=trust,
                 revision=self.model_revision,
+                cache_dir=self.cache_dir,
             )
         return {
             "hidden_size": self.config.hidden_size,

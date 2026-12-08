@@ -756,7 +756,8 @@ class TestCliModels:
                 {"id": "model-2", "object": "model", "owned_by": "org"},
             ]
         }
-        with patch("distllm.cli.models.httpx.Client") as mc:
+        with patch("distllm.cli.models.httpx.Client") as mc, \
+                patch("distllm.cli.models._local_downloads", return_value=[]):
             inst = MagicMock()
             inst.get.return_value = mock_resp
             mc.return_value.__enter__ = MagicMock(return_value=inst)
@@ -768,7 +769,8 @@ class TestCliModels:
 
         mock_resp = MagicMock()
         mock_resp.json.return_value = {"data": []}
-        with patch("distllm.cli.models.httpx.Client") as mc:
+        with patch("distllm.cli.models.httpx.Client") as mc, \
+                patch("distllm.cli.models._local_downloads", return_value=[]):
             inst = MagicMock()
             inst.get.return_value = mock_resp
             mc.return_value.__enter__ = MagicMock(return_value=inst)
@@ -779,7 +781,8 @@ class TestCliModels:
         from distllm.cli.models import _list_models
         import httpx
 
-        with patch("distllm.cli.models.httpx.Client") as mc:
+        with patch("distllm.cli.models.httpx.Client") as mc, \
+                patch("distllm.cli.models._local_downloads", return_value=[]):
             inst = MagicMock()
             inst.get.side_effect = httpx.ConnectError("refused")
             mc.return_value.__enter__ = MagicMock(return_value=inst)

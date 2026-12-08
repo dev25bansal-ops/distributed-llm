@@ -265,7 +265,11 @@ def _estimate_params_from_config(
         hidden_size * intermediate_size
     )
     per_layer = attn_params + mlp_params + 2 * hidden_size  # + 2 norms
-    return embedding_params + num_hidden_layers * per_layer
+    # The final RMSNorm/LayerNorm after the last decoder block is a separate
+    # parameter tensor. Omitting it under-counted every model by exactly one
+    # hidden_size (SmolLM-135M came out 576 short of its shipped 134,515,008).
+    final_norm = hidden_size
+    return embedding_params + num_hidden_layers * per_layer + final_norm
 
 
 def resolve_model_geometry(model: str) -> ModelGeometry:
