@@ -5,11 +5,11 @@ diagnostic report for troubleshooting failures.
 
 Usage::
 
-    distllm autopsy                          # Full autopsy report
-    distllm autopsy --since 1h               # Last hour only
-    distllm autopsy --output report.zip      # Custom output path
-    distllm autopsy --quick                  # Quick health check only
-    distllm autopsy --nodes node1,node2      # Specific nodes
+    distllm cluster autopsy                          # Full autopsy report
+    distllm cluster autopsy --since 1h               # Last hour only
+    distllm cluster autopsy --output report.zip      # Custom output path
+    distllm cluster autopsy --quick                  # Quick health check only
+    distllm cluster autopsy --nodes node1,node2      # Specific nodes
 
 The report includes:
   - Coordinator logs (last N lines)
@@ -423,57 +423,6 @@ def _write_report(data: dict, output_path: str) -> str:
     return output_path
 
 
-def main() -> None:
-    """CLI entry point for distllm autopsy."""
-    import argparse
-
-    parser = argparse.ArgumentParser(
-        description="DistLLM post-mortem analysis tool",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-  distllm autopsy                          # Full report
-  distllm autopsy --since 1h               # Last hour
-  distllm autopsy --quick                  # Health check only
-  distllm autopsy --output report.zip      # Custom output
-  distllm autopsy --host coord --port 8000  # Remote coordinator
-        """,
-    )
-    parser.add_argument("--host", default="localhost", help="Coordinator host")
-    parser.add_argument("--port", type=int, default=8000, help="Coordinator port")
-    parser.add_argument("--since", default="1h", help="Time window (e.g., 1h, 30m, 2d)")
-    parser.add_argument("--output", "-o", default="", help="Output zip path")
-    parser.add_argument("--quick", action="store_true", help="Quick health check only")
-    parser.add_argument("--nodes", default="", help="Comma-separated node IDs")
-
-    args = parser.parse_args()
-
-    # Parse time window
-    since_minutes = _parse_duration(args.since)
-    nodes = [n.strip() for n in args.nodes.split(",") if n.strip()] if args.nodes else None
-
-    print(f"DistLLM Autopsy — Collecting diagnostics (last {since_minutes} minutes)")
-    print(f"Coordinator: {args.host}:{args.port}")
-    if args.quick:
-        print("Mode: Quick (health only)")
-    print()
-
-    try:
-        report_path = collect_autopsy(
-            coordinator_host=args.host,
-            coordinator_port=args.port,
-            since_minutes=since_minutes,
-            output_path=args.output,
-            quick=args.quick,
-            nodes=nodes,
-        )
-        print(f"\nReport: {report_path}")
-    except Exception as e:
-        # CQ-08: failure is surfaced via console output; not propagated.
-        print(f"\nError: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
 def _parse_duration(s: str) -> int:
     """Parse a duration string like '1h', '30m', '2d' into minutes."""
     s = s.strip().lower()
@@ -484,7 +433,3 @@ def _parse_duration(s: str) -> int:
     if s.endswith("d"):
         return int(s[:-1]) * 1440
     return int(s)  # Default to minutes
-
-
-if __name__ == "__main__":
-    main()

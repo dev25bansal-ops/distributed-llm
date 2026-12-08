@@ -5,7 +5,7 @@ on your own hardware with DistLLM.
 
 Usage::
 
-    distllm cost-avoid --model meta-llama/Llama-3.1-70B --requests-per-day 50000
+    distllm system cost-avoid --model meta-llama/Llama-3.1-70B --requests-per-day 50000
 """
 
 import argparse

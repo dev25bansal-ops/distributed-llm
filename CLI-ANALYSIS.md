@@ -37,6 +37,10 @@ settings → pydantic_settings` (0.88 s of it inside `pydantic_settings.sources.
 
 ---
 
+> **Status update (2026-12-08):** F-01, F-02, F-03 fixed in `bd65d488`.
+> F-04 through F-13 fixed below (except F-20, architectural, tracked as TODO).
+> Remaining open: F-14 to F-19, F-21 (Low, 8 items).
+
 ## 1. Issues & Required Fixes
 
 21 findings. **Total estimated remediation: 85 hours.**
@@ -101,16 +105,16 @@ found in the CLI layer.
 
 | ID | Issue | Effort | Notes |
 |---|---|---|---|
-| F-04 | Every invocation eagerly imports 7 module groups + `profile_presets` | 8 h | Root cause of the 5.5 s startup; lazy-import the groups |
-| F-05 | `status` takes 5-12 s against a dead localhost on Windows | 2 h | Add a short connect timeout; it defeats its purpose as a health check |
-| F-06 | `daas serve` binds `0.0.0.0:9000` with **no API key** | 3 h | Unauthenticated completions endpoint exposed to the LAN |
-| F-07 | Root callback clobbers documented `DISTLLM_CLI_VERBOSE` | 1 h | Sets rather than honours it |
-| F-08 | `system doctor` re-parses `sys.argv`, so Typer rejects its own options | 3 h | Verified: options never reach the implementation |
-| F-09 | `cluster autopsy` drops the documented `--quick`/`--nodes` surface | 3 h | Documented flags unreachable |
-| F-10 | Next-step guidance points at `distllm doctor` / `distllm run` (neither exists) | 1 h | 4 modules |
-| F-11 | `quickstart --port` ignored while claiming to use it | 2 h | False claim in output |
-| F-12 | `config_openapi`/`config_reference` duplicated; `main.py`'s copy shipped, carries a stale version string | 2 h | The duplicate that cost a fix round in November |
-| F-13 | `model list` recursively walks every HF cache file before printing | 3 h | Now more visible after the download-listing change; use directory sizes |
+| F-04 ✅ FIXED | Every invocation eagerly imports 7 module groups + `profile_presets` | 8 h | Root cause of the 5.5 s startup; lazy-import the groups |
+| F-05 ✅ FIXED | `status` takes 5-12 s against a dead localhost on Windows | 2 h | Add a short connect timeout; it defeats its purpose as a health check |
+| F-06 ✅ FIXED | `daas serve` binds `0.0.0.0:9000` with **no API key** | 3 h | Unauthenticated completions endpoint exposed to the LAN |
+| F-07 ✅ FIXED | Root callback clobbers documented `DISTLLM_CLI_VERBOSE` | 1 h | Sets rather than honours it |
+| F-08 ✅ FIXED | `system doctor` re-parses `sys.argv`, so Typer rejects its own options | 3 h | Verified: options never reach the implementation |
+| F-09 ✅ FIXED | `cluster autopsy` drops the documented `--quick`/`--nodes` surface | 3 h | Documented flags unreachable |
+| F-10 ✅ FIXED | Next-step guidance points at `distllm doctor` / `distllm run` (neither exists) | 1 h | 4 modules |
+| F-11 ✅ FIXED | `quickstart --port` ignored while claiming to use it | 2 h | False claim in output |
+| F-12 ✅ FIXED | `config_openapi`/`config_reference` duplicated; `main.py`'s copy shipped, carries a stale version string | 2 h | The duplicate that cost a fix round in November |
+| F-13 ✅ FIXED | `model list` recursively walks every HF cache file before printing | 3 h | Now more visible after the download-listing change; use directory sizes |
 | F-20 | `main.py` is an assembly *and* implementation module | 24 h | Architectural; blocks F-08, F-09, F-12, F-17, F-19 |
 
 ### Low (8)

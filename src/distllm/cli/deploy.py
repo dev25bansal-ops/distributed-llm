@@ -34,7 +34,7 @@ def run_deploy(
     """Deploy a model to the distributed cluster.
 
     Supports one-line HuggingFace deployment:
-        distllm deploy --hf meta-llama/Llama-2-7b --nodes 2
+        distllm cluster deploy meta-llama/Llama-2-7b --nodes 2
 
     Args:
         model: Model name or HuggingFace model ID.
@@ -239,7 +239,7 @@ def _deploy_local(model: str, dtype: str, quantization: str, nodes: int, console
     console.print("[bold]Local mode instructions:[/bold]")
     console.print("  Run in another terminal:")
     console.print(
-        f"    [cyan]distllm run --model {model} --local --dtype {dtype}"
+        f"    [cyan]distllm system run --model {model} --local --dtype {dtype}"
         f"{' --quantization ' + quantization if quantization != 'none' else ''}[/cyan]"
     )
     console.print("  The API server comes up on http://localhost:8000")

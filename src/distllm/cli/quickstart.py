@@ -160,6 +160,11 @@ def run_quickstart(
         "--local",
         "--port",
         str(api_port),
+        # Forward the gRPC/coordinator port the user asked for. Without it the
+        # server bound the default 50050 while this command announced `port`,
+        # so `quickstart --port 61234` silently used a different port.
+        "--coordinator-port",
+        str(port),
         "--host",
         "127.0.0.1",
     ]

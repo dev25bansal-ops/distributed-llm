@@ -132,6 +132,28 @@ def _local_downloads() -> list[dict[str, str]]:
     from pathlib import Path
 
     seen: dict[str, dict[str, str]] = {}
+
+    # Prefer huggingface_hub's own cache scanner: it reads the cache metadata
+    # rather than stat-ing every blob, so it stays fast on a workstation with
+    # hundreds of cached models (the hand-rolled os.walk below took 0.54s on 13
+    # models and scales with file count). It only knows the default cache, so
+    # fall back to the directory walk for any other root.
+    default_root = None
+    try:
+        from huggingface_hub import scan_cache_dir
+
+        info = scan_cache_dir()
+        default_root = str(info.cache_dir)
+        for repo in info.repos:
+            size_gb = getattr(repo, "size_on_disk", 0) / 1e9
+            seen[repo.repo_id] = {
+                "id": repo.repo_id,
+                "path": str(repo.repo_path),
+                "size": f"{size_gb:.2f} GB",
+            }
+    except Exception:
+        default_root = None
+
     try:
         from distllm.cli.tune import _hub_cache_dirs
         roots = _hub_cache_dirs()
@@ -141,6 +163,9 @@ def _local_downloads() -> list[dict[str, str]]:
     for root in roots:
         try:
             if not root.is_dir():
+                continue
+            # Already enumerated by scan_cache_dir above.
+            if default_root and os.path.normcase(str(root)) == os.path.normcase(default_root):
                 continue
         except OSError:
             continue

@@ -1,7 +1,7 @@
-"""``distllm bench live`` — stream live benchmark metrics over a WebSocket.
+"""``distllm benchmark live`` — stream live benchmark metrics over a WebSocket.
 
 Usage:
-    distllm bench live --model <model> [--port 8765] [--interval 1.0]
+    distllm benchmark live --model <model> [--port 8765] [--interval 1.0]
 
 Starts a small WebSocket server on ``localhost:<port>`` that streams live
 TTFT (time-to-first-token), tokens/second, memory, and per-iteration
@@ -182,14 +182,14 @@ async def _serve(benchmark: LiveBenchmark, port: int) -> None:
         from websockets.legacy.server import serve  # type: ignore
     except ImportError as e:  # pragma: no cover
         raise RuntimeError(
-            "distllm bench live requires the 'websockets' package. "
+            "distllm benchmark live requires the 'websockets' package. "
             "Install it via `pip install websockets`."
         ) from e
 
     async def process(ws: Any, path: str = "/") -> None:
         await _ws_handler(ws, benchmark)
 
-    logger.info(f"distllm bench live: ws://localhost:{port}")
+    logger.info(f"distllm benchmark live: ws://localhost:{port}")
     async with serve(process, "localhost", port):
         await benchmark.run()
 
@@ -244,5 +244,5 @@ def run_bench_live(model: str, port: int = 8765, interval: float = 1.0) -> None:
 
 
 if __name__ == "__main__":
-    console.print("[yellow]Usage:[/yellow] distllm bench live --model <name>")
+    console.print("[yellow]Usage:[/yellow] distllm benchmark live --model <name>")
     sys.exit(1)

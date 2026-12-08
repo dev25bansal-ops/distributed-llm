@@ -99,7 +99,11 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
     ``status`` (``ok``/``degraded``/``unreachable``), ``coordinator``,
     ``nodes``, ``models``, ``load`` and the formatted ``line`` itself.
     """
-    base_url = f"http://{host}:{port}"
+    # `localhost` resolves to both ::1 and 127.0.0.1; httpx tries each in turn,
+    # so a refused probe pays the connect budget once per family. Pin the IPv4
+    # loopback for the common local case — that is where a local server listens.
+    probe_host = "127.0.0.1" if host == "localhost" else host
+    base_url = f"http://{probe_host}:{port}"
     summary: dict[str, Any] = {
         "status": "unreachable",
         "coordinator": f"{host}:{port}",
@@ -110,7 +114,7 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
     }
 
     try:
-        with client_for(host, port, timeout=timeout) as client:
+        with client_for(host, port, timeout=timeout, connect_timeout=0.75) as client:
             # /health — coordinator liveness
             try:
                 health_resp = client.get(f"{base_url}/health")
@@ -121,6 +125,11 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
                 summary["line"] = (
                     f"DOWN  coordinator={host}:{port}  (health endpoint unreachable)"
                 )
+                # The coordinator is unreachable; do not spend two more connect
+                # timeouts probing the node roster. On Windows each refused
+                # connect costs ~1s, and `status` is documented for shell
+                # prompts where that latency is the difference between usable
+                # and not.
                 return json.dumps(summary)
 
             # Node roster. /api/cluster/nodes is the live route; /admin/v1/nodes

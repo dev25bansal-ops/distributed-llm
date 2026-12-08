@@ -1,4 +1,4 @@
-"""``distllm doctor`` — comprehensive system diagnostics for distributed-llm.
+"""``distllm system doctor`` — comprehensive system diagnostics for distributed-llm.
 
 Checks:
 - CUDA / ROCm availability, driver versions, cuDNN
@@ -14,13 +14,13 @@ Checks:
 
 Usage::
 
-    distllm doctor                     # Full diagnostic
-    distllm doctor --gpu               # GPU-only checks
-    distllm doctor --network           # Network-only checks
-    distllm doctor --model llama-70b   # Model compatibility check
-    distllm doctor --verbose           # Detailed output
-    distllm doctor --json              # Machine-parseable JSON output
-    distllm doctor --terse             # Condensed one-line-per-check output
+    distllm system doctor                     # Full diagnostic
+    distllm system doctor --gpu               # GPU-only checks
+    distllm system doctor --network           # Network-only checks
+    distllm system doctor --model llama-70b   # Model compatibility check
+    distllm system doctor --verbose           # Detailed output
+    distllm system doctor --json              # Machine-parseable JSON output
+    distllm system doctor --terse             # Condensed one-line-per-check output
 """
 
 from __future__ import annotations
@@ -354,7 +354,7 @@ def _check_model_compatibility(model_name: str) -> list[dict[str, Any]]:
             else:
                 # macOS has no CUDA by design; a MacBook is not a broken GPU
                 # host. Say what is actually true there, and keep it out of
-                # the error count that makes `distllm doctor` exit non-zero.
+                # the error count that makes `distllm system doctor` exit non-zero.
                 if sys.platform == "darwin":
                     results.append({
                         "check": "GPU memory",
@@ -681,7 +681,7 @@ class Doctor:
     def _render_json(self) -> None:
         """Render all results as machine-parseable JSON."""
         data: dict[str, Any] = {
-            "tool": "distllm doctor",
+            "tool": "distllm system doctor",
             "categories": {},
             "summary": {
                 "total_errors": self._total_errors,

@@ -84,67 +84,9 @@ def run_config_validate(config_path: str | None = None, out: Console | None = No
     c.print(f"  Nodes configured: {len(getattr(settings, 'nodes', []) or [])}")
 
 
-def config_reference(output: str = "") -> None:
-    """Generate configuration reference documentation from Pydantic models."""
-    from distllm.config.reference import generate_config_reference
-    from distllm.config.settings import DistLLMSettings
-
-    doc = generate_config_reference(DistLLMSettings)
-    if output:
-        with open(output, "w") as f:
-            f.write(doc)
-        console.print(f"[green]Config reference written to {output}[/green]")
-    else:
-        console.print(doc)
-
-
-def config_openapi(output: str = "", format: str = "json") -> None:
-    """Export the OpenAPI specification for code generation and documentation.
-
-    Generates a standalone OpenAPI 3.1 spec from the FastAPI application
-    that can be used with code generators (openapi-generator, swagger-codegen),
-    API gateways, and documentation tools.
-    """
-    # Reject unknown formats instead of silently emitting JSON: the help text
-    # documents ``json`` or ``yaml`` only, and writing JSON into e.g. a .xml
-    # path while printing a success banner claims a format we never produced.
-    fmt = (format or "json").strip().lower()
-    if fmt not in ("json", "yaml"):
-        console.print(
-            f"[red]Unsupported format:[/red] {format!r} (expected 'json' or 'yaml')"
-        )
-        raise typer.Exit(2)
-
-    # Build the FastAPI app to extract the schema
-    from distllm.api.server import app as fastapi_app
-
-    schema = fastapi_app.openapi()
-
-    # Add DistLLM-specific metadata
-    schema["info"]["x-distllm-version"] = "0.4.0"
-    schema["info"]["x-sdk-version"] = "1.0.0"
-
-    if fmt == "yaml":
-        try:
-            import yaml
-            content = yaml.dump(schema, default_flow_style=False, sort_keys=False)
-        except ImportError:
-            # --format yaml was explicitly requested; silently falling back to
-            # JSON hands the caller a format it did not ask for.
-            console.print(
-                "[red]PyYAML is required for --format yaml but is not installed[/red]"
-            )
-            raise typer.Exit(1) from None
-    else:
-        content = json.dumps(schema, indent=2)
-
-    if output:
-        with open(output, "w") as f:
-            f.write(content)
-        console.print(f"[green]OpenAPI spec written to {output}[/green]")
-    else:
-        # write() rather than console.print(): Rich wraps long lines at the
-        # terminal width, which inserts newlines inside JSON/YAML scalars and
-        # makes stdout unparseable (the -o file path is unaffected).
-        sys.stdout.write(content + "\n")
-        sys.stdout.flush()
+# `config_reference` and `config_openapi` were moved here as the "authoritative
+# implementation", but the Typer-registered callbacks live in cli/main.py and
+# always have — this module was never imported for them. They drifted (this copy
+# still hard-coded x-distllm-version 0.4.0 while main.py reports the real
+# version), so anyone "fixing" them here changed nothing. The live
+# implementations are cli.main.config_reference and cli.main.config_openapi.

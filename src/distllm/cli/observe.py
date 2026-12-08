@@ -1,4 +1,4 @@
-"""distllm observe — Observability-as-a-product CLI.
+"""distllm system observe — Observability-as-a-product CLI.
 
 Launches a complete distributed inference debugging stack:
 - Prometheus metrics endpoint
@@ -8,10 +8,10 @@ Launches a complete distributed inference debugging stack:
 
 Usage::
 
-    distllm observe                          # Start full stack
-    distllm observe --metrics-only           # Just Prometheus metrics
-    distllm observe --dashboard-port 3000    # Custom Grafana port
-    distllm observe --loki-url http://loki:3100  # External Loki
+    distllm system observe                          # Start full stack
+    distllm system observe --metrics-only           # Just Prometheus metrics
+    distllm system observe --dashboard-port 3000    # Custom Grafana port
+    distllm system observe --loki-url http://loki:3100  # External Loki
 """
 
 from __future__ import annotations

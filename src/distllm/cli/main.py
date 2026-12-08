@@ -138,8 +138,13 @@ def _app_callback(
     # Store the flags where the error handler and command bodies can read them.
     import os
 
-    os.environ["DISTLLM_CLI_VERBOSE"] = "1" if verbose else ""
-    os.environ["DISTLLM_CLI_QUIET"] = "1" if quiet else ""
+    # Only write when the flag was actually supplied. Assigning unconditionally
+    # erased a DISTLLM_CLI_VERBOSE=1 the user exported, so the env switch that
+    # _friendly_error documents could never take effect.
+    if verbose:
+        os.environ["DISTLLM_CLI_VERBOSE"] = "1"
+    if quiet:
+        os.environ["DISTLLM_CLI_QUIET"] = "1"
 
 
 def _friendly_error(exc: BaseException) -> None:
@@ -1845,17 +1850,38 @@ def system_cost_avoid(
 
 
 @system_app.command("doctor")
-def system_doctor():
+def system_doctor(
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed output"),
+    gpu: bool = typer.Option(False, "--gpu", help="GPU checks only"),
+    network: bool = typer.Option(False, "--network", help="Network checks only"),
+    model: str | None = typer.Option(None, "--model", help="Check model compatibility"),
+    nodes: list[str] | None = typer.Option(None, "--nodes", help="Node hosts for network latency check"),
+    json_out: bool = typer.Option(False, "--json", help="Output machine-parseable JSON"),
+    terse: bool = typer.Option(False, "--terse", help="Condensed one-line-per-check output"),
+):
     """Run system diagnostics (CUDA, ports, config, disk)."""
-    import sys
-
     from distllm.cli.doctor import main as doctor_main
-    # `distllm system doctor` leaves ["system", "doctor"] in sys.argv, which the
-    # doctor CLI's argparse would reject as stray positionals — pass only the
-    # doctor-specific arguments.
-    doctor_argv = list(sys.argv[1:])
-    while doctor_argv and doctor_argv[0] in ("system", "doctor"):
-        doctor_argv = doctor_argv[1:]
+
+    # Declare the options on the Typer command and forward them as a structured
+    # argv. Re-parsing sys.argv meant Typer rejected every doctor option before
+    # this wrapper ever ran (`system doctor --json` -> "No such option"), and
+    # global flags placed before the command poisoned the pass-through.
+    doctor_argv: list[str] = []
+    if verbose:
+        doctor_argv.append("--verbose")
+    if gpu:
+        doctor_argv.append("--gpu")
+    if network:
+        doctor_argv.append("--network")
+    if model:
+        doctor_argv.extend(["--model", model])
+    if nodes:
+        doctor_argv.append("--nodes")
+        doctor_argv.extend(nodes)
+    if json_out:
+        doctor_argv.append("--json")
+    if terse:
+        doctor_argv.append("--terse")
     doctor_main(doctor_argv)
 
 
@@ -1872,7 +1898,7 @@ def daas_serve(
         "-m",
         help="Draft model name (a bare 'SmolLM-135M' is not a resolvable id)",
     ),
-    host: str = typer.Option("0.0.0.0", "--host", help="Bind host"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host (loopback by default; use 0.0.0.0 to expose)"),
     port: int = typer.Option(9000, "--port", "-p", help="Bind port"),
     api_key: str = typer.Option("", "--api-key", help="API key for authentication"),
     max_concurrent: int = typer.Option(10, "--max-concurrent", help="Max concurrent requests"),
@@ -1891,6 +1917,23 @@ def daas_serve(
         distllm daas serve --model HuggingFaceTB/SmolLM-135M --port 9000
     """
     from distllm.dist.daas_server import DaaSConfig, DaaSServer
+
+    # Fail closed on an exposed bind without a key. The completions handler only
+    # checks the key when one is configured, so binding 0.0.0.0 with the old
+    # empty-key default left /v1/completions open to anyone on the network.
+    _loopback = {"127.0.0.1", "::1", "localhost"}
+    if host not in _loopback and not api_key:
+        console.print(
+            f"[red]Refusing to bind {host} without an API key.[/red]\n"
+            "  An exposed DaaS endpoint with no key accepts anonymous completions.\n"
+            "  Pass --api-key <key>, or bind loopback (--host 127.0.0.1)."
+        )
+        raise typer.Exit(2)
+
+    console.print(
+        f"Binding {host}:{port}  "
+        f"auth={'api-key' if api_key else 'none (loopback only)'}"
+    )
 
     config = DaaSConfig(
         model_name=model,
@@ -2164,12 +2207,34 @@ def onboard(
 def cluster_autopsy(
     host: str = typer.Option("localhost", "--host", help="Coordinator host"),
     port: int = typer.Option(8000, "--port", "-p", help="Coordinator API port"),
-    since: int = typer.Option(60, "--since", help="Look back N minutes for logs"),
+    since: str = typer.Option("60m", "--since", help="Look back this far for logs (e.g. 30m, 1h, 2d)"),
     output: str = typer.Option("", "--output", "-o", help="Output zip path"),
+    quick: bool = typer.Option(False, "--quick", help="Skip slow collection steps"),
+    nodes: list[str] | None = typer.Option(None, "--nodes", help="Specific node hosts to collect from"),
 ):
     """Collect diagnostic data into a report after a failure."""
-    from distllm.cli.autopsy import collect_autopsy
-    collect_autopsy(coordinator_host=host, coordinator_port=port, since_minutes=since, output_path=output)
+    from distllm.cli.autopsy import _parse_duration, collect_autopsy
+
+    # --since accepts duration strings (1h/30m/2d) as the module documents;
+    # it used to be a bare int, so the advertised `--since 1h` failed to parse.
+    # --quick and --nodes were implemented in collect_autopsy but never surfaced.
+    try:
+        since_minutes = _parse_duration(since)
+    except (ValueError, AttributeError):
+        console.print(
+            f"[red]Invalid --since value:[/red] {since!r} "
+            "(use an integer of minutes, or 30m / 1h / 2d)"
+        )
+        raise typer.Exit(2)
+
+    collect_autopsy(
+        coordinator_host=host,
+        coordinator_port=port,
+        since_minutes=since_minutes,
+        output_path=output,
+        quick=quick,
+        nodes=nodes,
+    )
 
 
 @system_app.command("observe")

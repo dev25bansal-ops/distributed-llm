@@ -14,7 +14,6 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from distllm.config.profiles import ProfileConfig
 
 profile_app = typer.Typer(help="Profile presets: list, show, apply")
 console = Console()
@@ -37,10 +36,23 @@ def _preset_features(preset: dict[str, Any]) -> str:
     return " | ".join(parts)
 
 
+def _profiles():
+    """Import the config preset registry on demand.
+
+    profile_presets is imported at CLI start-up to build the Typer tree, so a
+    module-level import of distllm.config.profiles made *every* command — even
+    `--version` — pull the whole config/loader/settings/pydantic_settings chain
+    (measured ~0.3 s of the 5 s start-up). Only these three commands need it.
+    """
+    from distllm.config.profiles import ProfileConfig
+
+    return ProfileConfig
+
+
 @profile_app.command("list")
 def profile_list() -> None:
     """List all available configuration presets."""
-    presets = ProfileConfig.list_presets()  # {name: description}
+    presets = _profiles().list_presets()  # {name: description}
 
     # Enrich with key features from the raw _PRESETS data
     table = Table(title="Configuration Presets")
@@ -50,7 +62,7 @@ def profile_list() -> None:
 
     for name in sorted(presets):
         desc = presets[name]
-        full = ProfileConfig.get_preset(name) or {}
+        full = _profiles().get_preset(name) or {}
         features = _preset_features(full)
         table.add_row(name, desc, features)
 
@@ -62,9 +74,9 @@ def profile_show(
     name: str = typer.Argument(..., help="Preset name to display"),
 ) -> None:
     """Show the full configuration of a preset as formatted YAML."""
-    preset = ProfileConfig.get_preset(name)
+    preset = _profiles().get_preset(name)
     if preset is None:
-        supported = ", ".join(sorted(ProfileConfig.SUPPORTED_PRESETS))
+        supported = ", ".join(sorted(_profiles().SUPPORTED_PRESETS))
         console.print(f"[red]Unknown preset:[/red] {name}")
         console.print(f"  Supported presets: {supported}")
         raise typer.Exit(1)
@@ -94,9 +106,9 @@ def profile_apply(
     ),
 ) -> None:
     """Generate a config.yaml file from a preset."""
-    preset = ProfileConfig.get_preset(name)
+    preset = _profiles().get_preset(name)
     if preset is None:
-        supported = ", ".join(sorted(ProfileConfig.SUPPORTED_PRESETS))
+        supported = ", ".join(sorted(_profiles().SUPPORTED_PRESETS))
         console.print(f"[red]Unknown preset:[/red] {name}")
         console.print(f"  Supported presets: {supported}")
         raise typer.Exit(1)

@@ -426,7 +426,7 @@ curl http://localhost:{api_port}/v1/chat/completions \\
 |---------|-------------|
 | `distllm cluster status` | Cluster health and node list |
 | `distllm benchmark run --model {model_id}` | Run a benchmark |
-| `distllm doctor` | Full system diagnostics |
+| `distllm system doctor` | Full system diagnostics |
 | `distllm dashboard` | Open the web dashboard |
 
 ### Documentation

@@ -123,4 +123,4 @@ def run_compress(
         torch.save(model.state_dict(), str(output_path / "model.pt"))
 
     console.print(f"\n[bold green]Done![/bold green] Model cast to {cast_label} and saved to: {output_path}")
-    console.print(f"  Use with: distllm run --model {output_path} --local")
+    console.print(f"  Use with: distllm system run --model {output_path} --local")

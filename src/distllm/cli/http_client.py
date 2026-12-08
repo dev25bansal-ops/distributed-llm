@@ -41,11 +41,23 @@ def client_for(
     *,
     timeout: float = 30.0,
     base_url: str | None = None,
+    connect_timeout: float | None = None,
 ) -> httpx.Client:
-    """An ``httpx.Client`` pointed at the API, carrying the local key."""
+    """An ``httpx.Client`` pointed at the API, carrying the local key.
+
+    ``connect_timeout`` caps only the TCP connect phase. Probing a refused
+    ``localhost`` on Windows can otherwise take seconds: httpx tries each
+    resolved address family in turn, so a dead :8000 costs one full timeout per
+    family. A short connect budget makes liveness checks fail fast, which is
+    what commands like ``distllm status`` promise.
+    """
+    if connect_timeout is not None:
+        tm: httpx.Timeout | float = httpx.Timeout(timeout, connect=connect_timeout)
+    else:
+        tm = timeout
     return httpx.Client(
         base_url=base_url or f"http://{host}:{port}",
-        timeout=timeout,
+        timeout=tm,
         headers=auth_headers(),
     )
 
