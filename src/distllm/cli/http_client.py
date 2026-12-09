@@ -35,6 +35,105 @@ def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 
+def admin_headers() -> dict[str, str]:
+    """Authorization headers for admin-only endpoints.
+
+    The shared resolver is used here as well as in :func:`auth_headers` so an
+    admin call cannot accidentally send a different credential from ordinary
+    API calls made by the same CLI invocation.
+    """
+    return auth_headers()
+
+
+def async_client_for(
+    host: str,
+    port: int,
+    *,
+    timeout: float = 30.0,
+    base_url: str | None = None,
+    connect_timeout: float | None = None,
+) -> httpx.AsyncClient:
+    """An ``httpx.AsyncClient`` equivalent to :func:`client_for`."""
+    if connect_timeout is not None:
+        tm: httpx.Timeout | float = httpx.Timeout(timeout, connect=connect_timeout)
+    else:
+        tm = timeout
+    return httpx.AsyncClient(
+        base_url=base_url or f"http://{host}:{port}",
+        timeout=tm,
+        headers=auth_headers(),
+    )
+
+
+def format_bytes(n: float) -> str:
+    """Format a byte count as GiB/MiB/KiB for weight and device-memory displays."""
+    try:
+        value = float(n)
+    except (TypeError, ValueError):
+        return "n/a"
+    if value <= 0:
+        return "n/a"
+    if value >= 1024**3:
+        return f"{value / (1024**3):.2f} GiB"
+    if value >= 1024**2:
+        return f"{value / (1024**2):.1f} MiB"
+    return f"{value / 1024:.1f} KiB"
+
+
+def registered_model_ids_from_payload(payload: Any) -> list[str] | None:
+    """Extract advertised model IDs from a ``/v1/models`` payload.
+
+    ``None`` means the payload could not be interpreted as the expected
+    registry shape. Callers that use this as a precheck must only fail when
+    the returned list is non-empty and does not contain the requested model;
+    an unreadable registry should fall through to the real request so its own
+    error surfaces.
+    """
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return None
+    return [
+        str(item.get("id"))
+        for item in data
+        if isinstance(item, dict) and item.get("id")
+    ]
+
+
+def require_registered_model(
+    available: list[str] | None,
+    model: str,
+    *,
+    aliases: tuple[str, ...] = ("distributed-llm",),
+) -> bool:
+    """Whether a requested model is acceptable under a registry precheck.
+
+    This is the single rule shared by benchmark, eval, and tune paths: a
+    readable, non-empty registry that does not contain the requested model
+    (and is not a documented alias) is a hard failure; an unreadable or empty
+    registry delegates the decision to the actual inference request.
+    """
+    if not available or not model or model in aliases:
+        return True
+    return model in available
+
+
+def make_console(*, quiet: bool | None = None):
+    """A Rich ``Console`` that honours ``--quiet`` / ``DISTLLM_CLI_QUIET``.
+
+    Twenty CLI modules each built their own ``Console()`` at import time, and
+    the root callback recorded ``DISTLLM_CLI_QUIET`` in the environment — which
+    nothing ever read, so `--quiet` was a documented no-op. This is the one
+    constructor they should all use; ``quiet=None`` reads the env var.
+    """
+    from rich.console import Console
+
+    if quiet is None:
+        quiet = bool(os.environ.get("DISTLLM_CLI_QUIET"))
+    return Console(quiet=quiet)
+
+
 def client_for(
     host: str,
     port: int,

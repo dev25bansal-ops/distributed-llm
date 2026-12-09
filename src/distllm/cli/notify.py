@@ -18,7 +18,9 @@ from distllm.core.notification_manager import (
 )
 
 notify_app = typer.Typer(help="Notifications and alerts")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 @notify_app.command("send")

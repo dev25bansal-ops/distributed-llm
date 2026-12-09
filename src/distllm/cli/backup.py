@@ -16,7 +16,9 @@ from distllm.core.backup_manager import (
 )
 
 backup_app = typer.Typer(help="Backup and restore cluster state")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def _format_ambiguous(exc: BackupAmbiguousError) -> str:

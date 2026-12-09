@@ -126,6 +126,10 @@ def register(app: typer.Typer) -> None:
         dry_run: bool = typer.Option(
             False, "--dry-run", help="Show what would be rented without renting"
         ),
+        yes: bool = typer.Option(
+            False, "--yes", "-y",
+            help="Skip confirmation (renting spends real money)",
+        ),
     ):
         """Rent the cheapest matching GPU instances."""
         from distllm.cloud.spot_orchestrator import SpotOrchestrator
@@ -159,6 +163,17 @@ def register(app: typer.Typer) -> None:
         if dry_run:
             console.print("[yellow]--dry-run: nothing rented.[/yellow]")
             return
+
+        # Renting is billable. `pool remove` already requires confirmation
+        # unless -y is passed; spending money should demand at least as much
+        # ceremony as terminating.
+        if not yes:
+            confirmed = typer.confirm(
+                f"Rent {len(chosen)} instance(s) at ${total:.3f}/hr total?"
+            )
+            if not confirmed:
+                console.print("Cancelled; nothing rented.")
+                raise typer.Exit(0)
 
         results = orchestrator.launch_cluster(chosen)
         table = Table(title="Rental results")

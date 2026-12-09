@@ -20,7 +20,9 @@ from rich.console import Console
 logger = logging.getLogger(__name__)
 
 verify_app = typer.Typer(help="Verify distributed inference correctness")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 @verify_app.command("run")

@@ -288,7 +288,7 @@ class TestClusterKeyPrecedence:
     """Audit finding: one CLI, two env orders.
 
     ``cluster join`` registration read ``API_KEY`` first while
-    ``_admin_headers`` / ``resolve_api_key`` read ``DISTLLM_API_KEY`` first,
+    ``admin_headers`` / ``resolve_api_key`` read ``DISTLLM_API_KEY`` first,
     so with both vars set to different values (the v0.3->v0.4 migration the
     docs describe) join and list-nodes sent different keys to the same
     server. All three paths must resolve through one precedence:
@@ -303,7 +303,7 @@ class TestClusterKeyPrecedence:
         monkeypatch.setenv("DISTLLM_KEY_FILE", str(self.key_file))
 
     def test_admin_headers_match_shared_resolution_with_both_env_vars(self, monkeypatch):
-        from distllm.cli.cluster import _admin_headers
+        from distllm.cli.http_client import admin_headers as _admin_headers
         from distllm.cli.http_client import resolve_api_key
 
         monkeypatch.setenv("API_KEY", "sk-a")
@@ -314,21 +314,21 @@ class TestClusterKeyPrecedence:
         assert resolve_api_key() == "sk-a"
 
     def test_admin_headers_fall_back_to_the_key_file(self):
-        from distllm.cli.cluster import _admin_headers
+        from distllm.cli.http_client import admin_headers as _admin_headers
 
         self.key_file.write_text("sk-from-file\n", encoding="utf-8")
 
         assert _admin_headers() == {"Authorization": "Bearer sk-from-file"}
 
     def test_admin_headers_distllm_api_key_alone(self, monkeypatch):
-        from distllm.cli.cluster import _admin_headers
+        from distllm.cli.http_client import admin_headers as _admin_headers
 
         monkeypatch.setenv("DISTLLM_API_KEY", "sk-b")
 
         assert _admin_headers() == {"Authorization": "Bearer sk-b"}
 
     def test_join_registration_sends_the_same_key_as_admin_commands(self, monkeypatch):
-        """The registration POST must carry exactly the key `_admin_headers` uses."""
+        """The registration POST must carry exactly the key `admin_headers` uses."""
         import socket as socket_mod
         from unittest.mock import MagicMock
 

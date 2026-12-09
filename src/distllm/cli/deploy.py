@@ -12,9 +12,9 @@ from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
 
-from distllm.cli.http_client import auth_headers
+from distllm.cli.http_client import auth_headers, make_console
 
-console = Console()
+console = make_console()
 
 
 def run_deploy(

@@ -59,7 +59,7 @@ def _cli_auth_headers() -> dict[str, str]:
     through client_for(), so they sent no credentials and every call was a 401
     against a key-protected server. Resolve once, here, so they all agree.
     """
-    from distllm.cli.http_client import auth_headers
+    from distllm.cli.http_client import auth_headers, make_console
 
     return auth_headers()
 
@@ -86,7 +86,16 @@ app = typer.Typer(
     add_completion=True,
     rich_markup_mode="rich",
 )
-console = Console()
+
+from distllm.cli.daas import register as _register_daas
+_register_daas(app)
+
+from distllm.cli.draft import register as _register_draft
+_register_draft(app)
+
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def _distllm_version() -> str:
@@ -145,6 +154,20 @@ def _app_callback(
         os.environ["DISTLLM_CLI_VERBOSE"] = "1"
     if quiet:
         os.environ["DISTLLM_CLI_QUIET"] = "1"
+        # The consoles were built at import time, before this callback ran, so
+        # setting the env var alone could not suppress anything — which is why
+        # --quiet used to be a documented no-op. Apply it to the live consoles
+        # now. Rich's `quiet` suppresses console.print; errors raised via
+        # typer.Exit and printed by _friendly_error still appear.
+        import sys as _sys
+
+        for _mod in list(_sys.modules.values()):
+            _c = getattr(_mod, "console", None)
+            if _c is not None and hasattr(_c, "quiet"):
+                try:
+                    _c.quiet = True
+                except Exception:
+                    pass
 
 
 def _friendly_error(exc: BaseException) -> None:
@@ -189,10 +212,7 @@ def _friendly_error(exc: BaseException) -> None:
         return
 
     console.print(f"[red]Error:[/red] {message.splitlines()[0]}")
-    if len(message.splitlines()) > 1:
-        console.print("[dim]Run again with --verbose for the full traceback.[/dim]")
-    else:
-        console.print("[dim]Run again with --verbose for the full traceback.[/dim]")
+    console.print("[dim]Run again with --verbose for the full traceback.[/dim]")
 
 
 def main() -> None:
@@ -408,12 +428,28 @@ Register-ArgumentCompleter -Native -CommandName distllm -ScriptBlock {
 cluster_app = typer.Typer(help="Manage cluster: start, join, status, list-nodes, scale, drain, deploy", no_args_is_help=True)
 model_app = typer.Typer(help="Manage models: list, load, info, compress, adapters", no_args_is_help=True)
 benchmark_app = typer.Typer(help="Run benchmarks, compare results, profile inference", no_args_is_help=True)
+
+from distllm.cli.federate import register as _register_federate
+_register_federate(model_app)
+
+from distllm.cli.model_ops import register_model_ops as _register_model_ops, register_tokenize as _register_tokenize
+_register_model_ops(model_app)
+_register_tokenize(app)
+
 config_app = typer.Typer(help="Configuration, setup, webhooks, quotas, backups", no_args_is_help=True)
 security_app = typer.Typer(help="TLS certificates and cryptographic keys", no_args_is_help=True)
 system_app = typer.Typer(help="Daemons, diagnostics, logs, notifications, cost analysis", no_args_is_help=True)
 router_app = typer.Typer(
-    help="Model router (no subcommands yet — rules/test/stats/patterns are not implemented)"
+    help="Model router: rules, test, stats, capabilities"
 )
+
+# Must run after the group objects exist: it attaches router/batch/files/
+# embeddings/rerank/api-key/scheduler/node-lifecycle commands to them.
+from distllm.cli.api_extras import register as _register_api_extras
+_register_api_extras(app, cluster_app, security_app, system_app, router_app)
+
+from distllm.cli.trust import register as _register_trust
+_register_trust(app)
 
 # Nested groups
 model_adapters_app = typer.Typer(help="Manage LoRA/QLoRA adapters")
@@ -442,6 +478,9 @@ from distllm.cli.prompts import prompt_app
 model_app.add_typer(model_adapters_app, name="adapters")
 model_app.add_typer(prompt_app, name="prompt")
 benchmark_app.add_typer(verify_app, name="verify")
+
+from distllm.cli.eval import register as _register_eval
+_register_eval(benchmark_app)
 config_app.add_typer(webhook_app, name="webhook")
 config_app.add_typer(quota_app, name="quota")
 config_app.add_typer(backup_app, name="backup")
@@ -449,209 +488,14 @@ config_app.add_typer(profile_app, name="profile")
 security_app.add_typer(cert_app, name="cert")
 system_app.add_typer(system_logs_app, name="logs")
 system_app.add_typer(notify_app, name="notify")
-defrag_app = typer.Typer(help="GPU memory defragmentation: status, run, stats")
-system_app.add_typer(defrag_app, name="defrag")
 
+from distllm.cli.defrag import register as _register_defrag
+_register_defrag(system_app)
 
-@defrag_app.command("status")
-def defrag_status(
-    host: str = typer.Option("localhost", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-):
-    """Show defragmentation status and fragmentation ratio."""
-    import httpx
-
-    base_url = f"http://{host}:{port}"
-    try:
-        resp = httpx.get(f"{base_url}/v1/defrag/status", timeout=5.0, headers=_cli_auth_headers())
-        resp.raise_for_status()
-        data = resp.json()
-    except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
-        raise typer.Exit(1)
-
-    if not data.get("enabled"):
-        console.print("[yellow]Defragmentation is disabled[/yellow]")
-        return
-
-    from rich.table import Table
-    t = Table(title="Defragmentation Status")
-    t.add_column("Metric", style="cyan")
-    t.add_column("Value", style="green")
-    t.add_row("Policy", data.get("policy", "N/A"))
-    t.add_row("Fragmentation Ratio", f"{data.get('fragmentation_ratio', 0):.2%}")
-    t.add_row("Predictive (5 steps)", f"{data.get('predictive_fragmentation', 0):.2%}")
-    stats = data.get("stats", {})
-    t.add_row("Total Passes", str(stats.get("defrag_count", 0)))
-    t.add_row("Blocks Moved", str(stats.get("blocks_moved", 0)))
-    t.add_row("Bytes Compacted", f"{stats.get('bytes_compacted', 0) / 1024 / 1024:.1f} MB")
-    t.add_row("Total Time", f"{stats.get('total_time_ms', 0):.1f} ms")
-    t.add_row("Peak Fragmentation", f"{stats.get('peak_fragmentation_ratio', 0):.2%}")
-    console.print(t)
-
-    config = data.get("config", {})
-    if config:
-        ct = Table(title="Configuration")
-        ct.add_column("Setting", style="cyan")
-        ct.add_column("Value", style="green")
-        ct.add_row("Interval", f"{config.get('interval_seconds', 0)}s")
-        ct.add_row("Max Blocks/Pass", str(config.get("max_blocks_per_pass", 0) or "unlimited"))
-        ct.add_row("Tiered Compaction", str(config.get("tiered_compaction", False)))
-        ct.add_row("Predictive", str(config.get("enable_predictive", False)))
-        console.print(ct)
-
-
-@defrag_app.command("run")
-def defrag_run(
-    host: str = typer.Option("localhost", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-):
-    """Trigger an immediate defragmentation pass."""
-    import httpx
-
-    base_url = f"http://{host}:{port}"
-    try:
-        resp = httpx.post(f"{base_url}/v1/defrag/run", timeout=120.0, headers=_cli_auth_headers())
-        resp.raise_for_status()
-        data = resp.json()
-    except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
-        raise typer.Exit(1)
-
-    if "error" in data:
-        console.print(f"[red]{data['error']}[/red]")
-        raise typer.Exit(1)
-
-    from rich.table import Table
-    for backend_key, result in data.items():
-        t = Table(title=f"Defrag Result — {backend_key}")
-        t.add_column("Metric", style="cyan")
-        t.add_column("Value", style="green")
-        t.add_row("Blocks Moved", str(result.get("blocks_moved", 0)))
-        t.add_row("Bytes Compacted", f"{result.get('bytes_compacted', 0) / 1024 / 1024:.1f} MB")
-        t.add_row("Duration", f"{result.get('time_ms', 0):.1f} ms")
-        t.add_row("Frag Before", f"{result.get('fragmentation_before', 0):.2%}")
-        t.add_row("Frag After", f"{result.get('fragmentation_after', 0):.2%}")
-        t.add_row("Tier", result.get("tier_used", "N/A"))
-        console.print(t)
-
-
-@defrag_app.command("stats")
-def defrag_stats(
-    host: str = typer.Option("localhost", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-):
-    """Show historical defragmentation statistics."""
-    import httpx
-
-    base_url = f"http://{host}:{port}"
-    try:
-        resp = httpx.get(f"{base_url}/v1/defrag/stats", timeout=5.0, headers=_cli_auth_headers())
-        resp.raise_for_status()
-        data = resp.json()
-    except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
-        raise typer.Exit(1)
-
-    if not data.get("enabled"):
-        console.print("[yellow]Defragmentation is disabled[/yellow]")
-        return
-
-    stats = data.get("stats", {})
-    from rich.table import Table
-    t = Table(title="Defragmentation Statistics")
-    t.add_column("Metric", style="cyan")
-    t.add_column("Value", style="green")
-    t.add_row("Total Passes", str(stats.get("defrag_count", 0)))
-    t.add_row("Blocks Moved", str(stats.get("blocks_moved", 0)))
-    t.add_row("Bytes Compacted", f"{stats.get('bytes_compacted', 0) / 1024 / 1024:.1f} MB")
-    t.add_row("Total Time", f"{stats.get('total_time_ms', 0):.1f} ms")
-    t.add_row("Avg Time/Pass", f"{stats.get('total_time_ms', 0) / max(stats.get('defrag_count', 1), 1):.1f} ms")
-    t.add_row("L1 (Hot) Passes", str(stats.get("l1_count", 0)))
-    t.add_row("L2 (Warm) Passes", str(stats.get("l2_count", 0)))
-    t.add_row("L3 (Cold) Passes", str(stats.get("l3_count", 0)))
-    t.add_row("Peak Fragmentation", f"{stats.get('peak_fragmentation_ratio', 0):.2%}")
-    t.add_row("Current Fragmentation", f"{stats.get('last_fragmentation_ratio', 0):.2%}")
-    console.print(t)
-
-    history = data.get("fragmentation_history", [])
-    if history:
-        console.print(f"\n[bold]Fragmentation History[/bold] (last {len(history)} samples)")
-        console.print(f"  Min: {min(history):.2%}, Max: {max(history):.2%}, Avg: {sum(history)/len(history):.2%}")
-
-
-@system_app.command("schedule-viz")
-def system_schedule_viz(
-    host: str = typer.Option("localhost", help="Coordinator host"),
-    port: int = typer.Option(8000, help="Coordinator API port"),
-    output: str | None = typer.Option(None, "--output", "-o", help="HTML output file path"),
-    last_n: int = typer.Option(20, "--last", "-n", help="Number of recent iterations to show"),
-    api_key: str | None = typer.Option(None, "--api-key", help="[DEPRECATED] Use API_KEY env var instead. API key for authentication"),
-):
-    """Visualize scheduling decisions as ASCII timeline or HTML."""
-    if api_key:
-        logger.warning("--api-key is deprecated. Set API_KEY env var instead.")
-    import httpx
-
-    base_url = f"http://{host}:{port}"
-    # The flag is deprecated in favour of the env var, so the env var must
-    # actually be read: building headers only from --api-key meant the
-    # recommended invocation was the one that got a 401.
-    headers = _cli_auth_headers()
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    try:
-        resp = httpx.get(f"{base_url}/v1/scheduler/stats", headers=headers, timeout=5.0)
-        resp.raise_for_status()
-        stats = resp.json()
-    except Exception as e:
-        console.print(f"[red]Error connecting to coordinator: {e}[/red]")
-        raise typer.Exit(1)
-
-    # Display current stats
-    console.print("[bold]Scheduler Status[/bold]")
-    console.print(f"  Active: {stats.get('active_requests', 0)}")
-    console.print(f"  Pending: {stats.get('pending_requests', 0)}")
-    console.print(f"  Preempted: {stats.get('preempted_requests', 0)}")
-    console.print(f"  Iteration: {stats.get('iteration', 0)}")
-    console.print(f"  Batch size: {stats.get('max_batch_size', 0)}")
-    console.print(f"  Tokens/batch: {stats.get('max_tokens_per_batch', 0)}")
-    console.print(f"  Prefill tokens: {stats.get('total_prefill_tokens', 0)}")
-    console.print(f"  Decode tokens: {stats.get('total_decode_tokens', 0)}")
-
-    advanced = stats.get("advanced", {})
-    if advanced:
-        console.print("\n[bold]Advanced Features[/bold]")
-        for key, val in advanced.items():
-            console.print(f"  {key}: {val}")
-
-    if output:
-        # The coordinator API only exposes current counters, not the
-        # per-iteration history the visualizer's timeline needs — so a bare
-        # visualizer rendered an empty "No scheduling history captured."
-        # placeholder. Emit the live stats as the report instead: real
-        # numbers now, rather than a truthful-but-empty page.
-        rows = "".join(
-            f"<tr><td>{key.replace('_', ' ')}</td><td>{val}</td></tr>"
-            for key, val in stats.items()
-            if not isinstance(val, (dict, list))
-        )
-        html = (
-            "<!DOCTYPE html><html><head><title>DistLLM Scheduler Stats</title>"
-            "<style>body{font-family:monospace;background:#1a1a2e;color:#e0e0e0;"
-            "padding:20px}table{border-collapse:collapse}td{border:1px solid #333;"
-            "padding:6px 10px}th{background:#16213e;color:#00d4ff;padding:6px 10px}"
-            "</style></head><body><h1>DistLLM Scheduler Stats</h1>"
-            f"<table><tr><th>Metric</th><th>Value</th></tr>{rows}</table>"
-            f"<p style='color:#666;font-size:11px;'>Source: {base_url}/v1/scheduler/stats"
-            f" — {time.strftime('%Y-%m-%d %H:%M:%S')}</p></body></html>"
-        )
-        with open(output, "w", encoding="utf-8") as f:
-            f.write(html)
-        console.print(f"\n[green]HTML written to {output}[/green]")
-
-
+from distllm.cli.schedule_viz import register as _register_schedule_viz
+_register_schedule_viz(system_app)
+from distllm.cli.system_ops import register as _register_system_ops
+_register_system_ops(system_app)
 @config_app.command("setup")
 def config_setup(
     config_path: str = typer.Option("config.yaml", "--config", "-c", help="Output config file path"),
@@ -1178,184 +1022,6 @@ def model_compress(
 # merge runs inside `train` (POST /v1/federated/rounds/merge); there is no
 # separate `merge` subcommand, so advertising one sent users to a command
 # that exits 2 "No such command 'merge'".
-federate_app = typer.Typer(help="Federated fine-tuning: train, status")
-model_app.add_typer(federate_app, name="federate")
-
-
-@federate_app.command("train")
-def federate_train(
-    model: str = typer.Option(..., "--model", "-m", help="Base model name"),
-    adapter: str = typer.Option(..., "--adapter", "-a", help="Adapter ID to fine-tune"),
-    data: str = typer.Option(..., "--data", "-d", help="Path to local training data (JSONL)"),
-    epochs: int = typer.Option(3, "--epochs", help="Training epochs per round"),
-    lr: float = typer.Option(2e-4, "--lr", help="Learning rate"),
-    rounds: int = typer.Option(1, "--rounds", help="Number of federated rounds"),
-    host: str = typer.Option("localhost", "--host", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-):
-    """Run federated fine-tuning: train LoRA locally, submit to coordinator for merging."""
-    import httpx
-
-    console.print("\n[bold blue]Federated Fine-Tuning[/bold blue]")
-    console.print(f"Model: {model}")
-    console.print(f"Adapter: {adapter}")
-    console.print(f"Data: {data}")
-    console.print(f"Epochs: {epochs}, LR: {lr}, Rounds: {rounds}")
-    console.print()
-
-    base_url = f"http://{host}:{port}"
-
-    for round_num in range(1, rounds + 1):
-        console.print(f"[bold]Round {round_num}/{rounds}[/bold]")
-
-        # 1. Start local training
-        console.print("  Training locally...")
-        try:
-            from distllm.models.adapter import AdapterManager
-            from distllm.models.partitioner import ModelPartitioner
-
-            # Load model and adapter
-            partitioner = ModelPartitioner(model_name=model)
-            partitioner.load_full_model()
-
-            mgr = AdapterManager()
-            mgr.set_base_model(partitioner.full_model, partitioner.tokenizer)
-            mgr.load_adapter(adapter, adapter)
-
-            # Train
-            result = mgr.start_federated_training(
-                adapter_id=adapter,
-                local_data_path=data,
-                epochs=epochs,
-                learning_rate=lr,
-            )
-
-            if "error" in result:
-                console.print(f"  [red]Training failed:[/red] {result['error']}")
-                raise typer.Exit(1)
-
-            console.print(f"  Loss: {result['avg_loss']:.4f}, Steps: {result['steps']}")
-
-        except Exception as e:
-            console.print(f"  [red]Error:[/red] {e}")
-            raise typer.Exit(1)
-
-        # 2. Persist the trained weights where we submit them
-        # start_federated_training returns the weights in memory; the submit
-        # call below references a path, so write it or the coordinator is told
-        # to read a file that does not exist.
-        import torch
-
-        weights = result.get("weights") or {}
-        import tempfile as _tempfile
-
-        adapter_dir = os.path.join(_tempfile.gettempdir(), "distllm-federated")
-        os.makedirs(adapter_dir, exist_ok=True)
-        adapter_path = os.path.join(adapter_dir, f"{adapter}.pt")
-        if weights:
-            torch.save(weights, adapter_path)
-            console.print(f"  Saved adapter: {adapter_path}")
-        else:
-            console.print("  [yellow]No adapter weights produced[/yellow]")
-
-        # 3. Submit to coordinator for merging
-        console.print("  Submitting to coordinator...")
-        round_ok = False
-        try:
-            with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
-                resp = client.post(
-                    f"{base_url}/v1/federated/rounds/submit",
-                    json={
-                        "node_id": f"cli-{adapter}",
-                        "adapter_path": adapter_path,
-                        "loss": result["avg_loss"],
-                        "dataset_size": result["steps"],
-                    },
-                )
-                if resp.status_code == 200:
-                    console.print("  [green]Submitted successfully[/green]")
-                    round_ok = True
-                else:
-                    console.print(
-                        f"  [yellow]Submission returned {resp.status_code}: "
-                        f"{resp.text[:120]}[/yellow]"
-                    )
-        except httpx.ConnectError:
-            console.print("  [yellow]Coordinator not reachable[/yellow]")
-        except httpx.HTTPStatusError as e:
-            console.print(f"  [yellow]Submission failed: {e}[/yellow]")
-
-        # 4. Trigger merge. A failure here must be reported — the previous
-        # version swallowed it in a bare `pass` and then declared success.
-        if round_ok:
-            try:
-                with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
-                    resp = client.post(f"{base_url}/v1/federated/rounds/merge")
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        console.print(f"  [green]Merged:[/green] {data.get('path', 'OK')}")
-                    else:
-                        console.print(
-                            f"  [red]Merge failed ({resp.status_code}):[/red] "
-                            f"{resp.text[:160]}"
-                        )
-                        round_ok = False
-            except httpx.ConnectError:
-                console.print("  [red]Merge failed:[/red] coordinator unreachable")
-                round_ok = False
-            except Exception as e:
-                console.print(f"  [red]Merge failed:[/red] {e}")
-                round_ok = False
-
-        if not round_ok:
-            succeeded_rounds = round_num - 1
-            console.print(
-                f"\n[red]Federated round {round_num} did not complete.[/red]"
-            )
-            if succeeded_rounds == 0:
-                console.print(
-                    "[red]No federated round completed — no adapter was merged.[/red]"
-                )
-                raise typer.Exit(1)
-            console.print(
-                f"[yellow]{succeeded_rounds}/{rounds} round(s) completed.[/yellow]"
-            )
-            raise typer.Exit(1)
-
-    console.print(f"\n[green]Federated training complete[/green] ({rounds} round(s))")
-
-
-@federate_app.command("status")
-def federate_status(
-    host: str = typer.Option("localhost", "--host", help="API server host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-):
-    """Show federated training status."""
-    import httpx
-
-    try:
-        with httpx.Client(timeout=10.0, headers=_cli_auth_headers()) as client:
-            resp = client.get(f"http://{host}:{port}/v1/federated/stats")
-            resp.raise_for_status()
-            stats = resp.json()
-
-            console.print("\n[bold]Federated Training Status[/bold]")
-            console.print(f"  Total rounds: {stats.get('total_rounds', 0)}")
-            console.print(f"  Registered nodes: {stats.get('registered_nodes', 0)}")
-            console.print(f"  Active nodes: {stats.get('active_nodes', 0)}")
-            console.print(f"  Total versions: {stats.get('total_versions', 0)}")
-            console.print(f"  Strategy: {stats.get('merge_strategy', 'N/A')}")
-            if stats.get('current_round'):
-                console.print(f"  Current round: {stats['current_round']} ({stats.get('current_round_status', '')})")
-            if stats.get('avg_loss_last_round') is not None:
-                console.print(f"  Avg loss (last round): {stats['avg_loss_last_round']:.4f}")
-    except httpx.ConnectError:
-        console.print("[red]Could not connect to coordinator[/red]")
-        # Unreachable is a failed read: a script must not read exit 0 as success.
-        raise typer.Exit(1)
-
-
-# --- benchmark group ---
 @benchmark_app.command("run")
 def benchmark_run(
     model: str = typer.Option(..., "--model", "-m", help="Model to benchmark"),
@@ -1495,56 +1161,6 @@ def cli_doctor_command(
 
 
 # ── eval ─────────────────────────────────────────────────────────────────
-@benchmark_app.command("eval")
-def benchmark_eval(
-    model: str = typer.Argument(..., help="Model identifier to evaluate"),
-    benchmarks: str = typer.Option(
-        "mmlu,gsm8k",
-        "--benchmarks",
-        "-b",
-        help="Comma-separated benchmarks: mmlu, gsm8k, humaneval, mt_bench, arena",
-    ),
-    coordinator_url: str = typer.Option(
-        "",
-        "--url",
-        "-u",
-        help="Coordinator API URL (default: http://localhost:8000)",
-    ),
-    max_tokens: int = typer.Option(256, "--max-tokens", "-t", help="Max generation tokens"),
-    temperature: float = typer.Option(0.0, "--temperature", help="Sampling temperature"),
-    num_samples: int = typer.Option(20, "--samples", "-n", help="Samples per benchmark"),
-    model_b: str = typer.Option("", "--model-b", help="Second model for arena comparison"),
-    coordinator_url_b: str = typer.Option("", "--url-b", help="URL for model B"),
-    output_json: str = typer.Option("", "--json", "-j", help="Output JSON file path"),
-    host: str = typer.Option("localhost", "--host", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-    api_key: str = typer.Option("", "--api-key", help="API key"),
-):
-    """Run evaluation benchmarks (MMLU, GSM8K, HumanEval, MT-Bench, Arena).
-
-    Examples:
-
-        distllm benchmark eval my-model
-        distllm benchmark eval my-model --benchmarks mmlu,gsm8k,humaneval
-        distllm benchmark eval my-model --benchmarks arena --model-b other-model
-    """
-    from distllm.cli.eval import eval_run as _eval_run
-    _eval_run(
-        model=model,
-        benchmarks=benchmarks,
-        coordinator_url=coordinator_url,
-        max_tokens=max_tokens,
-        temperature=temperature,
-        num_samples=num_samples,
-        model_b=model_b,
-        coordinator_url_b=coordinator_url_b,
-        output_json=output_json,
-        host=host,
-        port=port,
-        api_key=api_key,
-    )
-
-
 @app.command()
 def chat(
     model: str = typer.Option("distributed-llm", "--model", "-m", help="Model identifier"),
@@ -1659,88 +1275,6 @@ def chat_stream_command(
     )
 
 
-@system_app.command("coordinator")
-def system_coordinator(
-    model: str = typer.Option(..., "--model", "-m", help="Model name"),
-    port: int = typer.Option(50050, "--port", help="Coordinator port"),
-    dtype: str = typer.Option("float16", "--dtype", help="Data type"),
-    local: bool = typer.Option(False, "--local", "-l", help="Run full model locally"),
-    chat_mode: bool = typer.Option(False, "--chat", help="Interactive chat mode (requires --local)"),
-    trust_remote_code: bool = typer.Option(False, "--trust-remote-code", help="Trust remote code"),
-    debug: bool = typer.Option(False, "--debug", help="Enable debug mode"),
-):
-    """Start the coordinator facade for distributed inference."""
-    from loguru import logger
-
-    from distllm.cli.coordinator_serve import serve_coordinator
-    from distllm.core.coordinator import Coordinator
-    from distllm.core.debug import set_debug_mode
-
-    if debug:
-        set_debug_mode(True)
-        logger.info("Debug mode enabled: tensor shape logging active")
-
-    c = Coordinator(
-        model_name=model,
-        port=port,
-        dtype=dtype,
-        trust_remote_code=trust_remote_code or None,
-    )
-
-    if local:
-        c.load_local_model()
-        if chat_mode:
-            print(f"Model loaded: {model}")
-            while True:
-                prompt = input("\nPrompt (or 'quit' to exit): ")
-                if prompt.lower() in ('quit', 'exit'):
-                    break
-                result = c.generate(prompt, max_new_tokens=128)
-                print(f"\nResult: {result}")
-        else:
-            raise typer.Exit(serve_coordinator(c))
-    else:
-        raise typer.Exit(serve_coordinator(c))
-
-
-@system_app.command("api")
-def system_api(
-    model: str = typer.Option(..., "--model", "-m", help="Model name"),
-    host: str = typer.Option("127.0.0.1", "--host", help="API server host"),
-    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
-    dtype: str = typer.Option("float16", "--dtype", help="Data type"),
-    local: bool = typer.Option(False, "--local", "-l", help="Load model locally"),
-    debug: bool = typer.Option(False, "--debug", help="Enable debug mode"),
-    no_auth: bool = typer.Option(False, "--no-auth", help="Disable API key authentication (development only)"),
-):
-    """Start the OpenAI-compatible REST API server."""
-    import os
-
-    import uvicorn
-    from loguru import logger
-
-    from distllm.api.server import app, create_coordinator
-    from distllm.core.debug import set_debug_mode
-
-    if debug:
-        set_debug_mode(True)
-        logger.info("Debug mode enabled: tensor shape logging active")
-
-    if no_auth:
-        # SECURITY: --no-auth is intentionally not functional.
-        # Authentication is always required.  The env var is no longer
-        # checked by AuthMiddleware.  Keeping the flag with this warning
-        # prevents confusion for users who expect it to work.
-        logger.warning(
-            "SECURITY: --no-auth is deprecated and has no effect. "
-            "Authentication is always required. Use a valid API key."
-        )
-
-    create_coordinator(model_name=model, dtype=dtype, local=local)
-    logger.info(f"Starting API server on {host}:{port}")
-    uvicorn.run(app, host=host, port=port, log_level="info")
-
-
 @app.command()
 def dashboard(
     host: str = typer.Option("127.0.0.1", "--host", help="Dashboard host (ignored — dashboard is embedded in API server)"),
@@ -1797,13 +1331,13 @@ def system_slo_report(
         if isinstance(data, dict):
             for key, val in list(data.items())[:15]:
                 table.add_row(key.replace("_", " ").title(), str(val))
-        console = Console()
+        console = make_console()
         console.print(table)
     except Exception as e:
         # A dead port or 401 rendered the error as a table row and still
         # exited 0, so scripts read a failed report as success. Print the
         # failure and exit nonzero instead of inventing a report.
-        console = Console()
+        console = make_console()
         console.print(f"[red]Failed to fetch SLO data: {e}[/red]")
         raise typer.Exit(1)
 
@@ -1838,7 +1372,7 @@ def system_cost_avoid(
     )
     from rich.console import Console
     from rich.table import Table
-    console = Console()
+    console = make_console()
     table = Table(title="Cost Avoidance Analysis", show_header=False)
     table.add_column("Metric")
     table.add_column("Value")
@@ -1885,304 +1419,6 @@ def system_doctor(
     doctor_main(doctor_argv)
 
 
-# --- Draft-as-a-Service (DaaS) group ---
-daas_app = typer.Typer(help="Draft-as-a-Service: deploy and manage draft model endpoints")
-app.add_typer(daas_app, name="daas")
-
-
-@daas_app.command("serve")
-def daas_serve(
-    model: str = typer.Option(
-        "HuggingFaceTB/SmolLM-135M",
-        "--model",
-        "-m",
-        help="Draft model name (a bare 'SmolLM-135M' is not a resolvable id)",
-    ),
-    host: str = typer.Option("127.0.0.1", "--host", help="Bind host (loopback by default; use 0.0.0.0 to expose)"),
-    port: int = typer.Option(9000, "--port", "-p", help="Bind port"),
-    api_key: str = typer.Option("", "--api-key", help="API key for authentication"),
-    max_concurrent: int = typer.Option(10, "--max-concurrent", help="Max concurrent requests"),
-    rate_limit: int = typer.Option(60, "--rate-limit", help="Requests per minute per key"),
-    cost_per_hour: float = typer.Option(0.05, "--cost", help="Cost per hour"),
-    hardware: str = typer.Option("cpu", "--hardware", help="Hardware type (cpu, cuda:0, mps)"),
-    dtype: str = typer.Option("float16", "--dtype", help="Data type"),
-):
-    """Start a Draft-as-a-Service inference server.
-
-    Exposes an OpenAI-compatible /v1/completions endpoint that serves
-    draft tokens for speculative decoding from any CPU/edge device.
-
-    Example:
-
-        distllm daas serve --model HuggingFaceTB/SmolLM-135M --port 9000
-    """
-    from distllm.dist.daas_server import DaaSConfig, DaaSServer
-
-    # Fail closed on an exposed bind without a key. The completions handler only
-    # checks the key when one is configured, so binding 0.0.0.0 with the old
-    # empty-key default left /v1/completions open to anyone on the network.
-    _loopback = {"127.0.0.1", "::1", "localhost"}
-    if host not in _loopback and not api_key:
-        console.print(
-            f"[red]Refusing to bind {host} without an API key.[/red]\n"
-            "  An exposed DaaS endpoint with no key accepts anonymous completions.\n"
-            "  Pass --api-key <key>, or bind loopback (--host 127.0.0.1)."
-        )
-        raise typer.Exit(2)
-
-    console.print(
-        f"Binding {host}:{port}  "
-        f"auth={'api-key' if api_key else 'none (loopback only)'}"
-    )
-
-    config = DaaSConfig(
-        model_name=model,
-        host=host,
-        port=port,
-        api_key=api_key,
-        max_concurrent=max_concurrent,
-        rate_limit_per_minute=rate_limit,
-        cost_per_hour=cost_per_hour,
-        hardware=hardware,
-        dtype=dtype,
-    )
-    server = DaaSServer(config)
-    server.run()
-
-
-@daas_app.command("status")
-def daas_status(
-    host: str = typer.Option("localhost", "--host", help="DaaS server host"),
-    port: int = typer.Option(9000, "--port", "-p", help="DaaS server port"),
-    api_key: str = typer.Option(
-        "", "--api-key", help="API key for a key-protected DaaS server"
-    ),
-):
-    """Show DaaS server status and metrics."""
-    import httpx
-
-    # /metrics is admin-gated on a key-protected server; the env-resolved
-    # headers alone cannot reach one that was started with a different key.
-    headers = _cli_auth_headers()
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    try:
-        with httpx.Client(timeout=5.0, headers=headers) as client:
-            resp = client.get(f"http://{host}:{port}/metrics")
-            resp.raise_for_status()
-            metrics = resp.json()
-
-            console.print("\n[bold]Draft-as-a-Service Status[/bold]")
-            console.print(f"  Model: {metrics.get('model', 'N/A')}")
-            console.print(f"  Hardware: {metrics.get('hardware', 'N/A')}")
-            console.print(f"  Total requests: {metrics.get('total_requests', 0)}")
-            console.print(f"  Total tokens: {metrics.get('total_tokens_generated', 0)}")
-            console.print(f"  Avg latency: {metrics.get('avg_latency_ms', 0):.1f}ms")
-            console.print(f"  Tokens/sec: {metrics.get('tokens_per_second', 0):.1f}")
-            console.print(f"  Active: {metrics.get('active_requests', 0)}")
-            console.print(f"  Errors: {metrics.get('errors', 0)}")
-            console.print(f"  Uptime: {metrics.get('uptime_s', 0):.0f}s")
-            console.print(f"  Cost: ${metrics.get('cost_per_hour', 0):.2f}/hr")
-    except httpx.ConnectError:
-        console.print(f"[red]Could not connect to DaaS server at {host}:{port}[/red]")
-        raise typer.Exit(1)
-    except httpx.HTTPStatusError as e:
-        console.print(f"[red]DaaS server error: {e}[/red]")
-        raise typer.Exit(1)
-
-
-@daas_app.command("benchmark")
-def daas_benchmark(
-    host: str = typer.Option("localhost", "--host", help="DaaS server host"),
-    port: int = typer.Option(9000, "--port", "-p", help="DaaS server port"),
-    requests: int = typer.Option(100, "--requests", "-n", help="Number of requests"),
-    tokens: int = typer.Option(16, "--tokens", "-t", help="Tokens per request"),
-    concurrent: int = typer.Option(4, "--concurrent", "-c", help="Concurrent requests"),
-    api_key: str = typer.Option(
-        "", "--api-key", help="API key for a key-protected DaaS server"
-    ),
-):
-    """Benchmark a DaaS server's throughput and latency."""
-    import asyncio
-
-    import httpx
-
-    # The async client used to be built bare, so it could never benchmark a
-    # key-protected DaaS server -- the only kind whose /metrics daas status
-    # can read. Send credentials like the synchronous siblings do.
-    headers = _cli_auth_headers()
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    # Semaphore(0) never admits a waiter, so `-c 0` hung forever on the
-    # gather with no output. Reject it up front instead.
-    if requests < 1 or tokens < 1 or concurrent < 1:
-        console.print(
-            "[red]Invalid benchmark parameters:[/red] "
-            f"--requests={requests}, --tokens={tokens}, --concurrent={concurrent} "
-            "must all be at least 1."
-        )
-        raise typer.Exit(2)
-
-    async def _bench():
-        url = f"http://{host}:{port}/v1/completions"
-        payload = {"prompt": [1, 2, 3], "max_tokens": tokens}
-        latencies: list[float] = []
-        errors = 0
-
-        semaphore = asyncio.Semaphore(concurrent)
-
-        async def _single_request(client: httpx.AsyncClient) -> None:
-            nonlocal errors
-            async with semaphore:
-                start = time.monotonic()
-                try:
-                    resp = await client.post(url, json=payload, timeout=30.0)
-                    resp.raise_for_status()
-                    latencies.append(time.monotonic() - start)
-                except Exception:
-                    # CQ-08: count the failure and continue (reported at the end); do not abort the batch.
-                    errors += 1
-
-        async with httpx.AsyncClient(headers=headers) as client:
-            tasks = [_single_request(client) for _ in range(requests)]
-            total_start = time.monotonic()
-            await asyncio.gather(*tasks)
-            total_time = time.monotonic() - total_start
-
-        if latencies:
-            latencies.sort()
-            console.print("\n[bold]DaaS Benchmark Results[/bold]")
-            console.print(f"  Requests: {requests} ({errors} errors)")
-            console.print(f"  Total time: {total_time:.2f}s")
-            console.print(f"  Throughput: {len(latencies) / total_time:.1f} req/s")
-            console.print(f"  Tokens/sec: {len(latencies) * tokens / total_time:.0f}")
-            console.print(f"  Latency p50: {latencies[len(latencies) // 2] * 1000:.1f}ms")
-            console.print(f"  Latency p95: {latencies[int(len(latencies) * 0.95)] * 1000:.1f}ms")
-            console.print(f"  Latency p99: {latencies[int(len(latencies) * 0.99)] * 1000:.1f}ms")
-        else:
-            console.print("[red]All requests failed[/red]")
-            return 1
-        return 0
-
-    raise typer.Exit(code=asyncio.run(_bench()))
-
-
-# --- Draft fleet management ---
-# The help used to promise `list, status, migrate` — three subcommands that
-# do not exist, so `draft list` and friends exited 2 "No such command". Name
-# the two commands that are actually registered.
-draft_app = typer.Typer(help="Manage draft model fleet: fleet-status, migration-status")
-app.add_typer(draft_app, name="draft")
-
-
-@draft_app.command("fleet-status")
-def draft_fleet_status(
-    host: str = typer.Option("localhost", "--host", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="Coordinator API port"),
-):
-    """Show status of the heterogeneous draft model fleet."""
-    import httpx
-
-    try:
-        with httpx.Client(timeout=5.0, headers=_cli_auth_headers()) as client:
-            resp = client.get(f"http://{host}:{port}/v1/speculative/fleet")
-            resp.raise_for_status()
-            data = resp.json()
-
-            console.print("\n[bold]Draft Model Fleet[/bold]")
-            console.print(f"  Total endpoints: {data.get('total_endpoints', 0)}")
-            console.print(f"  Healthy: {data.get('healthy_endpoints', 0)}")
-            console.print(f"  Total calls: {data.get('total_calls', 0)}")
-            console.print(f"  Avg latency: {data.get('avg_latency_ms', 0):.1f}ms")
-            console.print(f"  Error rate: {data.get('error_rate', 0):.1%}")
-
-            endpoints = data.get("endpoints", [])
-            if endpoints:
-                table = Table(title="Draft Endpoints")
-                table.add_column("Model")
-                table.add_column("Hardware")
-                table.add_column("Cost/hr")
-                table.add_column("Latency")
-                table.add_column("Calls")
-                table.add_column("Healthy")
-                for ep in endpoints:
-                    table.add_row(
-                        ep.get("model", "N/A"),
-                        ep.get("hardware", "N/A"),
-                        f"${ep.get('cost_per_hour', 0):.2f}",
-                        f"{ep.get('avg_latency_ms', 0):.1f}ms",
-                        str(ep.get("calls", 0)),
-                        "✓" if ep.get("healthy") else "✗",
-                    )
-                console.print(table)
-    except httpx.ConnectError:
-        console.print(f"[red]Could not connect to coordinator at {host}:{port}[/red]")
-        raise typer.Exit(1)
-    except httpx.HTTPStatusError as e:
-        # The route may be absent on a coordinator older than this CLI, or
-        # the key may lack inference-admin. Report which, not a raw traceback.
-        if e.response.status_code == 404:
-            console.print(
-                "[yellow]This coordinator does not expose the draft fleet "
-                "API (upgrade the coordinator).[/yellow]"
-            )
-        elif e.response.status_code in (401, 403):
-            console.print(
-                "[yellow]Not authorized to read the draft fleet "
-                "(needs an inference-admin key).[/yellow]"
-            )
-        else:
-            console.print(f"[red]Draft fleet status failed: HTTP {e.response.status_code}[/red]")
-        # Nothing was read: a script must not see exit 0 for a 404/401.
-        raise typer.Exit(1)
-
-
-@draft_app.command("migration-status")
-def draft_migration_status(
-    host: str = typer.Option("localhost", "--host", help="Coordinator host"),
-    port: int = typer.Option(8000, "--port", "-p", help="Coordinator API port"),
-):
-    """Show auto-migration status (CPU↔GPU draft model placement)."""
-    import httpx
-
-    try:
-        with httpx.Client(timeout=5.0, headers=_cli_auth_headers()) as client:
-            resp = client.get(f"http://{host}:{port}/v1/speculative/migration")
-            resp.raise_for_status()
-            data = resp.json()
-
-            console.print("\n[bold]Draft Migration Status[/bold]")
-            console.print(f"  Enabled: {data.get('enabled', False)}")
-            console.print(f"  Active: {data.get('active_endpoint', 'N/A')} ({data.get('active_hardware', 'N/A')})")
-            console.print(f"  CPU endpoints: {data.get('cpu_endpoints', 0)}")
-            console.print(f"  GPU endpoints: {data.get('gpu_endpoints', 0)}")
-            console.print(f"  Total migrations: {data.get('total_migrations', 0)}")
-            config = data.get("config", {})
-            if config:
-                console.print(f"  GPU high threshold: {config.get('gpu_high_threshold', 80)}%")
-                console.print(f"  GPU low threshold: {config.get('gpu_low_threshold', 40)}%")
-    except httpx.ConnectError:
-        console.print(f"[red]Could not connect to coordinator at {host}:{port}[/red]")
-        raise typer.Exit(1)
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code == 404:
-            console.print(
-                "[yellow]This coordinator does not expose the draft migration "
-                "API (upgrade the coordinator).[/yellow]"
-            )
-        elif e.response.status_code in (401, 403):
-            console.print(
-                "[yellow]Not authorized to read draft migration status "
-                "(needs an inference-admin key).[/yellow]"
-            )
-        else:
-            console.print(f"[red]Draft migration status failed: HTTP {e.response.status_code}[/red]")
-        # Nothing was read: a script must not see exit 0 for a 404/401.
-        raise typer.Exit(1)
-
-
 @app.command()
 def tutorial():
     """Interactive guided setup for first-time users."""
@@ -2203,6 +1439,7 @@ def onboard(
     run_onboard(config_path=config_path or None, console=console)
 
 
+# --- Draft-as-a-Service (DaaS) group ---
 @cluster_app.command("autopsy")
 def cluster_autopsy(
     host: str = typer.Option("localhost", "--host", help="Coordinator host"),

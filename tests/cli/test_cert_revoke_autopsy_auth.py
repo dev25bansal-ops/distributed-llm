@@ -224,7 +224,7 @@ class TestAutopsySurfacesAuthFailures:
         with zipfile.ZipFile(out_zip) as zf:
             report = json.loads(zf.read("report.json"))
         assert set(report["auth_failures"]) >= {
-            "nodes", "scheduler", "cache", "recent_requests"
+            "nodes", "scheduler", "recent_requests"
         }
 
     @patch("distllm.cli.autopsy.resolve_api_key", return_value="sk-test-key")

@@ -1,11 +1,12 @@
-"""Pydantic models for CLI argument validation + models command helpers.
+"""HTTP helpers behind ``distllm model list/info/load/unload``.
 
-Provides structured validation for the argparse-based CLI commands.
-Each model mirrors a CLI command's arguments with type coercion,
-range validation, and default values.
+Registered in ``distllm.cli.main`` as the ``model`` group subcommands.
 
-Also implements the HTTP helpers behind ``distllm model list/info/load/unload``
-(registered in ``distllm.cli.main`` as the ``model`` group subcommands).
+This module used to also define Pydantic argument models (CoordinatorArgs,
+ApiServerArgs, WorkerArgs) for the argparse entry points. Nothing ever
+constructed them — the entry points parse with argparse directly — so they
+were removed rather than maintained as a second, disconnected validation
+surface that the file's own docstring described as live.
 """
 
 from __future__ import annotations
@@ -14,13 +15,12 @@ from typing import Any
 
 import httpx
 import typer
-from pydantic import BaseModel, Field, field_validator, model_validator
 from rich.console import Console
 from rich.table import Table
 
-from distllm.cli.http_client import client_for, format_http_error, resolve_api_key
+from distllm.cli.http_client import client_for, format_bytes, format_http_error, make_console, resolve_api_key
 
-console = Console()
+console = make_console()
 
 
 def _report_connect_error(host: str, port: int) -> None:
@@ -38,68 +38,6 @@ def _report_connect_error(host: str, port: int) -> None:
     )
 
 
-class CoordinatorArgs(BaseModel):
-    """Validated arguments for distllm-coordinator."""
-    model_name: str = Field(..., description="Model name or path")
-    port: int = Field(default=50050, ge=1024, le=65535)
-    dtype: str = Field(default="float16", pattern=r"^(float16|float32|bfloat16)$")
-    local: bool = Field(default=False)
-    chat_mode: bool = Field(default=False)
-    trust_remote_code: bool = Field(default=False)
-    debug: bool = Field(default=False)
-
-    @field_validator("model_name")
-    @classmethod
-    def model_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("model_name must not be empty")
-        return v.strip()
-
-
-class ApiServerArgs(BaseModel):
-    """Validated arguments for distllm-api."""
-    model_name: str = Field(..., description="Model name or path")
-    host: str = Field(default="127.0.0.1")
-    port: int = Field(default=8000, ge=1024, le=65535)
-    dtype: str = Field(default="float16", pattern=r"^(float16|float32|bfloat16)$")
-    local: bool = Field(default=False)
-    debug: bool = Field(default=False)
-    no_auth: bool = Field(default=False)
-
-
-class WorkerArgs(BaseModel):
-    """Validated arguments for distllm-node."""
-    node_id: str = Field(..., description="Unique worker node ID")
-    model_name: str = Field(..., description="Model name")
-    start_layer: int = Field(..., ge=0, description="First layer index")
-    end_layer: int = Field(..., ge=0, description="Last layer index")
-    total_layers: int = Field(..., ge=1, description="Total model layers")
-    coordinator_host: str = Field(default="localhost")
-    coordinator_port: int = Field(default=50050, ge=1024, le=65535)
-    port: int = Field(default=50051, ge=1024, le=65535)
-    dtype: str = Field(default="float16", pattern=r"^(float16|float32|bfloat16)$")
-
-    @field_validator("end_layer")
-    @classmethod
-    def end_gte_start(cls, v: int, info: Any) -> int:
-        if "start_layer" in info.data and v < info.data["start_layer"]:
-            raise ValueError(f"end_layer ({v}) must be >= start_layer ({info.data['start_layer']})")
-        return v
-
-    @model_validator(mode="after")
-    def _validate_layer_bounds(self) -> WorkerArgs:
-        """Ensure the worker covers at least one layer (no zero-layer workers)."""
-        if self.start_layer >= self.total_layers:
-            raise ValueError(
-                f"start_layer ({self.start_layer}) must be < total_layers ({self.total_layers})"
-            )
-        if self.end_layer >= self.total_layers:
-            raise ValueError(
-                f"end_layer ({self.end_layer}) must be < total_layers ({self.total_layers})"
-            )
-        return self
-
-
 # ── ``distllm model`` group helpers ─────────────────────────────────────────
 
 
@@ -108,17 +46,7 @@ def _resolve_api_key() -> str | None:
     return resolve_api_key()
 
 
-def _get_client(host: str, port: int) -> httpx.Client:
-    return client_for(host, port)
-
-
-def _format_bytes(n: float) -> str:
-    """Byte count as GiB/MiB/KiB for weight and KV-cache estimates."""
-    if n >= 1024**3:
-        return f"{n / (1024**3):.2f} GiB"
-    if n >= 1024**2:
-        return f"{n / (1024**2):.1f} MiB"
-    return f"{n / 1024:.1f} KiB"
+_format_bytes = format_bytes
 
 
 def _local_downloads() -> list[dict[str, str]]:
@@ -195,7 +123,7 @@ def _list_models(host: str, port: int):
     loaded: list[dict] = []
     server_reachable = True
     try:
-        with _get_client(host, port) as client:
+        with client_for(host, port) as client:
             resp = client.get("/v1/models")
             resp.raise_for_status()
             loaded = resp.json().get("data", [])
@@ -310,7 +238,7 @@ def _print_geometry(model_id: str) -> None:
 def _model_info(host: str, port: int, model_id: str):
     """Show detailed model information."""
     try:
-        with _get_client(host, port) as client:
+        with client_for(host, port) as client:
             resp = client.get("/v1/models")
             resp.raise_for_status()
             data = resp.json()
@@ -345,7 +273,7 @@ def _model_info(host: str, port: int, model_id: str):
 def _load_model(host: str, port: int, model: str, dtype: str = "float16") -> bool:
     """Load a model into the server. Returns False when the load failed."""
     try:
-        with _get_client(host, port) as client:
+        with client_for(host, port) as client:
             resp = client.post("/api/models/load", json={
                 "model": model,
                 "dtype": dtype,
@@ -366,7 +294,7 @@ def _load_model(host: str, port: int, model: str, dtype: str = "float16") -> boo
 def _unload_model(host: str, port: int, model_id: str) -> bool:
     """Unload a model from the server. Returns False when nothing was unloaded."""
     try:
-        with _get_client(host, port) as client:
+        with client_for(host, port) as client:
             resp = client.post("/api/models/unload", json={"model": model_id})
             resp.raise_for_status()
 

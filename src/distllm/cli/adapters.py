@@ -1,18 +1,23 @@
-"""Adapters command group: distllm adapters."""
+"""Adapters command group: `distllm model adapters ...`.
 
-import httpx
+There is no /v1/adapters route on the server, so adapter management is not
+available from this CLI. Each command prints that plainly and exits 2 rather
+than letting a user believe an adapter was loaded, set, or unloaded.
+
+This module previously carried ~90 lines of HTTP implementation below an
+`_unsupported()` first line, so none of it could ever run. The unreachable
+bodies were removed; what remains is the message and the exit code, which is
+the whole behaviour today.
+"""
+
+from __future__ import annotations
+
 import typer
 from rich.console import Console
-from rich.table import Table
 
-from distllm.cli.http_client import client_for, format_http_error
+from distllm.cli.http_client import make_console
 
-console = Console()
-
-
-def _get_client(host: str, port: int) -> httpx.Client:
-    return client_for(host, port)
-
+console = make_console()
 
 _ADAPTERS_UNSUPPORTED = (
     "Adapter management is not supported by this server build: there is no "
@@ -30,86 +35,20 @@ def _unsupported() -> None:
 
 
 def _list_adapters(host: str, port: int):
-    """List loaded adapters."""
+    """List loaded adapters (unsupported in this build)."""
     _unsupported()
-    try:
-        with _get_client(host, port) as client:
-            resp = client.get("/v1/adapters")
-            resp.raise_for_status()
-            data = resp.json()
-
-        adapters = data.get("adapters", [])
-        if not adapters:
-            console.print("[yellow]No adapters loaded[/yellow]")
-            return
-
-        table = Table(title="Loaded Adapters")
-        table.add_column("Adapter ID", style="cyan")
-        table.add_column("Source", style="dim")
-        table.add_column("Status", style="green")
-        table.add_column("Active", style="dim")
-
-        for adapter in adapters:
-            table.add_row(
-                adapter.get("id", ""),
-                adapter.get("source", ""),
-                adapter.get("status", "unknown"),
-                "Yes" if adapter.get("active") else "No",
-            )
-
-        console.print(table)
-    except httpx.ConnectError:
-        console.print(f"[red]Error:[/red] Could not connect to {host}:{port}")
-    except httpx.HTTPStatusError as e:
-        console.print(f"[red]Error:[/red] {format_http_error(e)}")
 
 
 def _load_adapter(host: str, port: int, adapter_id: str, source: str, adapter_type: str = "lora"):
-    """Load an adapter (LoRA, etc.)."""
+    """Load an adapter (unsupported in this build)."""
     _unsupported()
-    try:
-        with _get_client(host, port) as client:
-            resp = client.post("/v1/adapters/load", json={
-                "adapter_id": adapter_id,
-                "source": source,
-                "type": adapter_type,
-            })
-            resp.raise_for_status()
-            data = resp.json()
-
-        console.print(f"[green]Adapter loaded:[/green] {adapter_id}")
-        console.print(f"Source: {source}")
-    except httpx.ConnectError:
-        console.print(f"[red]Error:[/red] Could not connect to {host}:{port}")
-    except httpx.HTTPStatusError as e:
-        console.print(f"[red]Error:[/red] {format_http_error(e)}")
 
 
 def _set_adapter(host: str, port: int, adapter_id: str):
-    """Set an adapter as the active adapter."""
+    """Set an adapter as the active adapter (unsupported in this build)."""
     _unsupported()
-    try:
-        with _get_client(host, port) as client:
-            resp = client.post("/v1/adapters/set", json={"adapter_id": adapter_id})
-            resp.raise_for_status()
-
-        console.print(f"[green]Adapter activated:[/green] {adapter_id}")
-    except httpx.ConnectError:
-        console.print(f"[red]Error:[/red] Could not connect to {host}:{port}")
-    except httpx.HTTPStatusError as e:
-        console.print(f"[red]Error:[/red] {format_http_error(e)}")
 
 
 def _unload_adapter(host: str, port: int, adapter_id: str):
-    """Unload an adapter."""
+    """Unload an adapter (unsupported in this build)."""
     _unsupported()
-    try:
-        with _get_client(host, port) as client:
-            resp = client.post("/v1/adapters/unload", json={"adapter_id": adapter_id})
-            resp.raise_for_status()
-
-        console.print(f"[green]Adapter unloaded:[/green] {adapter_id}")
-    except httpx.ConnectError:
-        console.print(f"[red]Error:[/red] Could not connect to {host}:{port}")
-    except httpx.HTTPStatusError as e:
-        console.print(f"[red]Error:[/red] {format_http_error(e)}")

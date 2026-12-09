@@ -16,7 +16,9 @@ from distllm.prompts.library import (
 )
 
 prompt_app = typer.Typer(help="Browse and use built-in system prompt templates")
-_console = Console()
+from distllm.cli.http_client import make_console
+
+_console = make_console()
 
 
 def _print_json(payload) -> None:

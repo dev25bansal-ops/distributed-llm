@@ -43,7 +43,9 @@ from distllm.cli.http_client import resolve_api_key
 # 401 the report is empty of real data, so the run must not be reported as a
 # success (a zip full of {"code": 401} bodies used to print "Health: healthy"
 # and exit 0).
-_AUTH_CORE_SECTIONS = ("nodes", "scheduler", "cache", "recent_requests")
+# "cache" is intentionally absent: there is no cache-stats route to fetch, so
+# autopsy records an explanatory stub instead of a collected section.
+_AUTH_CORE_SECTIONS = ("nodes", "scheduler", "recent_requests")
 
 
 def _looks_like_auth_failure(value: Any) -> bool:
@@ -223,11 +225,19 @@ def collect_autopsy(
     rejected_sections: set[str] = set()
 
     def _fetch_json(section: str, url: str) -> Any:
-        """GET *url* as JSON; record and survive failures like before."""
+        """GET *url* as JSON; record failures rather than propagating them.
+
+        A non-200 response is recorded as an error, never returned as the
+        section's data. Previously a 404 body ({"detail": "Not Found"}) was
+        stored verbatim, so an unmounted route looked exactly like a
+        successful fetch with odd content.
+        """
         try:
             resp = httpx.get(url, timeout=5, headers=headers)
             if resp.status_code == 401:
                 rejected_sections.add(section)
+            if resp.status_code != 200:
+                return {"error": f"HTTP {resp.status_code}: {resp.text[:160]}"}
             return resp.json()
         except Exception as e:
             # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
@@ -272,8 +282,16 @@ def collect_autopsy(
     # 4. Scheduler stats
     data["scheduler"] = _fetch_json("scheduler", f"{base_url}/v1/scheduler/stats")
 
-    # 5. KV cache stats
-    data["cache"] = _fetch_json("cache", f"{base_url}/api/metrics/cache")
+    # 5. KV cache stats. There is no cache-stats route: /api/metrics/cache was
+    # never mounted, so this used to record a 404 body as if it were data. The
+    # only cache route is per-entry inspection (/v1/cache/inspect/{hash}),
+    # which is not a stats summary, so record that honestly instead.
+    data["cache"] = {
+        "error": (
+            "no cache-stats endpoint exists; use /v1/cache/inspect/{token_hash} "
+            "for a single entry, or /metrics for exported gauges"
+        )
+    }
 
     # 6. Recent errors
     data["recent_requests"] = _fetch_json(

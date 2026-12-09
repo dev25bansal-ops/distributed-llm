@@ -28,6 +28,8 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from distllm.cli.http_client import make_console
+
 
 def _find_project_root() -> Path:
     """Find the project root (contains deploy/ directory).
@@ -217,8 +219,7 @@ def run_observe(
             the only stop condition.
     """
     if console is None:
-        console = Console()
-
+        console = make_console()
     console.print("\n[bold cyan]DistLLM Observability Stack[/bold cyan]")
     console.print("=" * 50)
 

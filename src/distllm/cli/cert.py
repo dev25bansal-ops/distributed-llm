@@ -17,7 +17,9 @@ from rich.table import Table
 from distllm.core.certificate_manager import CertificateManager
 
 cert_app = typer.Typer(help="Manage TLS certificates")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 # Durable revocation ledger kept next to the certificates. A full RFC5280 CRL
 # is out of scope here; this is the minimal marker that makes a revocation

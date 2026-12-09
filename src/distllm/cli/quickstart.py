@@ -19,7 +19,9 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def _detect() -> dict:
@@ -54,7 +56,7 @@ def _wait_for_health(port: int, timeout_s: int = 180) -> bool:
     """Poll /health until the server answers or the deadline passes."""
     import httpx
 
-    from distllm.cli.http_client import client_for
+    from distllm.cli.http_client import client_for, make_console
 
     deadline = time.time() + timeout_s
     while time.time() < deadline:

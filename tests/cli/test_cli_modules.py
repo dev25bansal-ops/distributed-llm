@@ -44,13 +44,19 @@ class TestCliAdapters:
         assert "/v1/adapters" not in printed or "no /v1/adapters route" in printed.lower()
 
     def test_adapter_commands_never_hit_the_network(self):
-        """No request is sent: the guard fires before any client is built."""
-        from distllm.cli.adapters import _list_adapters
+        """No request is sent: the guard fires before any client is built.
 
-        with patch("distllm.cli.adapters.httpx.Client") as mc:
-            with pytest.raises(typer.Exit):
-                _list_adapters("localhost", 8000)
-        mc.assert_not_called()
+        adapters.py no longer imports httpx at all (the unreachable HTTP bodies
+        were removed), so this now asserts the module exposes no client factory
+        rather than patching one that no longer exists.
+        """
+        import distllm.cli.adapters as adapters_mod
+
+        assert not hasattr(adapters_mod, "httpx"), (
+            "adapters.py re-imported httpx; the unreachable HTTP bodies may be back"
+        )
+        with pytest.raises(typer.Exit):
+            adapters_mod._list_adapters("localhost", 8000)
 
 
 # ===========================================================================
@@ -1429,71 +1435,6 @@ class TestCliSetup:
 # ===========================================================================
 # status.py
 # ===========================================================================
-
-
-class TestCliStatus:
-    """Tests for distllm.cli.status — show_status."""
-
-    def test_status_healthy(self):
-        from distllm.cli.status import show_status
-
-        health_resp = MagicMock()
-        health_resp.json.return_value = {
-            "status": "healthy", "model": "test", "nodes": 2,
-            "node_health": {
-                "node-0": {"healthy": True, "memory_used": 1024, "memory_total": 8192},
-                "node-1": {"healthy": False, "memory_used": 0, "memory_total": 0},
-            },
-        }
-        models_resp = MagicMock()
-        models_resp.json.return_value = {
-            "data": [{"id": "model-1"}, {"id": "model-2"}],
-        }
-        metrics_resp = MagicMock()
-        metrics_resp.text = "# HELP cpu_usage\ncpu_usage 42\n"
-
-        with patch("distllm.cli.status.httpx.Client") as mc:
-            inst = MagicMock()
-
-            def get_side_effect(url, **kw):
-                if "/health" in url:
-                    return health_resp
-                if "/v1/models" in url:
-                    return models_resp
-                if "/metrics" in url:
-                    return metrics_resp
-                return MagicMock()
-
-            inst.get.side_effect = get_side_effect
-            mc.return_value.__enter__ = MagicMock(return_value=inst)
-            mc.return_value.__exit__ = MagicMock(return_value=False)
-
-            show_status("localhost", 8000, MagicMock())
-
-    def test_status_connect_error(self):
-        from distllm.cli.status import show_status
-        import httpx
-
-        with patch("distllm.cli.status.httpx.Client") as mc:
-            inst = MagicMock()
-            inst.get.side_effect = httpx.ConnectError("refused")
-            mc.return_value.__enter__ = MagicMock(return_value=inst)
-            mc.return_value.__exit__ = MagicMock(return_value=False)
-
-            console = MagicMock()
-            show_status("badhost", 9999, console)
-
-    def test_status_generic_exception(self):
-        from distllm.cli.status import show_status
-
-        with patch("distllm.cli.status.httpx.Client") as mc:
-            inst = MagicMock()
-            inst.get.side_effect = ValueError("unexpected")
-            mc.return_value.__enter__ = MagicMock(return_value=inst)
-            mc.return_value.__exit__ = MagicMock(return_value=False)
-
-            console = MagicMock()
-            show_status("localhost", 8000, console)
 
 
 # ===========================================================================

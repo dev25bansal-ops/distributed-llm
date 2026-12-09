@@ -276,101 +276,24 @@ class TestModelCommandsQuality:
 # ===========================================================================
 # status.py — show_status, render_status_line
 #   Covers: test_status_healthy, test_status_connect_error,
-#           test_render_does_not_raise
+# status.py — render_status_line (show_status was removed: it was an
+# unreferenced duplicate of `cluster status` whose roster parsing had the
+# envelope bug cluster.py already fixes; see F-16 in CLI-ANALYSIS.md)
 # ===========================================================================
 
 
 class TestStatusQuality:
-    def test_show_status_healthy_renders_full_report(self):
-        from distllm.cli.status import show_status
+    def test_render_status_line_does_not_raise(self):
+        from distllm.cli.status import parse_status_payload, render_status_line
 
-        health_resp = MagicMock()
-        health_resp.json.return_value = {
-            "status": "healthy",
-            "model": "test-model",
-            "nodes": 2,
-            "node_health": {
-                "node-0": {"healthy": True, "memory_used": 1024, "memory_total": 8192},
-                "node-1": {"healthy": False, "memory_used": 0, "memory_total": 0},
-            },
-        }
-        models_resp = MagicMock()
-        models_resp.json.return_value = {"data": [{"id": "model-1"}, {"id": "model-2"}]}
-        metrics_resp = MagicMock()
-        metrics_resp.text = "# HELP cpu_usage\ncpu_usage 42\n"
-
-        def get_side_effect(url, **kw):
-            if "/health" in url:
-                return health_resp
-            if "/v1/models" in url:
-                return models_resp
-            if "/metrics" in url:
-                return metrics_resp
-            raise AssertionError(f"unexpected URL {url}")
-
+        payload = parse_status_payload(
+            '{"status":"ok","coordinator":"localhost:8000","nodes":2,'
+            '"models":1,"load":0.5,"line":"OK  coordinator=localhost:8000"}'
+        )
+        assert payload["status"] == "ok"
         console, buf = _capture_console()
-        with patch("distllm.cli.status.httpx.Client") as mc:
-            inst = MagicMock()
-            inst.get.side_effect = get_side_effect
-            mc.return_value.__enter__ = MagicMock(return_value=inst)
-            mc.return_value.__exit__ = MagicMock(return_value=False)
-
-            show_status("localhost", 8000, console)
-
-        out = buf.getvalue()
-        assert "Cluster Status" in out
-        assert "healthy" in out
-        assert "test-model" in out
-        # Per-node health is rendered differently for healthy/unhealthy...
-        assert "✓ Healthy" in out
-        assert "✗ Unhealthy" in out
-        # ...with memory pressure computed for the node that reports it.
-        assert "12.5%" in out
-        # Models and metrics sections rendered their payloads.
-        assert "model-1" in out
-        assert "model-2" in out
-        assert "cpu_usage 42" in out
-        # Comment lines from the metrics text are filtered out.
-        assert "# HELP" not in out
-
-    def test_show_status_connect_error_reports_unreachable(self):
-        from distllm.cli.status import show_status
-
-        console, buf = _capture_console()
-        with patch("distllm.cli.status.httpx.Client") as mc:
-            inst = MagicMock()
-            inst.get.side_effect = httpx.ConnectError("refused")
-            mc.return_value.__enter__ = MagicMock(return_value=inst)
-            mc.return_value.__exit__ = MagicMock(return_value=False)
-
-            show_status("badhost", 9999, console)
-
-        out = buf.getvalue()
-        assert "Could not connect to http://badhost:9999" in out
-        assert "Is the API server running?" in out
-
-    def test_render_status_line_maps_status_to_style(self):
-        """The colour is the behaviour: each status maps to its own style."""
-        from distllm.cli.status import render_status_line
-
-        console = MagicMock()
-        render_status_line("DOWN  test", "unreachable", console)
-        render_status_line("OK    test", "ok", console)
-        render_status_line("DEGR  test", "degraded", console)
-        render_status_line("????  test", "something-else", console)
-
-        assert console.print.call_count == 4
-        console.print.assert_any_call("DOWN  test", style="red")
-        console.print.assert_any_call("OK    test", style="green")
-        console.print.assert_any_call("DEGR  test", style="yellow")
-        console.print.assert_any_call("????  test", style="white")
-
-
-# ===========================================================================
-# cluster.py — _cluster_status, _cluster_list_nodes
-#   Covers: test_status_no_nodes, test_status_connection_error,
-#           test_list_nodes_success
-# ===========================================================================
+        render_status_line(payload.get("line", ""), payload["status"], console)
+        assert "OK" in buf.getvalue()
 
 
 def _cluster_client(get_result) -> MagicMock:

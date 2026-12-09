@@ -41,6 +41,29 @@ settings → pydantic_settings` (0.88 s of it inside `pydantic_settings.sources.
 > F-04 through F-13 fixed below (except F-20, architectural, tracked as TODO).
 > Remaining open: F-14 to F-19, F-21 (Low, 8 items).
 
+> **Status update (2026-12-09, remote MI300X verification):** the Low items
+> F-14…F-19/F-21 and the ENH set were implemented in the working tree
+> (shared doctor probes, lazy `profile_presets`, `client_for` migration,
+> extractions of `daas`/`defrag`/`draft`/`federate`/`schedule_viz`/
+> `system_ops`/`eval` out of `main.py`: 2,293 → ~1,650 lines, still above
+> the ~600-line aspiration — F-20 remains partly open). **All ADD-01…10 are
+> implemented** (`router`, `batch`, `files`, `model pull/warmup`,
+> `tokenize`, `embeddings`, `rerank`, `security api-key`,
+> `cluster undrain/offline/recover`, `system scheduler`), plus foundations
+> for ADV-01 (Ed25519 trust + signed invites), ADV-02 (`plan`), ADV-04
+> (`credits` ledger), ADV-05 (challenge-response), ADV-09 (`rehearse`
+> preflight), and ADD-12 (`mcp serve`, needs the optional `mcp` SDK).
+> New mocked tests: `tests/cli/test_cli_additions.py` (23 tests).
+> Three further defects found by the remote run were fixed:
+> `Doctor.console` never initialised (crashed `system doctor` outright),
+> invoices with an explicit `period_start=0.0` returned zero rows
+> (`or` treated `0.0` as unset), and the SIGHUP handler crashed server
+> startup when lifespan ran off the main thread.
+> **Still open (protocol-level, not faked):** ADV-03 ICE/STUN/TURN joins,
+> ADV-06 encrypted activations, ADV-07 Merkle P2P distribution, ADV-08
+> household federation, and ADV-11-style `benchmark submit`/leaderboard
+> (ADD-11 was not in this batch). F-20 full `main.py` slimming.
+
 ## 1. Issues & Required Fixes
 
 21 findings. **Total estimated remediation: 85 hours.**

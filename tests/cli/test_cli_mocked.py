@@ -30,7 +30,7 @@ class TestClusterCommands:
             status_code=200,
             json_data={"nodes": [{"id": "node-1", "status": "healthy"}]},
         ))
-        monkeypatch.setattr("distllm.cli.cluster._get_client", StubFn(return_value=client))
+        monkeypatch.setattr("distllm.cli.cluster.client_for", StubFn(return_value=client))
         result = runner.invoke(app, ["cluster", "status"])
         assert result.exit_code == 0
 
@@ -38,7 +38,7 @@ class TestClusterCommands:
         import httpx
         client = StubHttpxClient()
         client.set_get(side_effect=httpx.ConnectError("refused"))
-        monkeypatch.setattr("distllm.cli.cluster._get_client", StubFn(return_value=client))
+        monkeypatch.setattr("distllm.cli.cluster.client_for", StubFn(return_value=client))
         result = runner.invoke(app, ["cluster", "status"])
         # A dead coordinator is a failure: the command prints the diagnostic
         # and must exit nonzero so `distllm cluster status || alert` fires.

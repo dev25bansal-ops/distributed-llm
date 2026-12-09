@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
-from distllm.cli.http_client import client_for
+from distllm.cli.http_client import client_for, registered_model_ids_from_payload, require_registered_model
 
 TEST_PROMPTS = [
     "Once upon a time in a distant galaxy,",
@@ -74,6 +74,25 @@ def _run_benchmarks(
 
         try:
             with client_for(host, port, timeout=120.0) as client:
+                # The completions endpoint echoes any model id it is given, so
+                # a typo otherwise produced a full "successful" benchmark
+                # against whatever model is loaded. Use the shared registry
+                # precheck when /v1/models is readable; fall through to the
+                # real requests when it is not.
+                try:
+                    registry_resp = client.get("/v1/models", timeout=10.0)
+                    available = (
+                        registered_model_ids_from_payload(registry_resp.json())
+                        if registry_resp.status_code == 200
+                        else None
+                    )
+                except Exception:
+                    available = None
+                if not require_registered_model(available, model):
+                    console.print(
+                        f"[red]Model '{model}' not found.[/red] Available: {available}"
+                    )
+                    return []
                 for i in range(num_prompts):
                     prompt = TEST_PROMPTS[i % len(TEST_PROMPTS)]
 

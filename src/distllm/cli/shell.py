@@ -28,7 +28,9 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 DEFAULT_SESSION_DIR = Path(".distllm") / "sessions"
 
@@ -295,7 +297,7 @@ async def stream_turn(session: Session, base_url: str, *, request_id: str = ""):
     """
     import httpx
 
-    from distllm.cli.http_client import auth_headers
+    from distllm.cli.http_client import auth_headers, make_console
 
     url = f"{base_url.rstrip('/')}/v1/chat/completions"
     body: dict[str, Any] = {

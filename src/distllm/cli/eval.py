@@ -19,7 +19,9 @@ from rich.table import Table
 
 from distllm.cli.client import DistLLMClient
 
-console = Console()
+from distllm.cli.http_client import make_console, registered_model_ids_from_payload, require_registered_model
+
+console = make_console()
 
 
 def _url_targets_local_network(url: str) -> bool:
@@ -62,16 +64,7 @@ def _registered_model_ids(client: DistLLMClient) -> list[str] | None:
         response = client.get("/v1/models", timeout=10.0)
     except Exception:
         return None
-    if not isinstance(response, dict):
-        return None
-    data = response.get("data")
-    if not isinstance(data, list):
-        return None
-    return [
-        m.get("id", "")
-        for m in data
-        if isinstance(m, dict) and m.get("id")
-    ]
+    return registered_model_ids_from_payload(response)
 
 
 def eval_run(
@@ -189,12 +182,7 @@ def eval_run(
         # "distributed-llm" alias and an empty model are accepted by the API
         # without appearing in the list.
         available = _registered_model_ids(client)
-        if (
-            available
-            and model
-            and model != "distributed-llm"
-            and model not in available
-        ):
+        if not require_registered_model(available, model):
             console.print(
                 f"[red]Model '{model}' not found.[/red] Available: {available}"
             )
@@ -256,3 +244,8 @@ def eval_run(
 
     console.print()
     console.print("[green]Evaluation complete.[/green]")
+
+
+def register(benchmark_app: typer.Typer) -> None:
+    """Register the eval command on the benchmark group."""
+    benchmark_app.command("eval")(eval_run)

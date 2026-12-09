@@ -22,9 +22,9 @@ import httpx
 import typer
 from rich.console import Console
 
-from distllm.cli.http_client import client_for, format_http_error
+from distllm.cli.http_client import client_for, format_http_error, make_console
 
-console = Console()
+console = make_console()
 
 LOGS_PATH = "/admin/v1/logs"
 _POLL_INTERVAL_S = 2.0

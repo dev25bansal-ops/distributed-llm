@@ -491,8 +491,7 @@ def run_onboard(
         console: Rich Console to use.  A new one is created if omitted.
     """
     if console is None:
-        console = Console()
-
+        console = make_console()
     if config_path is None:
         config_path = os.path.join(os.path.expanduser("~"), ".distllm", "config.yaml")
 

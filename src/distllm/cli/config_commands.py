@@ -17,7 +17,9 @@ import sys
 import typer
 from rich.console import Console
 
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def resolve_config_file(config_path: str | None = None) -> str | None:

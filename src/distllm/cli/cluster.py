@@ -13,27 +13,9 @@ from loguru import logger
 from rich.console import Console
 from rich.table import Table
 
-from distllm.cli.http_client import client_for, format_http_error, resolve_api_key
+from distllm.cli.http_client import admin_headers, client_for, format_http_error, make_console, resolve_api_key
 
-console = Console()
-
-
-def _get_client(host: str, port: int) -> httpx.Client:
-    return client_for(host, port)
-
-
-def _admin_headers() -> dict[str, str]:
-    """Authorization headers for admin-only endpoints.
-
-    The ``/admin/v1/*`` routes require an admin-role API key; resolution goes
-    through the one shared precedence every CLI command uses
-    (``API_KEY`` > ``DISTLLM_API_KEY`` > key file), so the key sent here is
-    always the same key ``cluster list-nodes``, ``model list``, etc. send.
-    """
-    api_key = resolve_api_key()
-    if api_key:
-        return {"Authorization": f"Bearer {api_key}"}
-    return {}
+console = make_console()
 
 
 def _connect_error(host: str, port: int) -> None:
@@ -61,7 +43,7 @@ def _cluster_status(host: str, port: int) -> None:
     coordinator as success.
     """
     try:
-        with _get_client(host, port) as client:
+        with client_for(host, port) as client:
             resp = client.get("/v1/health")
             resp.raise_for_status()
             data = resp.json()
@@ -122,7 +104,7 @@ def _cluster_scale(host: str, port: int, nodes: int, gpu_type: str | None = None
 def _cluster_drain(host: str, port: int, node_id: str):
     """Drain a node (gracefully remove from service)."""
     try:
-        with _get_client(host, port) as client:
+        with client_for(host, port) as client:
             # The drain route lives in the admin router, addressed by node id.
             resp = client.post(f"/admin/v1/nodes/{node_id}/drain")
             resp.raise_for_status()
@@ -560,8 +542,8 @@ def _cluster_leave(node_id: str, coordinator_host: str, coordinator_port: int):
         # Drain first so in-flight requests finish, then deregister: drain on
         # its own is not "leave". It only sets a flag, and the node stayed in
         # GET /admin/v1/nodes as `draining` forever.
-        with _get_client(coordinator_host, coordinator_port) as client:
-            resp = client.post(f"/admin/v1/nodes/{node_id}/drain", headers=_admin_headers())
+        with client_for(coordinator_host, coordinator_port) as client:
+            resp = client.post(f"/admin/v1/nodes/{node_id}/drain", headers=admin_headers())
             if resp.status_code == 200:
                 console.print(f"[green]Node {node_id} drained[/green]")
             elif resp.status_code in (401, 403):
@@ -581,7 +563,7 @@ def _cluster_leave(node_id: str, coordinator_host: str, coordinator_port: int):
                 console.print(f"[yellow]Drain returned: {resp.status_code}[/yellow]")
                 raise typer.Exit(code=1)
 
-            removed = client.delete(f"/admin/v1/nodes/{node_id}", headers=_admin_headers())
+            removed = client.delete(f"/admin/v1/nodes/{node_id}", headers=admin_headers())
             if removed.status_code == 200:
                 console.print(f"[green]Node {node_id} left the cluster[/green]")
             else:
@@ -602,8 +584,8 @@ def _cluster_leave(node_id: str, coordinator_host: str, coordinator_port: int):
 def _cluster_list_nodes(coordinator_host: str, coordinator_port: int):
     """List registered worker nodes (GET /admin/v1/nodes)."""
     try:
-        with _get_client(coordinator_host, coordinator_port) as client:
-            resp = client.get("/admin/v1/nodes", headers=_admin_headers())
+        with client_for(coordinator_host, coordinator_port) as client:
+            resp = client.get("/admin/v1/nodes", headers=admin_headers())
             if resp.status_code in (401, 403):
                 console.print(
                     "[red]Unauthorized:[/red] /admin/v1/nodes requires an admin API key. "

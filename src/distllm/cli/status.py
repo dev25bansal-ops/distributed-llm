@@ -1,11 +1,13 @@
 """Cluster status command for DistLLM CLI.
 
-Two presentations of the same information:
+`fetch_one_line_summary()` — single JSON payload with a one-line summary; used
+by the top-level ``distllm status`` for shell prompts and cron jobs.
 
-* ``show_status()`` — full Rich table; used by ``distllm cluster status``.
-* ``fetch_one_line_summary()`` — single JSON payload with a one-line
-  summary; used by the top-level ``distllm status`` for shell prompts
-  and cron jobs.
+``distllm cluster status`` is a different command (in cli/cluster.py) that
+renders the full Rich table. This module used to carry a second, unreferenced
+copy of that table (show_status) whose docstring claimed cluster.py used it and
+whose node-roster parsing had the envelope bug cluster.py already fixes; it was
+deleted rather than maintained in parallel.
 
 The top-level command emits a single colored line::
 
@@ -23,73 +25,11 @@ from typing import Any
 import httpx
 import typer
 from rich.console import Console
-from rich.table import Table
 
-from distllm.cli.http_client import client_for
-
-
-def show_status(host: str, port: int, console: Console):
-    """Show cluster status and node health."""
-    base_url = f"http://{host}:{port}"
-
-    try:
-        with client_for(host, port, timeout=10.0) as client:
-            # Health check
-            response = client.get(f"{base_url}/health", timeout=10.0)
-            response.raise_for_status()
-            health = response.json()
-
-            # Models
-            models_response = client.get(f"{base_url}/v1/models", timeout=10.0)
-            models_response.raise_for_status()
-            models = models_response.json()
-
-            # Metrics
-            metrics_response = client.get(f"{base_url}/metrics", timeout=10.0)
-            metrics_response.raise_for_status()
-            metrics_text = metrics_response.text
-
-        # Display health
-        console.print("\n[bold blue]Cluster Status[/bold blue]\n")
-
-        status_table = Table(title="System Health")
-        status_table.add_column("Metric", style="cyan")
-        status_table.add_column("Value", style="green")
-
-        status_table.add_row("Status", health.get("status", "unknown"))
-        status_table.add_row("Model", health.get("model", "N/A"))
-        status_table.add_row("Nodes", str(health.get("nodes", 0)))
-
-        if "node_health" in health:
-            for node_id, node_info in health["node_health"].items():
-                healthy = "✓ Healthy" if node_info.get("healthy") else "✗ Unhealthy"
-                status_table.add_row(f"Node: {node_id}", healthy)
-                if "memory_used" in node_info and node_info.get("memory_total", 0) > 0:
-                    mem_pct = node_info["memory_used"] / node_info["memory_total"] * 100
-                    status_table.add_row("  Memory", f"{mem_pct:.1f}%")
-
-        console.print(status_table)
-
-        # Display models
-        console.print("\n[bold]Available Models:[/bold]")
-        for model_data in models.get("data", []):
-            console.print(f"  • {model_data['id']}")
-
-        # Display key metrics
-        console.print("\n[bold]Metrics:[/bold]")
-        for line in metrics_text.split("\n")[:10]:  # Show first 10 metrics
-            if line and not line.startswith("#"):
-                console.print(f"  {line}")
-
-    except httpx.ConnectError:
-        console.print(f"[red]Error:[/red] Could not connect to {base_url}")
-        console.print("Is the API server running?")
-    except Exception as e:
-        # CQ-08: failure is surfaced via console output; not propagated.
-        console.print(f"[red]Error:[/red] {e}")
+from distllm.cli.http_client import client_for, make_console
 
 
-# ── One-line summary ────────────────────────────────────────────────────────
+# ── One-line summary ──────────────────────────────────────────────
 
 
 def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
@@ -270,7 +210,7 @@ def register(app: typer.Typer) -> None:
         json_output: bool = typer.Option(False, "--json", help="Output JSON instead of colored line"),
     ) -> None:
         """One-line cluster health summary."""
-        console = Console()
+        console = make_console()
         payload = fetch_one_line_summary(host, port)
         info = parse_status_payload(payload)
 

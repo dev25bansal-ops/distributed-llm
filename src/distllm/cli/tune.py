@@ -20,7 +20,7 @@ from typing import Any
 from rich.console import Console
 from rich.table import Table
 
-from distllm.cli.http_client import auth_headers
+from distllm.cli.http_client import auth_headers, client_for, registered_model_ids_from_payload, require_registered_model
 
 # ---------------------------------------------------------------------------
 # Model geometry — read from the model's real config.json, never guessed
@@ -598,7 +598,24 @@ def run_tune_batch(
         errors = 0
 
         try:
-            with httpx.Client(timeout=120.0, headers=auth_headers()) as client:
+            with client_for(host, port, timeout=120.0) as client:
+                # Shared registry precheck. tune batch probes a served model,
+                # so an unregistered id must fail before spending minutes on
+                # probes that the server will evaluate under a different name.
+                try:
+                    registry_resp = client.get("/v1/models", timeout=10.0)
+                    available = (
+                        registered_model_ids_from_payload(registry_resp.json())
+                        if registry_resp.status_code == 200
+                        else None
+                    )
+                except Exception:
+                    available = None
+                if not require_registered_model(available, model):
+                    console.print(
+                        f"[red]Model '{model}' not found.[/red] Available: {available}"
+                    )
+                    raise SystemExit(1)
                 for _ in range(3):  # 3 samples per batch size
                     start = time.monotonic()
                     try:

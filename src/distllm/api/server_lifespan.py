@@ -178,8 +178,19 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     )
                     continue
 
-        signal.signal(signal.SIGHUP, _reload_config)
-        logger.info("SIGHUP handler registered for config hot-reload")
+        # signal.signal only works in the main thread. Lifespan runs there
+        # under uvicorn, but TestClient/embedding hosts run it elsewhere and
+        # the ValueError used to crash server startup outright (measured
+        # remotely: test_real_app_records_metrics_on_request). Skip hot-reload
+        # registration there instead of failing the app.
+        try:
+            signal.signal(signal.SIGHUP, _reload_config)
+            logger.info("SIGHUP handler registered for config hot-reload")
+        except (ValueError, OSError) as exc:
+            logger.warning(
+                "SIGHUP config hot-reload unavailable (%s) — not in main thread; "
+                "restart to apply config changes", exc,
+            )
 
         # Start background processor on the event loop
         asyncio.ensure_future(_process_reload_queue())

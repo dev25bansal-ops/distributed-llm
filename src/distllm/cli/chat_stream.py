@@ -32,7 +32,7 @@ from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
-from distllm.cli.http_client import auth_headers
+from distllm.cli.http_client import auth_headers, make_console
 
 # ---------------------------------------------------------------------------
 # prompt_toolkit -- optional dependency, graceful fallback
@@ -422,7 +422,7 @@ def run_chat_stream(
         A ``rich.console.Console`` instance. Created fresh if omitted.
     """
     if console is None:
-        console = Console()
+        console = make_console()
 
     api_base = f"http://{host}:{port}"
 

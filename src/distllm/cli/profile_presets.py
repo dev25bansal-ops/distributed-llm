@@ -16,7 +16,9 @@ from rich.table import Table
 
 
 profile_app = typer.Typer(help="Profile presets: list, show, apply")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def _preset_features(preset: dict[str, Any]) -> str:

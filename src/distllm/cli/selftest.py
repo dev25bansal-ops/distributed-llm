@@ -24,7 +24,9 @@ from dataclasses import dataclass
 from rich.console import Console
 from rich.table import Table
 
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
 

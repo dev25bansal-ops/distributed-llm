@@ -35,7 +35,9 @@ import typer
 from loguru import logger
 from rich.console import Console
 
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -245,4 +247,4 @@ def run_bench_live(model: str, port: int = 8765, interval: float = 1.0) -> None:
 
 if __name__ == "__main__":
     console.print("[yellow]Usage:[/yellow] distllm benchmark live --model <name>")
-    sys.exit(1)
+    sys.exit(1)

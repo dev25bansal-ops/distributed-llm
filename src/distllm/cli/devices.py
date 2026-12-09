@@ -22,6 +22,8 @@ import subprocess
 import sys
 from typing import Any
 
+from distllm.cli.http_client import format_bytes
+
 
 def _safe_run(cmd: list[str], timeout: float = 5.0) -> str:
     """Run *cmd*; return stdout (stripped) or empty string on any error.
@@ -367,14 +369,7 @@ def _topology_info() -> dict[str, Any]:
     return info
 
 
-def _format_bytes(n: int) -> str:
-    if n <= 0:
-        return "n/a"
-    gib = n / (1024 ** 3)
-    if gib >= 1:
-        return f"{gib:.1f} GiB"
-    mib = n / (1024 ** 2)
-    return f"{mib:.1f} MiB"
+_format_bytes = format_bytes
 
 
 def _format_pretty(obj: Any) -> Any:

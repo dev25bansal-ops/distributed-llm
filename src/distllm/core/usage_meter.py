@@ -553,8 +553,12 @@ class UsageMeter:
         period_end: float | None = None,
     ) -> dict[str, Any]:
         """Generate a billing invoice for a tenant's usage period."""
-        start = period_start or self._billing_period_start()
-        end = period_end or self._billing_period_end()
+        # NOTE: `period_start or ...` treats an explicit 0.0 ("all history")
+        # as unset and silently substitutes the current billing period,
+        # zeroing legacy invoices (measured: healed tenant total_requests=2
+        # but invoice total_requests=0). None means unset; 0.0 is a real bound.
+        start = period_start if period_start is not None else self._billing_period_start()
+        end = period_end if period_end is not None else self._billing_period_end()
 
         records = self._records_between(tenant_id, start, end)
 
@@ -590,8 +594,8 @@ class UsageMeter:
         period_end: float | None = None,
     ) -> dict[str, Any]:
         """Generate a detailed usage report with per-model breakdown."""
-        start = period_start or self._billing_period_start()
-        end = period_end or self._billing_period_end()
+        start = period_start if period_start is not None else self._billing_period_start()
+        end = period_end if period_end is not None else self._billing_period_end()
 
         records = self._records_between(tenant_id, start, end)
 

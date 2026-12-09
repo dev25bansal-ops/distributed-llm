@@ -319,7 +319,7 @@ def render_text(report: AuditReport) -> str:
         from rich.console import Console
         from rich.table import Table
 
-        console = Console()
+        console = make_console()
         table = Table(title=f"distllm audit — {report.overall}", show_lines=False)
         table.add_column("Check", style="cyan")
         table.add_column("Status")

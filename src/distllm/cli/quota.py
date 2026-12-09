@@ -17,7 +17,9 @@ from rich.table import Table
 from distllm.core.usage_meter import UsageMeter
 
 quota_app = typer.Typer(help="Usage quotas and billing")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def _get_meter() -> UsageMeter:

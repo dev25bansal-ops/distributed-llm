@@ -12,9 +12,9 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from distllm.cli.http_client import client_for
+from distllm.cli.http_client import client_for, make_console
 
-console = Console()
+console = make_console()
 
 
 def run_profile(

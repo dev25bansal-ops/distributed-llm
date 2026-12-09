@@ -109,7 +109,7 @@ class TestHelpOutput:
         assert result.exit_code == 0, f"{command} --help exited {result.exit_code}"
 
     def test_router_group_help_is_honest_about_missing_subcommands(self):
-        """router advertises no subcommands; its help must not promise any."""
+        """router's help must list its real subcommands (filled in ADD-01)."""
         import os
 
         old = os.environ.get("COLUMNS")
@@ -122,7 +122,13 @@ class TestHelpOutput:
             else:
                 os.environ["COLUMNS"] = old
         assert result.exit_code == 0
-        assert "not implemented" in result.output
+        # The group used to be empty and its help said so; ADD-01 wired
+        # show/test/rules/add-rule/rm-rule/stats to /v1/router/*, so help
+        # must now advertise them rather than claim "not implemented".
+        assert "not implemented" not in result.output
+        assert "show" in result.output
+        assert "test" in result.output
+        assert "rules" in result.output
 
 
 # ===========================================================================

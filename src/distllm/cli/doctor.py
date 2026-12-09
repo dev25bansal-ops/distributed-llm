@@ -43,6 +43,17 @@ from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
+from distllm.cli._doctor_probes import (
+    cuda_device_count,
+    free_disk_gb,
+    is_cpu_only_build,
+    mps_available,
+    port_is_listening,
+    torch_cuda_available,
+    total_gpu_memory_gb,
+    try_import_torch,
+)
+
 # ── GPU Diagnostics ──────────────────────────────────────────────────────
 
 def _check_cuda() -> list[dict[str, Any]]:
@@ -54,26 +65,24 @@ def _check_cuda() -> list[dict[str, Any]]:
     branch reports MPS instead.
     """
     results = []
-    try:
-        import torch
+    torch = try_import_torch()
+    if torch is None:
+        results.append({"check": "PyTorch", "status": "error", "value": "not installed"})
+    else:
         results.append({"check": "PyTorch version", "status": "ok", "value": torch.__version__})
 
-        cuda_available = torch.cuda.is_available()
+        cuda_available = torch_cuda_available(torch)
         # "CUDA available: False" is ambiguous and the single most confusing
         # failure for a new user: it reads the same whether the machine has no
         # GPU or PyTorch is the CPU-only wheel. pip installs the CPU wheel by
         # default from PyPI, so a machine with an A10 reports False. Name the
         # cause and the fix.
-        is_cpu_build = "+cpu" in torch.__version__
+        is_cpu_build = is_cpu_only_build(torch.__version__)
         if cuda_available:
             status, detail = "ok", "True"
         elif sys.platform == "darwin":
             # macOS: absence of CUDA is expected, not a defect.
-            mps_ok = (
-                hasattr(torch.backends, "mps")
-                and torch.backends.mps.is_available()
-            )
-            if mps_ok:
+            if mps_available(torch):
                 status, detail = "ok", "n/a on macOS — Metal (MPS) acceleration available"
             else:
                 status, detail = (
@@ -97,7 +106,7 @@ def _check_cuda() -> list[dict[str, Any]]:
             results.append({"check": "cuDNN version", "status": "ok", "value": str(torch.backends.cudnn.version()) if torch.backends.cudnn.is_available() else "not available"})
             results.append({"check": "cuDNN enabled", "status": "ok", "value": str(torch.backends.cudnn.enabled)})
 
-            for i in range(torch.cuda.device_count()):
+            for i in range(cuda_device_count(torch)):
                 props = torch.cuda.get_device_properties(i)
                 mem_gb = props.total_memory / 1e9
                 results.append({
@@ -128,9 +137,6 @@ def _check_cuda() -> list[dict[str, Any]]:
                     "status": "ok" if mem_free > 2 else "warn",
                     "value": f"Used: {mem_used:.1f} GB, Free: {mem_free:.1f} GB",
                 })
-
-    except ImportError:
-        results.append({"check": "PyTorch", "status": "error", "value": "not installed"})
 
     # nvidia-smi driver check. On macOS there is no NVIDIA driver to query —
     # a missing-nvidia-smi "warn" there is noise, so report it as skipped.
@@ -273,18 +279,12 @@ def _check_ports(ports: list[int] | None = None) -> list[dict[str, Any]]:
     if ports is None:
         ports = [50050, 50051, 50052, 50060, 8000, 8500]
     for port in ports:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(1)
-        try:
-            result = sock.connect_ex(("127.0.0.1", port))
-            status = "listening" if result == 0 else "free"
-            results.append({
-                "check": f"port {port}",
-                "status": "ok" if result == 0 else "info",
-                "value": status,
-            })
-        finally:
-            sock.close()
+        listening = port_is_listening(port, timeout=1.0)
+        results.append({
+            "check": f"port {port}",
+            "status": "ok" if listening else "info",
+            "value": "listening" if listening else "free",
+        })
     return results
 
 
@@ -312,60 +312,56 @@ def _check_model_compatibility(model_name: str) -> list[dict[str, Any]]:
         results.append({"check": "Model profile", "status": "ok", "value": f"{params}B params, {layers} layers, {hidden} hidden"})
 
         # Check GPU memory
-        try:
-            import torch
-            if torch.cuda.is_available():
-                total_gpu_mem = sum(
-                    torch.cuda.get_device_properties(i).total_memory / 1e9
-                    for i in range(torch.cuda.device_count())
-                )
-                fits = mem_gb < total_gpu_mem * 0.9
+        torch = try_import_torch()
+        if torch is None:
+            results.append({"check": "PyTorch", "status": "error", "value": "not installed"})
+        elif torch_cuda_available(torch):
+            total_gpu_mem = total_gpu_memory_gb(torch)
+            fits = mem_gb < total_gpu_mem * 0.9
+            results.append({
+                "check": "GPU memory fit",
+                "status": "ok" if fits else "error",
+                "value": f"Model needs ~{mem_gb:.0f}GB, available {total_gpu_mem:.0f}GB",
+            })
+
+            if not fits:
+                # Suggest quantization
+                int8_mem = mem_gb / 2
+                int4_mem = mem_gb / 4
                 results.append({
-                    "check": "GPU memory fit",
-                    "status": "ok" if fits else "error",
-                    "value": f"Model needs ~{mem_gb:.0f}GB, available {total_gpu_mem:.0f}GB",
+                    "check": "Quantization suggestion",
+                    "status": "info",
+                    "value": f"INT8: ~{int8_mem:.0f}GB, INT4: ~{int4_mem:.0f}GB",
                 })
 
-                if not fits:
-                    # Suggest quantization
-                    int8_mem = mem_gb / 2
-                    int4_mem = mem_gb / 4
-                    results.append({
-                        "check": "Quantization suggestion",
-                        "status": "info",
-                        "value": f"INT8: ~{int8_mem:.0f}GB, INT4: ~{int4_mem:.0f}GB",
-                    })
-
-                # Suggest partition strategy
-                num_gpus = torch.cuda.device_count()
-                if num_gpus > 1:
-                    layers_per_gpu = max(1, layers // num_gpus)
-                    results.append({
-                        "check": "Suggested partition",
-                        "status": "info",
-                        "value": f"{layers_per_gpu} layers/GPU across {num_gpus} GPUs (pipeline parallelism)",
-                    })
-                else:
-                    results.append({
-                        "check": "Suggested partition",
-                        "status": "info",
-                        "value": "Single GPU — no partitioning needed",
-                    })
+            # Suggest partition strategy
+            num_gpus = cuda_device_count(torch)
+            if num_gpus > 1:
+                layers_per_gpu = max(1, layers // num_gpus)
+                results.append({
+                    "check": "Suggested partition",
+                    "status": "info",
+                    "value": f"{layers_per_gpu} layers/GPU across {num_gpus} GPUs (pipeline parallelism)",
+                })
             else:
-                # macOS has no CUDA by design; a MacBook is not a broken GPU
-                # host. Say what is actually true there, and keep it out of
-                # the error count that makes `distllm system doctor` exit non-zero.
-                if sys.platform == "darwin":
-                    results.append({
-                        "check": "GPU memory",
-                        "status": "info",
-                        "value": "n/a on macOS — this model's sizing assumes CUDA; "
-                                 "Apple Silicon inference is CPU/Metal-bound",
-                    })
-                else:
-                    results.append({"check": "GPU memory", "status": "error", "value": "No CUDA GPU detected"})
-        except ImportError:
-            results.append({"check": "PyTorch", "status": "error", "value": "not installed"})
+                results.append({
+                    "check": "Suggested partition",
+                    "status": "info",
+                    "value": "Single GPU — no partitioning needed",
+                })
+        else:
+            # macOS has no CUDA by design; a MacBook is not a broken GPU
+            # host. Say what is actually true there, and keep it out of
+            # the error count that makes `distllm system doctor` exit non-zero.
+            if sys.platform == "darwin":
+                results.append({
+                    "check": "GPU memory",
+                    "status": "info",
+                    "value": "n/a on macOS — this model's sizing assumes CUDA; "
+                             "Apple Silicon inference is CPU/Metal-bound",
+                })
+            else:
+                results.append({"check": "GPU memory", "status": "error", "value": "No CUDA GPU detected"})
     else:
         results.append({
             "check": "Model profile",
@@ -414,8 +410,7 @@ def _check_disk() -> list[dict[str, Any]]:
     ]
     for d in cache_dirs:
         if os.path.exists(d):
-            usage = shutil.disk_usage(d)
-            free_gb = usage.free / 1e9
+            free_gb = free_disk_gb(d)
             results.append({
                 "check": f"disk {d}",
                 "status": "ok" if free_gb > 50 else "warn" if free_gb > 10 else "error",

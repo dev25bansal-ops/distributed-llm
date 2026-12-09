@@ -20,7 +20,9 @@ from distllm.core.webhook_manager import (
 )
 
 webhook_app = typer.Typer(help="Manage webhook endpoints")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 def _manager() -> WebhookManager:
