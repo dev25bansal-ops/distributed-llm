@@ -124,6 +124,10 @@ class BatchScheduler:
         # Iteration-level scheduling state
         self._enable_chunked_prefill = enable_chunked_prefill
         self._chunked_prefill: dict[str, ChunkedPrefillInfo] = {}
+        # E6 placement hook: unset by default (recommend_placement is then
+        # the identity). Set via set_placement_policy().
+        self._placement_policy: object | None = None
+        self._placement_topo: object | None = None
         self._budget = IterationBudget(
             max_prefill_tokens=max_prefill_tokens,
             max_total_tokens=self.max_tokens_per_batch,
@@ -207,6 +211,36 @@ class BatchScheduler:
     def set_cache_manager(self, cache_mgr) -> None:
         """Set the cache manager for radix tree prefix storage."""
         self._cache_mgr = cache_mgr
+
+    # -- E6 placement hook ---------------------------------------------------
+    #
+    # Thin delegation to distllm.core.placement: the scheduler does not own
+    # topology/carbon logic, it just asks for a ranking when the coordinator
+    # asks where work should go. Unset policy => identity (input order).
+
+    def set_placement_policy(self, policy, topo) -> None:
+        """Install a placement policy + topology for ``recommend_placement``.
+
+        Args:
+            policy: ``distllm.core.placement.PlacementPolicy``.
+            topo: ``distllm.core.placement.NodeTopology``.
+        """
+        self._placement_policy = policy
+        self._placement_topo = topo
+
+    def recommend_placement(self, node_ids: list[str]) -> list[str]:
+        """Return ``node_ids`` ranked by the installed placement policy.
+
+        Without a policy this is the identity (input order unchanged),
+        so existing callers are unaffected.
+        """
+        if self._placement_policy is None or self._placement_topo is None:
+            return list(node_ids)
+        from distllm.core.placement import select_placement
+
+        return select_placement(
+            list(node_ids), self._placement_topo, self._placement_policy
+        )
 
     # -- Advanced scheduling configuration ---------------------------------
 

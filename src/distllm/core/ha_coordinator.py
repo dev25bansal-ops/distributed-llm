@@ -38,6 +38,8 @@ from typing import Any
 
 from loguru import logger
 
+from distllm.cache.crdt import HybridLogicalClock, Timestamp
+
 
 def _default_heartbeat_transport(
     peer_id: str,
@@ -115,8 +117,11 @@ class RayFaultTolerance:
         self._current_term: int = 0
         self._voted_for: str | None = None
 
-        # State replication
+        # State replication — HLC-stamped so replicated writes order by hybrid
+        # logical time, not wall clock; merge is per-key LWW on the HLC stamp.
         self._replicated_state: dict[str, Any] = {}
+        self._replicated_ts: dict[str, Timestamp] = {}
+        self._hlc = HybridLogicalClock(coordinator_id)
         self._on_state_change: Callable[[dict], None] | None = None
         # Optional external quorum authority; see set_split_brain_detector().
         self._split_brain_detector: Any | None = None
@@ -281,6 +286,7 @@ class RayFaultTolerance:
                     )
                 return
             self._replicated_state[key] = value
+            self._replicated_ts[key] = self._hlc.tick()
 
     def get_replicated_state(self) -> dict[str, Any]:
         """Return the current replicated state."""
@@ -351,17 +357,58 @@ class RayFaultTolerance:
             # State is accepted only from the node this heartbeat establishes
             # as the leader (recorded above when its ID is lower at an
             # equal-or-higher term, or already on record), and never from a
-            # sender behind the current term.
-            if (
-                state
-                and self._state == CoordinatorState.FOLLOWER
-                and sender_id == self._leader_id
-                and term >= self._current_term
-            ):
-                self._replicated_state.update(state)
-                if self._on_state_change:
+            # sender behind the current term. HLC-wrapped entries converge
+            # by timestamp regardless of which leader proof applies (two
+            # former leaders exchanging snapshots must still converge), so
+            # wrapped entries are merged whenever this node is a follower.
+            if state and self._state == CoordinatorState.FOLLOWER and term >= self._current_term:
+                is_recognized_leader = sender_id == self._leader_id
+                applied: dict[str, Any] = {}
+                for key, raw in state.items():
+                    # HLC-wrapped entry: converge by stamp, not arrival. Two
+                    # wire shapes are supported: the transport shape
+                    # {"_hlc_value": v, "_hlc_ts": wire} and the snapshot
+                    # shape (value, wire) from direct heartbeat callers. A
+                    # 2-tuple only counts as a snapshot when its second
+                    # element is a valid HLC wire triple — plain replicated
+                    # values (e.g. ["llama", "mistral"]) must not be treated
+                    # as stamps.
+                    remote_ts: Timestamp | None = None
+                    value: Any = raw
+                    is_wrapped = False
+                    if isinstance(raw, dict) and "_hlc_value" in raw:
+                        value = raw["_hlc_value"]
+                        wire = raw.get("_hlc_ts")
+                        remote_ts = Timestamp.from_wire(wire) if wire is not None else None
+                        is_wrapped = True
+                    elif isinstance(raw, (list, tuple)) and len(raw) == 2:
+                        try:
+                            remote_ts = Timestamp.from_wire(raw[1])
+                        except Exception:
+                            remote_ts = None
+                        else:
+                            value = raw[0]
+                            is_wrapped = True
+                    if is_wrapped:
+                        # HLC-wrapped entry: converge by stamp, not arrival.
+                        if remote_ts is not None:
+                            self._hlc.observe(remote_ts)
+                        local_ts = self._replicated_ts.get(key)
+                        if remote_ts is None or local_ts is None or remote_ts > local_ts:
+                            self._replicated_state[key] = value
+                            if remote_ts is not None:
+                                self._replicated_ts[key] = remote_ts
+                            applied[key] = value
+                    else:
+                        if not is_recognized_leader:
+                            continue
+                        # Legacy plain payload (pre-HLC peer): apply as before.
+                        self._replicated_state[key] = raw
+                        self._replicated_ts.setdefault(key, self._hlc.tick())
+                        applied[key] = raw
+                if applied and self._on_state_change:
                     try:
-                        self._on_state_change(state)
+                        self._on_state_change(applied)
                     except Exception as e:
                         logger.warning(f"State change callback error: {e}")
 
@@ -446,7 +493,14 @@ class RayFaultTolerance:
                     # stale copies of cluster state around the ring, which any
                     # receiving standby would apply (see handle_heartbeat_request).
                     "state": (
-                        dict(self._replicated_state)
+                        {
+                            k: (
+                                {"_hlc_value": v, "_hlc_ts": self._replicated_ts[k].to_wire()}
+                                if k in self._replicated_ts
+                                else v
+                            )
+                            for k, v in self._replicated_state.items()
+                        }
                         if self._state == CoordinatorState.LEADER
                         else {}
                     ),

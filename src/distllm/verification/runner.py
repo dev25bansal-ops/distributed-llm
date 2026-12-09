@@ -328,10 +328,13 @@ class AccuracyVerifier:
                 dtype=self.dtype,
             )
             worker.load_model()
-            # Start gRPC server directly (without block via wait())
+            # Start gRPC server directly (without block via wait()).
+            # Loopback-only throwaway verification workers: explicit
+            # plaintext opt-out (C5 secure-by-default would fail closed
+            # without certs; the client below pairs with use_tls=False).
             from distllm.dist.node_service import NodeServer
             server = NodeServer(worker, port=port, max_workers=1)
-            server.start()
+            server.start(use_tls=False)
             workers.append(worker)
             servers.append(server)
 
@@ -438,6 +441,9 @@ class AccuracyVerifier:
                 for i, worker in enumerate(workers):
                     client = create_node_client(
                         "localhost", worker.port, timeout_s=10.0,
+                        # Pairs with the loopback server started with
+                        # use_tls=False above (C5 opt-out).
+                        use_tls=False,
                     )
                     try:
                         is_last = (i == len(workers) - 1)

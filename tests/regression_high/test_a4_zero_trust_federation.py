@@ -81,7 +81,7 @@ def test_static_cluster_key_not_default_auth():
     # Extract the federation_heart_beat body region and confirm the legacy key
     # use is gated.
     m = re.search(
-        r"async def federation_heart_beat.*?"
+        r"async def federation_heartbeat.*?"
         r"(svid_pem = request\.headers\.get\(\"X-SVID-PEM\".*?)"
         r"return \{\"status\": \"ok\"\}",
         srv,

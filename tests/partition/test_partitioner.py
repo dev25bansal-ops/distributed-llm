@@ -46,6 +46,7 @@ class TestPartitionerPrePartition:
 class TestPartitionerPartition:
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(1))
+    @pytest.mark.asyncio
     async def test_single_node(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         sol = await p.partition(
@@ -58,6 +59,7 @@ class TestPartitionerPartition:
 
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(2))
+    @pytest.mark.asyncio
     async def test_two_nodes(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         sol = await p.partition(
@@ -71,6 +73,7 @@ class TestPartitionerPartition:
 
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(1))
+    @pytest.mark.asyncio
     async def test_summaries_after(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         await p.partition(
@@ -83,6 +86,7 @@ class TestPartitionerPartition:
 
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(1))
+    @pytest.mark.asyncio
     async def test_baselines_after(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         await p.partition(
@@ -95,6 +99,7 @@ class TestPartitionerPartition:
 
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(1))
+    @pytest.mark.asyncio
     async def test_summary_after(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         await p.partition(model_name="test", num_layers=4, hidden_size=1024)
@@ -105,6 +110,7 @@ class TestPartitionerPartition:
 class TestPartitionerCache:
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(1))
+    @pytest.mark.asyncio
     async def test_cache_hit(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         sol1 = await p.partition(model_name="test", num_layers=4, hidden_size=1024)
@@ -114,6 +120,7 @@ class TestPartitionerCache:
 
     @patch.object(GPUProfiler, "_device_count", return_value=0)
     @patch.object(TopologyProber, "probe", return_value=TopologyProber.make_fallback_topology(1))
+    @pytest.mark.asyncio
     async def test_cache_miss_on_config_change(self, mock_probe, mock_count):
         p = HardwareAwarePartitioner()
         await p.partition(model_name="test", num_layers=4, hidden_size=1024)

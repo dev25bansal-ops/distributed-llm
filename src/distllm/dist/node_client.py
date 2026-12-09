@@ -199,7 +199,7 @@ class AsyncNodeClient:
 
 
 def create_node_client(host: str, port: int,
-                       use_tls: bool = False,
+                       use_tls: bool = True,
                        ca_cert: str | None = None,
                        timeout_s: float = 5.0,
                        cluster_key: str | None = None) -> NodeClient:
@@ -270,7 +270,7 @@ def create_node_client(host: str, port: int,
 
 
 async def create_async_node_client(host: str, port: int,
-                                     use_tls: bool = False,
+                                     use_tls: bool = True,
                                      ca_cert: str | None = None,
                                      timeout_s: float = 5.0,
                                      cluster_key: str | None = None) -> AsyncNodeClient:

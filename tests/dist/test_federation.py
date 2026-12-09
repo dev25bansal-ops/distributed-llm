@@ -302,20 +302,28 @@ class TestPeerCircuitBreaker:
 class TestFederationCoordinatorConstruction:
     """Construction, basic properties, and pure-method paths."""
 
-    def test_minimal_construction(self) -> None:
+    def test_minimal_construction(self, monkeypatch) -> None:
         cfg = FederationConfig()
         coord = FederationCoordinator(cfg, "test-cluster", "127.0.0.1", 8080)
         assert coord._local_cluster_id == "test-cluster"
-        assert coord._scheme() == "http"
+        # Secure-by-default (C5): TLS on unless explicitly opted out.
+        assert coord._use_tls is True
+        assert coord._scheme() == "https"
         assert coord.config is cfg
 
-    def test_construction_with_none_coordinator(self) -> None:
+    def test_construction_with_none_coordinator(self, monkeypatch) -> None:
         cfg = FederationConfig()
         coord = FederationCoordinator(cfg, "c1", "localhost", 9090, coordinator_ref=None)
         assert coord._coordinator is None
-        assert coord._use_tls is False
+        # C5: secure-by-default even without a coordinator ref; opt out via env.
+        assert coord._use_tls is True
+        monkeypatch.setenv("DISTLLM_TLS_ENABLED", "0")
+        coord2 = FederationCoordinator(cfg, "c1", "localhost", 9090, coordinator_ref=None)
+        assert coord2._use_tls is False
 
-    def test_scheme_http_by_default(self) -> None:
+    def test_scheme_http_by_default(self, monkeypatch) -> None:
+        # Plaintext only on explicit opt-out (C5).
+        monkeypatch.setenv("DISTLLM_TLS_ENABLED", "0")
         coord = FederationCoordinator(FederationConfig(), "x", "h", 1)
         assert coord._scheme() == "http"
 
@@ -450,7 +458,9 @@ class TestFederationCoordinatorAuthAndTLS:
         # No env vars set => empty dict
         assert headers == {}
 
-    def test_require_tls_raises_without_tls(self) -> None:
+    def test_require_tls_raises_without_tls(self, monkeypatch) -> None:
+        # Only an explicit opt-out leaves federation without TLS (C5).
+        monkeypatch.setenv("DISTLLM_TLS_ENABLED", "0")
         coord = FederationCoordinator(FederationConfig(), "c", "h", 1)
         with pytest.raises(RuntimeError, match="TLS is required"):
             coord._require_tls()

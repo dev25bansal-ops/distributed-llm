@@ -66,7 +66,7 @@ class TestChannelReconnectionAfterTransientFailure:
                 mock_ready.return_value = mock_future
 
                 # Act
-                client = create_node_client("localhost", 50051, timeout_s=2.0)
+                client = create_node_client("localhost", 50051, use_tls=False, timeout_s=2.0)
 
                 # Assert
                 assert isinstance(client, NodeClient)
@@ -86,7 +86,7 @@ class TestChannelReconnectionAfterTransientFailure:
 
                 # Act / Assert
                 with pytest.raises(grpc.FutureTimeoutError):
-                    create_node_client("unreachable", 50051, timeout_s=0.1)
+                    create_node_client("unreachable", 50051, use_tls=False, timeout_s=0.1)
 
     def test_reconnect_after_transient_error_reuses_pool(self):
         """After a transient failure, a second call should create a fresh
@@ -109,10 +109,10 @@ class TestChannelReconnectionAfterTransientFailure:
 
                 # Act: first call fails
                 with pytest.raises(grpc.RpcError):
-                    create_node_client("localhost", 50051, timeout_s=1.0)
+                    create_node_client("localhost", 50051, use_tls=False, timeout_s=1.0)
 
                 # Second call succeeds
-                client = create_node_client("localhost", 50051, timeout_s=1.0)
+                client = create_node_client("localhost", 50051, use_tls=False, timeout_s=1.0)
 
                 # Assert
                 assert client.channel is mock_channel_good
@@ -129,7 +129,7 @@ class TestChannelReconnectionAfterTransientFailure:
                 mock_ready.return_value = mock_future
 
                 # Act
-                client = create_node_client("localhost", 50051, timeout_s=1.0)
+                client = create_node_client("localhost", 50051, use_tls=False, timeout_s=1.0)
 
                 # Assert
                 assert client.stub is not None
@@ -159,8 +159,8 @@ class TestDNSResolutionChanges:
                 mock_ready.return_value = mock_future
 
                 # Act
-                client_a = create_node_client("host-a", 50051, timeout_s=1.0)
-                client_b = create_node_client("host-b", 50051, timeout_s=1.0)
+                client_a = create_node_client("host-a", 50051, use_tls=False, timeout_s=1.0)
+                client_b = create_node_client("host-b", 50051, use_tls=False, timeout_s=1.0)
 
                 # Assert: different channels, different stubs
                 assert client_a.channel is not client_b.channel
@@ -181,8 +181,8 @@ class TestDNSResolutionChanges:
                 mock_ready.return_value = mock_future
 
                 # Act
-                client1 = create_node_client("localhost", 50051, timeout_s=1.0)
-                client2 = create_node_client("localhost", 50051, timeout_s=1.0)
+                client1 = create_node_client("localhost", 50051, use_tls=False, timeout_s=1.0)
+                client2 = create_node_client("localhost", 50051, use_tls=False, timeout_s=1.0)
 
                 # Assert: same underlying channel object
                 assert client1.channel is client2.channel
@@ -233,7 +233,7 @@ class TestConnectionPoolBehaviorUnderFailures:
                 mock_ready.return_value = mock_future
 
                 # Act
-                clients = [create_node_client("localhost", 50051) for _ in range(3)]
+                clients = [create_node_client("localhost", 50051, use_tls=False) for _ in range(3)]
 
                 # Assert
                 count = channel_pool.ref_count("localhost:50051")
@@ -252,8 +252,8 @@ class TestConnectionPoolBehaviorUnderFailures:
                 mock_future.result.return_value = None
                 mock_ready.return_value = mock_future
 
-                c1 = create_node_client("localhost", 50051)
-                c2 = create_node_client("localhost", 50051)
+                c1 = create_node_client("localhost", 50051, use_tls=False)
+                c2 = create_node_client("localhost", 50051, use_tls=False)
 
                 # Act: close first — refcount drops to 1
                 c1.close()
@@ -274,7 +274,7 @@ class TestConnectionPoolBehaviorUnderFailures:
                 mock_future.result.return_value = None
                 mock_ready.return_value = mock_future
 
-                client = create_node_client("localhost", 50051)
+                client = create_node_client("localhost", 50051, use_tls=False)
 
                 # Act
                 client.close()
@@ -295,7 +295,7 @@ class TestConnectionPoolBehaviorUnderFailures:
                 mock_future.result.return_value = None
                 mock_ready.return_value = mock_future
 
-                client = create_node_client("localhost", 50051)
+                client = create_node_client("localhost", 50051, use_tls=False)
 
                 # Manually clear the pool to simulate external cleanup
                 channel_pool.clear()
@@ -318,7 +318,7 @@ class TestConnectionPoolBehaviorUnderFailures:
                     mock_future.result.return_value = None
                     mock_ready.return_value = mock_future
                     barrier.wait(timeout=2.0)
-                    client = create_node_client("localhost", 50051)
+                    client = create_node_client("localhost", 50051, use_tls=False)
                     results.append(client)
 
         # Act
@@ -347,7 +347,7 @@ class TestConnectionPoolBehaviorUnderFailures:
                 mock_future.result.return_value = None
                 mock_ready.return_value = mock_future
 
-                clients = [create_node_client("localhost", 50051) for _ in range(10)]
+                clients = [create_node_client("localhost", 50051, use_tls=False) for _ in range(10)]
 
         # Act: close all concurrently
         barrier = threading.Barrier(10)
@@ -385,7 +385,7 @@ class TestTimeoutHandling:
 
                 # Act / Assert
                 with pytest.raises(grpc.FutureTimeoutError):
-                    create_node_client("slow-host", 50051, timeout_s=0.001)
+                    create_node_client("slow-host", 50051, use_tls=False, timeout_s=0.001)
 
     def test_zero_timeout_fails_immediately(self):
         """Timeout of 0 should fail without waiting."""
@@ -399,7 +399,7 @@ class TestTimeoutHandling:
 
                 # Act / Assert
                 with pytest.raises(grpc.FutureTimeoutError):
-                    create_node_client("fast-fail", 50051, timeout_s=0.0)
+                    create_node_client("fast-fail", 50051, use_tls=False, timeout_s=0.0)
 
     def test_timeout_does_not_add_to_pool(self):
         """A timed-out connection must NOT create a pool entry."""
@@ -413,7 +413,7 @@ class TestTimeoutHandling:
 
                 # Act
                 with pytest.raises(grpc.FutureTimeoutError):
-                    create_node_client("timeout-host", 50051, timeout_s=0.01)
+                    create_node_client("timeout-host", 50051, use_tls=False, timeout_s=0.01)
 
                 # Assert
                 assert "timeout-host:50051" not in channel_pool
@@ -449,7 +449,7 @@ class TestTimeoutHandling:
         with patch("distllm.dist.node_client.grpc.aio.insecure_channel", return_value=mock_channel):
             # Act / Assert
             with pytest.raises(grpc.FutureTimeoutError):
-                await create_async_node_client("async-timeout", 50051, timeout_s=0.01)
+                await create_async_node_client("async-timeout", 50051, use_tls=False, timeout_s=0.01)
 
     @pytest.mark.asyncio
     async def test_async_client_success(self):
@@ -465,7 +465,7 @@ class TestTimeoutHandling:
 
         with patch("distllm.dist.node_client.grpc.aio.insecure_channel", return_value=mock_channel):
             # Act
-            client = await create_async_node_client("async-ok", 50051, timeout_s=1.0)
+            client = await create_async_node_client("async-ok", 50051, use_tls=False, timeout_s=1.0)
 
             # Assert
             assert isinstance(client, AsyncNodeClient)

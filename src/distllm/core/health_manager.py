@@ -289,6 +289,12 @@ class HealthManager:
                 host, int(port),
                 timeout_s=self._health_check_timeout_s,
                 cluster_key=getattr(self, "_cluster_key", None),
+                # Pipeline peers frequently run plaintext gRPC inside the
+                # cluster; secure-by-default would make every probe fail.
+                # Callers that know the peer is TLS can pass it via the
+                # node record's tls flag if ever needed — default here is the
+                # deliberate intra-cluster opt-out (C5).
+                use_tls=getattr(node, "tls", False),
             )
         except Exception as exc:
             # Unreachable right now (worker still loading, or dead). Mark

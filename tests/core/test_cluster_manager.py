@@ -26,6 +26,13 @@ bootstrap_fake_packages()
 
 _cluster_mod = load_module("distllm/core/cluster_manager.py")
 ClusterManager = _cluster_mod.ClusterManager
+# The module object is cached in sys.modules by load_module(), so the stub
+# install below (_cluster_mod.NodeRegistrar = _StubNodeRegistrar) mutates the
+# SHARED module — every ClusterManager built by later-collected tests (chaos,
+# integration, ...) then silently gets the recording stub, whose
+# manual_register never writes to the pipeline. Save the real class here and
+# restore it when this module's tests finish (see _restore_real_registrar).
+_real_node_registrar = _cluster_mod.NodeRegistrar
 
 
 # ===================================================================
@@ -130,9 +137,42 @@ class _StubNodeRegistrar:
         return results
 
 
-# Replace NodeRegistrar in the loaded module so ClusterManager.__init__
-# constructs our stub instead of the real one (which would trigger HF).
-_cluster_mod.NodeRegistrar = _StubNodeRegistrar
+# NOTE: the stub registrar is installed per-test by
+# _stub_registrar_for_this_module below — NOT at import time.  An import-time
+# `_cluster_mod.NodeRegistrar = _StubNodeRegistrar` mutates the sys.modules-
+# cached module for the whole session and silently breaks every other suite
+# that builds a real ClusterManager (chaos/integration coordinators got the
+# recording stub and coord.nodes stayed empty).
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _restore_real_registrar():
+    """Restore the real NodeRegistrar at session end; re-stub before each test
+    in this module.
+
+    load_module() caches the cluster_manager module in sys.modules, so the
+    stub assignment above is visible to every other test module in the
+    session.  A module-scoped restore is not enough: in a full-suite run,
+    collection imports this module before ANY test executes, so the stub is
+    already installed when earlier-collected suites (chaos, integration)
+    build coordinators — their ClusterManagers then hold the recording stub
+    and coord.nodes stays empty (KeyError: 'n0').  This session fixture
+    re-installs the stub only around this module's own tests (matched by
+    nodeid) and restores the real registrar at session teardown.
+    """
+    yield
+    _cluster_mod.NodeRegistrar = _real_node_registrar
+
+
+@pytest.fixture(autouse=True)
+def _stub_registrar_for_this_module(request):
+    """Install the stub registrar only for this module's own tests."""
+    if request.module is not None and request.module.__name__ == __name__:
+        _cluster_mod.NodeRegistrar = _StubNodeRegistrar
+        yield
+        _cluster_mod.NodeRegistrar = _real_node_registrar
+    else:
+        yield
 
 
 # ===================================================================

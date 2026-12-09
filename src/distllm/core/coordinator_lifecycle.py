@@ -157,13 +157,15 @@ class RequestTracker:
         """Reset all state, unblocking waiters with a cancellation result.
 
         Each registered request gets a "[Error: Request cancelled]" result
-        and a SET event which the waiter consumes via wait_for_result
-        (that call also reclaims the entry).
+        and its event is set and cleared so pending_count drops to 0
+        immediately; waiters still retrieve the cancellation result via
+        wait_for_result (both already-blocked and post-clear callers).
         """
         with self._lock:
-            for rid in list(self._events.keys()):
+            for rid, ev in list(self._events.items()):
                 self._results.setdefault(rid, "[Error: Request cancelled]")
-                self._events[rid].set()
+                ev.set()
+            self._events.clear()
             self._logprobs.clear()
             self._errors.clear()
             self._shutting_down = False

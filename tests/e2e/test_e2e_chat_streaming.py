@@ -7,13 +7,14 @@ Verifies the full streaming path:
 4. SSE event-stream is returned
 """
 
+import os
+
 import pytest
 import torch
 from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
-from fastapi import Request
 
-import distllm.api.server as server_module
+import distllm.api.api_state as api_state_module
 from distllm.api.server import app
 
 
@@ -28,7 +29,11 @@ def e2e_coordinator():
     coord.metrics_exporter = None
     coord._vlm_pipeline = None
     coord._spec_decoder = None
+    coord.adapter_manager = None
+    coord.model_info = None
     coord._shutting_down = False
+    coord._model_router = MagicMock()
+    coord._model_router.resolve.return_value = "distributed-llm"
 
     def encode_fn(text, **kwargs):
         tokens = list(range(1, len(text.split()) + 1))
@@ -61,19 +66,26 @@ def e2e_coordinator():
 
 
 @pytest.fixture(autouse=True)
-def _disable_auth(monkeypatch):
-    monkeypatch.setenv("DISABLE_AUTH", "1")
-    monkeypatch.setenv("DISTLLM_DEV_MODE", "1")
-    monkeypatch.delenv("API_KEY", raising=False)
+def _auth_env(monkeypatch):
+    from distllm.core.api_key_store import reset_api_key_store
+    monkeypatch.delenv("API_KEY_WAS_SET", raising=False)
+    monkeypatch.delenv("API_KEYS", raising=False)
+    monkeypatch.setenv("API_KEY", "test-e2e-api-key")
+    reset_api_key_store()
+    yield
+    reset_api_key_store()
 
 
 @pytest.fixture
 def client(e2e_coordinator):
-    original = server_module.coordinator
-    server_module.coordinator = e2e_coordinator
-    c = TestClient(app)
+    original = api_state_module._state.coordinator
+    api_state_module._state.coordinator = e2e_coordinator
+    c = TestClient(
+        app,
+        headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-e2e-api-key')}"},
+    )
     yield c
-    server_module.coordinator = original
+    api_state_module._state.coordinator = original
 
 
 class TestE2EStreaming:

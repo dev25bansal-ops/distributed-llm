@@ -81,7 +81,14 @@ class _LowPriorityBackend(BackendAdapter):
 
 
 class _UnhealthyBackend(BackendAdapter):
-    """Claims to be available, but its health probe fails closed."""
+    """Claims to be available, but its class-level health probe fails.
+
+    Ill-health is expressed via ``probe_health`` (the class-level probe
+    ``_check_health`` consults, C11) — NOT instance ``health_check``,
+    which requires a live connection and is deliberately not consulted
+    during selection (import-available NIM/Triton must not be dropped
+    merely for being unconnected).
+    """
 
     def load_model(self):
         pass
@@ -105,7 +112,8 @@ class _UnhealthyBackend(BackendAdapter):
     def priority_for(cls, device_type):
         return 10 if device_type == "cuda" else 0
 
-    def health_check(self):  # noqa: D401 - deliberately unhealthy
+    @classmethod
+    def probe_health(cls):  # noqa: D401 - deliberately unhealthy
         return False
 
 
@@ -140,8 +148,15 @@ class _LoadedBackend(BackendAdapter):
 
 @pytest.fixture
 def reg():
-    """Register a fixed set of cuda-capable dummy backends, then reset."""
+    """Register a fixed set of cuda-capable dummy backends, then reset.
+
+    The registry is a process-global singleton with auto-discovered real
+    backends (Triton prio 12, Nim prio 11) that would outrank these
+    dummies, so reset FIRST to get the isolated registry this fixture
+    promises, and reset again in teardown.
+    """
     r = BackendRegistry()
+    r.reset()
     r.register(_HighPriorityBackend, name="high", force=True)
     r.register(_LowPriorityBackend, name="low", force=True)
     r.register(_UnhealthyBackend, name="unhealthy", force=True)

@@ -146,7 +146,7 @@ class TestGPUMemoryPressure:
     def test_oom_handling(self):
         """Verify graceful handling of GPU OOM."""
         device = torch.device("cuda:0")
-        total_mem = torch.cuda.get_device_properties(0).total_mem
+        total_mem = torch.cuda.get_device_properties(0).total_memory
 
         # Try to allocate more than available (should raise)
         with pytest.raises((torch.cuda.OutOfMemoryError, RuntimeError)):

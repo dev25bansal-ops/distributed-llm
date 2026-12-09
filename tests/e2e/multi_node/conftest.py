@@ -17,9 +17,8 @@ from pathlib import Path
 import pytest
 import torch
 
-# Bypass API key auth for development tests.
-os.environ.pop("API_KEY", None)  # middleware generates a random key
-os.environ["DISABLE_AUTH"] = "1"
+# Pin a deterministic API key for multi-node E2E requests (DISABLE_AUTH is refused).
+os.environ.setdefault("API_KEY", "test-e2e-api-key")
 os.environ["DISTLLM_DEV_MODE"] = "1"
 
 TINYSTORIES = "roneneldan/TinyStories-1M"
@@ -47,10 +46,20 @@ class LocalCluster:
         """Load the model and create the coordinator."""
         from distllm.core.coordinator import Coordinator
 
+        # CoordinatorConfig.port requires >= 1 (a real gRPC port). This
+        # harness never binds it (in-process coordinator), so allocate a
+        # currently-free port instead of the old port=0 sentinel, which
+        # the stricter validation now rejects.
+        import socket
+
+        with socket.socket() as _s:
+            _s.bind(("127.0.0.1", 0))
+            free_port = _s.getsockname()[1]
+
         self.coordinator = Coordinator(
             model_name=self.model_name,
             dtype="float32",
-            port=0,  # dummy port, won't start gRPC server
+            port=free_port,
         )
         self.coordinator.load_local_model()
         # Override the tokenizer decode for consistent test output
@@ -74,18 +83,30 @@ class LocalCluster:
 
         ``restore_coordinator()`` should be called after the test.
         """
-        import distllm.api.server as server_module
-        self._saved = server_module.coordinator
-        server_module.coordinator = self.coordinator
+        # The live coordinator lives on api_state._state; server-module
+        # globals no longer exist, so patching them was a silent no-op that
+        # then raised AttributeError (measured remotely).
+        import distllm.api.api_state as api_state_module
+        from distllm.core.api_key_store import reset_api_key_store
+        self._saved = api_state_module._state.coordinator
+        api_state_module._state.coordinator = self.coordinator
+        os.environ.setdefault("API_KEY", "test-e2e-api-key")
+        reset_api_key_store()
         from fastapi.testclient import TestClient
         from distllm.api.server import app
-        return TestClient(app, raise_server_exceptions=False)
+        return TestClient(
+            app,
+            raise_server_exceptions=False,
+            headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-e2e-api-key')}"},
+        )
 
     def restore_coordinator(self):
-        import distllm.api.server as server_module
+        import distllm.api.api_state as api_state_module
+        from distllm.core.api_key_store import reset_api_key_store
         if self._saved is not None:
-            server_module.coordinator = self._saved
+            api_state_module._state.coordinator = self._saved
             self._saved = None
+        reset_api_key_store()
 
 
 # ------------------------------------------------------------------

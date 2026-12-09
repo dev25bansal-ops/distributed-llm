@@ -26,17 +26,30 @@ def test_safe_urlopen_blocks_private_by_default():
 
 
 def test_federation_allows_private_opt_in():
+    """Env contract (shared by cross_cluster and p2p discovery):
+    unset -> LAN allowed (existing deployments); =0 -> public-only; =1 -> allowed.
+    """
     from distllm.dist import cross_cluster
     from distllm.dist.p2p import discovery
 
+    for mod in (cross_cluster, discovery):
+        assert callable(mod._federation_allow_private)
+
     os.environ.pop("DISTLLM_FEDERATION_ALLOW_PRIVATE", None)
-    assert cross_cluster._federation_allows_private() is False
-    assert discovery._federation_allows_private() is False
+    assert cross_cluster._federation_allow_private() is True
+    assert discovery._federation_allow_private() is True
+
+    os.environ["DISTLLM_FEDERATION_ALLOW_PRIVATE"] = "0"
+    try:
+        assert cross_cluster._federation_allow_private() is False
+        assert discovery._federation_allow_private() is False
+    finally:
+        os.environ.pop("DISTLLM_FEDERATION_ALLOW_PRIVATE", None)
 
     os.environ["DISTLLM_FEDERATION_ALLOW_PRIVATE"] = "1"
     try:
-        assert cross_cluster._federation_allows_private() is True
-        assert discovery._federation_allows_private() is True
+        assert cross_cluster._federation_allow_private() is True
+        assert discovery._federation_allow_private() is True
     finally:
         os.environ.pop("DISTLLM_FEDERATION_ALLOW_PRIVATE", None)
 
@@ -48,5 +61,5 @@ def test_cross_cluster_no_longer_passes_allow_private_true():
     text2 = (src / "src/distllm/dist/p2p/discovery.py").read_text()
     assert "allow_private_hosts=True" not in text
     assert "allow_private_hosts=True" not in text2
-    assert "_federation_allows_private()" in text
-    assert "_federation_allows_private()" in text2
+    assert "_federation_allow_private()" in text
+    assert "_federation_allow_private()" in text2

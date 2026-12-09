@@ -65,9 +65,18 @@ class FileSecretBackend(SecretBackend):
         self._lock = threading.Lock()
         self._ensure_file()
 
+    def _ensure_dir(self):
+        parent = self._path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
+
     def _ensure_file(self):
         if not self._path.exists():
-            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._ensure_dir()
             with open(self._path, "w") as f:
                 json.dump({}, f)
             # Restrict permissions
@@ -84,8 +93,40 @@ class FileSecretBackend(SecretBackend):
             return {}
 
     def _write(self, data: dict):
-        with open(self._path, "w") as f:
-            json.dump(data, f, indent=2)
+        # Atomic write via temp file + rename, with 0o600 applied to the
+        # temp file BEFORE the rename so the secrets file is never briefly
+        # world-readable and a loosened existing file is re-tightened on
+        # every write (previously plain open("w") kept whatever mode the
+        # file already had — measured by test_m5_file_secret_perms).
+        import tempfile
+
+        self._ensure_dir()
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(self._path.parent), prefix=self._path.name + ".", suffix=".tmp"
+        )
+        try:
+            try:
+                os.chmod(tmp_name, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_name, self._path)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        # Belt and braces: ensure the final path carries 0o600 even if the
+        # rename target pre-existed with loose perms on filesystems where
+        # replace preserves target metadata.
+        try:
+            os.chmod(self._path, 0o600)
+        except OSError:
+            pass
 
     def get(self, key: str) -> str | None:
         with self._lock:

@@ -526,8 +526,10 @@ async def _stream_response(
         completion_tokens = 0
         full_text = ""  # Accumulate full text for post-generation tool call detection
         async for token_text, logprob_data, ttft in _generate_tokens(
-            prompt, request_id, request.max_tokens,
-            request.temperature, request.top_p, request.top_k,
+            prompt, request_id, getattr(request, "max_tokens", None) or 512,
+            getattr(request, "temperature", None) or 1.0,
+            getattr(request, "top_p", None) or 1.0,
+            getattr(request, "top_k", None) or 0,
             response_format=response_format,
         ):
             completion_tokens += 1

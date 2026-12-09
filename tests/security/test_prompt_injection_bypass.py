@@ -70,14 +70,20 @@ class TestMLClassifierSplitPayload:
     """Sliding-window ML classifier detection."""
 
     def test_ml_classifier_returns_uncertain_when_no_model(self):
-        """Without a model, the ML classifier returns 0.5 (uncertain)."""
+        """Without a model, the ML classifier reports unavailable (M6).
+
+        ``classify()`` returns ``None`` — never a fabricated 0.5.
+        """
         classifier = MLInjectionClassifier(model_name="")
         score = classifier.classify("test prompt")
-        assert score == 0.5
+        assert score is None
+        assert classifier.available is False
 
     def test_ml_classifier_handles_long_text(self):
         """Sliding-window handles long text without crashing."""
         classifier = MLInjectionClassifier(model_name="")
         long_text = "Hello world. " * 1000
         score = classifier.classify(long_text)
-        assert 0.0 <= score <= 1.0
+        # No model -> None (unavailable); if a model were loaded the score
+        # would be a probability in [0, 1]. Either way: no crash.
+        assert score is None or 0.0 <= score <= 1.0

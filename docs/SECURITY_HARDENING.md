@@ -394,6 +394,10 @@ The `/v1/debug/*` routes provide debugging/replay capabilities. They are **not m
 
 ## Compliance
 
+> Evidence scaffolding lives in [`compliance/`](../compliance/README.md)
+> (SOC 2 mapping, GDPR and export-control evidence). This is evidence
+> gathering only — **not a certification**.
+
 ### GDPR
 
 - Enable data residency: `DISTLLM_DATA_RESIDENCY=eu`

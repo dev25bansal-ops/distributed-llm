@@ -548,26 +548,24 @@ class NodeServer:
     MAX_HIDDEN_DIM = 16384  # Sanity cap on hidden state dimensions
     MAX_BATCH_SIZE = 1024   # Sanity cap on batch dimension
 
-    def start(self, use_tls: bool | None = None,
+    def start(self, use_tls: bool | None = True,
               cert_file: str | None = None,
               key_file: str | None = None,
               ca_cert: str | None = None) -> None:
         """Start the gRPC server.
 
-        TLS is opt-in:
-          * If ``use_tls=True`` is passed explicitly, TLS is enabled.
-          * Otherwise, the ``DISTLLM_TLS_ENABLED`` environment variable is
-            consulted (``1``, ``true``, ``yes``, ``on`` enable TLS).
-          * Otherwise TLS is disabled (the existing insecure default).
+        TLS is secure-by-default (C5):
+          * The default is ``use_tls=True``; plaintext requires an explicit
+            ``use_tls=False`` (or ``DISTLLM_TLS_ENABLED=0``) opt-out.
+          * When ``use_tls`` is ``None``, ``DISTLLM_TLS_ENABLED`` is
+            consulted at call time (``0``/``false``/``no``/``off`` disable;
+            anything else enables).
 
         When TLS is requested, ``cert_file`` and ``key_file`` must point to
         PEM-encoded material on disk; ``ca_cert`` is optional and used for
         mTLS client verification.  Requesting TLS without cert material is
         a hard error (fail closed) — the server refuses to start rather
-        than downgrade to plaintext.  The no-TLS default is retained for
-        cluster deployments that terminate TLS at a load balancer or rely
-        on the cluster key; operators on untrusted networks flip
-        ``DISTLLM_TLS_ENABLED=1``.
+        than downgrade to plaintext.
         """
         _require_grpc()
         if not _TORCH_AVAILABLE:
@@ -579,11 +577,11 @@ class NodeServer:
 
         if use_tls is None:
             # Read at call time so test fixtures and operator overrides
-            # both see the current value.  Falsy values are not errors —
-            # we treat anything truthy that isn't the literal "0"/"false"
-            # set as "off" (fail-closed).
+            # both see the current value. Secure-by-default: TLS unless
+            # DISTLLM_TLS_ENABLED explicitly opts out ("0"/"false"/"no"/"off");
+            # unset or unrecognized values enable TLS (fail closed).
             env_val = os.environ.get("DISTLLM_TLS_ENABLED", "").strip().lower()
-            use_tls = env_val in ("1", "true", "yes", "on")
+            use_tls = env_val not in ("0", "false", "no", "off")
 
         self._server = grpc.server(
             futures.ThreadPoolExecutor(max_workers=self._max_workers),

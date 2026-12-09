@@ -17,11 +17,15 @@ Usage::
 
 from __future__ import annotations
 
+import abc
 import importlib
 import inspect
 import json
+import os
+import shutil
 import threading
 import time
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -29,6 +33,97 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+
+class PluginDistributionBackend(abc.ABC):
+    """Pluggable plugin-artifact distribution backend (M16).
+
+    A backend knows how to *fetch* a plugin artifact by identifier and how to
+    *publish* one. The default backend is :class:`LocalBackend` (filesystem
+    paths); :class:`IpfsBackend` provides content-addressed P2P distribution
+    for sovereign/air-gapped deployments.
+    """
+
+    name: str = "abstract"
+
+    @abc.abstractmethod
+    def fetch(self, identifier: str) -> str:
+        """Fetch the artifact identified by *identifier*; return a local path."""
+
+    @abc.abstractmethod
+    def publish(self, identifier: str, source_path: str) -> str:
+        """Publish the artifact at *source_path* under *identifier*."""
+
+
+class LocalBackend(PluginDistributionBackend):
+    """Filesystem distribution backend: artifacts are local file paths."""
+
+    name = "local"
+
+    def __init__(self, base_dir: str | None = None):
+        self.base_dir = base_dir
+
+    def fetch(self, identifier: str) -> str:
+        path = Path(identifier)
+        if not path.is_file():
+            raise FileNotFoundError(f"plugin artifact not found: {identifier}")
+        return str(path)
+
+    def publish(self, identifier: str, source_path: str) -> str:
+        if self.base_dir is None:
+            raise ValueError("LocalBackend.publish requires base_dir")
+        dest_dir = Path(self.base_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / Path(identifier).name
+        shutil.copyfile(source_path, dest)
+        return str(dest)
+
+
+class IpfsBackend(PluginDistributionBackend):
+    """SCAFFOLD: IPFS gateway distribution backend.
+
+    ``fetch`` resolves a CID through an HTTP gateway (``DISTLLM_IPFS_GATEWAY``
+    or the constructor argument) into a local cache directory. ``publish`` is
+    an explicit stub — pinning content to IPFS is not implemented.
+    """
+
+    name = "ipfs"
+
+    def __init__(self, gateway: str | None = None, cache_dir: str | None = None):
+        self.gateway = gateway or os.environ.get("DISTLLM_IPFS_GATEWAY", "https://ipfs.io/ipfs/")
+        self.cache_dir = cache_dir
+
+    def fetch(self, identifier: str) -> str:
+        url = self.gateway.rstrip("/") + "/" + identifier.lstrip("/")
+        with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310 - operator-configured gateway
+            data = resp.read()
+        if self.cache_dir is None:
+            import tempfile
+
+            cache = Path(tempfile.mkdtemp(prefix="distllm-ipfs-"))
+        else:
+            cache = Path(self.cache_dir)
+            cache.mkdir(parents=True, exist_ok=True)
+        out = cache / identifier
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        return str(out)
+
+    def publish(self, identifier: str, source_path: str) -> str:
+        raise NotImplementedError(
+            "SCAFFOLD: IpfsBackend.publish is not implemented; pin content "
+            "with an IPFS client and distribute by CID"
+        )
+
+
+def get_distribution_backend(name: str | None = None) -> PluginDistributionBackend:
+    """Resolve a distribution backend by name (``local``/``ipfs``)."""
+    name = (name or os.environ.get("DISTLLM_PLUGIN_DIST") or "local").lower()
+    if name == "local":
+        return LocalBackend()
+    if name == "ipfs":
+        return IpfsBackend()
+    raise ValueError(f"unknown plugin distribution backend: {name!r}")
 
 
 class PluginCategory(str, Enum):
@@ -95,7 +190,9 @@ class PluginMarketplace:
         plugin_dirs: list[str] | None = None,
         enable_pypi: bool = True,
         public_key_pem: bytes | None = None,
-sandbox_policy: Any | None = None,
+        sandbox_policy: Any | None = None,
+        distribution: str | PluginDistributionBackend | None = None,
+        cache_dir: str | None = None,
     ):
         self._plugin_dirs = plugin_dirs or []
         self._enable_pypi = enable_pypi
@@ -106,6 +203,18 @@ sandbox_policy: Any | None = None,
         # before trusting a plugin (fail-closed otherwise).
         self._public_key_pem = public_key_pem
         self._sandbox_policy = sandbox_policy
+        # Plugin artifact distribution backend (M16). ``distribution`` accepts
+        # a backend instance or a name ("local"/"ipfs"); when omitted it comes
+        # from DISTLLM_PLUGIN_DIST, defaulting to local filesystem.
+        self._cache_dir = cache_dir
+        if isinstance(distribution, PluginDistributionBackend):
+            self.distribution_backend = distribution
+            self._distribution_name = distribution.name
+        else:
+            self.distribution_backend = get_distribution_backend(distribution)
+            self._distribution_name = self.distribution_backend.name
+            if self._distribution_name == "ipfs" and cache_dir is not None:
+                self.distribution_backend.cache_dir = cache_dir
         self._registry: dict[str, PluginEntry] = {}
         self._sampling_strategies: dict[str, SamplingStrategy] = {}
         self._routing_strategies: dict[str, RoutingStrategy] = {}
@@ -114,6 +223,10 @@ sandbox_policy: Any | None = None,
 
         # Register built-in strategies
         self._register_builtin_strategies()
+
+    def fetch_plugin(self, identifier: str) -> str:
+        """Fetch a plugin artifact through the active distribution backend."""
+        return self.distribution_backend.fetch(identifier)
 
     def _verify_plugin_manifest(self, plugin_name: str) -> tuple[bool, str]:
         """Verify *plugin_name*'s signed manifest against the configured key.

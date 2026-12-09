@@ -136,6 +136,8 @@ class TestNodeClient:
 class TestAsyncNodeClient:
     """Construction, attribute access, and close() behaviour."""
 
+    @pytest.mark.asyncio
+
     async def test_create_with_cluster_key(self) -> None:
         channel = grpc.aio.insecure_channel("localhost:50051")
         stub = node_pb2_grpc.NodeServiceStub(channel)
@@ -146,6 +148,8 @@ class TestAsyncNodeClient:
         assert client.cluster_key == "k"
         await client.close()
 
+    @pytest.mark.asyncio
+
     async def test_create_without_cluster_key(self) -> None:
         channel = grpc.aio.insecure_channel("localhost:50051")
         stub = node_pb2_grpc.NodeServiceStub(channel)
@@ -154,11 +158,15 @@ class TestAsyncNodeClient:
         assert client.cluster_key is None
         await client.close()
 
+    @pytest.mark.asyncio
+
     async def test_close_does_not_raise(self) -> None:
         channel = grpc.aio.insecure_channel("localhost:50051")
         stub = node_pb2_grpc.NodeServiceStub(channel)
         client = AsyncNodeClient(channel=channel, stub=stub)
         await client.close()
+
+    @pytest.mark.asyncio
 
     async def test_close_twice_is_idempotent(self) -> None:
         channel = grpc.aio.insecure_channel("localhost:50051")
@@ -211,9 +219,13 @@ class TestCreateNodeClient:
 class TestCreateAsyncNodeClient:
     """Factory function for async gRPC clients."""
 
+    @pytest.mark.asyncio
+
     async def test_raises_on_unreachable(self) -> None:
         with pytest.raises(Exception):
             await create_async_node_client("localhost", 1, timeout_s=0.05)
+
+    @pytest.mark.asyncio
 
     async def test_raises_on_unreachable_with_cluster_key(self) -> None:
         with pytest.raises(Exception):
@@ -311,15 +323,21 @@ class TestForwardRequest:
 class TestForwardRequestAsync:
     """Asynchronous forward-pass convenience function."""
 
+    @pytest.mark.asyncio
+
     async def test_raises_on_unreachable(self) -> None:
         t = torch.randn(1, 768)
         with pytest.raises(Exception):
             await forward_request_async("localhost", 1, t, timeout_s=0.05)
 
+    @pytest.mark.asyncio
+
     async def test_empty_tensor_raises(self) -> None:
         t = torch.empty(0)
         with pytest.raises(Exception):
             await forward_request_async("localhost", 1, t, timeout_s=0.05)
+
+    @pytest.mark.asyncio
 
     async def test_with_request_id(self) -> None:
         t = torch.randn(1, 768)
@@ -328,6 +346,8 @@ class TestForwardRequestAsync:
                 "localhost", 1, t, request_id="rid", timeout_s=0.05,
             )
 
+    @pytest.mark.asyncio
+
     async def test_with_kv_cache(self) -> None:
         t = torch.randn(1, 768)
         kv = [(torch.randn(1, 4, 8), torch.randn(1, 4, 8))]
@@ -335,6 +355,8 @@ class TestForwardRequestAsync:
             await forward_request_async(
                 "localhost", 1, t, kv_cache=kv, timeout_s=0.05,
             )
+
+    @pytest.mark.asyncio
 
     async def test_with_cluster_key(self) -> None:
         t = torch.randn(1, 768)

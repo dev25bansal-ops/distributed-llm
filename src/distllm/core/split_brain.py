@@ -70,9 +70,12 @@ class SplitBrainDetector:
     Args:
         cluster_id: This cluster's ID.
         peer_cluster_ids: IDs of all peer clusters in the federation.
-        quorum_size: Minimum number of alive peers to consider the
-            federation healthy. If fewer peers are alive, a partition
-            is declared.
+        quorum_size: Minimum number of alive nodes *including self* to
+            consider the federation healthy, i.e.
+            ``(alive_peers + 1) >= quorum_size``. If fewer are alive, a
+            partition is declared. ``check_partition`` and ``quorum_check``
+            share this single helper so the two views can never disagree
+            (C14).
         heartbeat_timeout_s: Seconds without heartbeat before a peer
             is considered unreachable.
         failure_threshold: Consecutive failures before marking a peer dead.

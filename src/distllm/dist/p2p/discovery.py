@@ -16,6 +16,24 @@ from loguru import logger
 from distllm.security import safe_urlopen
 
 
+def _federation_allow_private() -> bool:
+    """Whether federation peer URLs may target private/loopback hosts.
+
+    Same env contract as ``distllm.dist.cross_cluster`` so both federation
+    paths honour one operator setting: unset = LAN federation allowed
+    (existing deployments), ``DISTLLM_FEDERATION_ALLOW_PRIVATE=0`` enforces
+    public-only peers (SSRF hardening), ``=1`` allows explicitly. This
+    replaces two hardcoded allow-private call sites that ignored the
+    setting entirely.
+    """
+    import os
+
+    raw = os.environ.get("DISTLLM_FEDERATION_ALLOW_PRIVATE")
+    if raw is None:
+        return True
+    return raw == "1"
+
+
 @dataclass
 class PeerInfo:
     cluster_id: str
@@ -88,7 +106,7 @@ class FederationPeerDiscovery:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with safe_urlopen(req, timeout=10, allow_private_hosts=True) as resp:
+            with safe_urlopen(req, timeout=10, allow_private_hosts=_federation_allow_private()) as resp:
                 if resp.status == 200:
                     logger.info(f"Registered with federation peer: {peer_url}")
                     return True
@@ -115,7 +133,7 @@ class FederationPeerDiscovery:
 
         url = f"{seed_url.rstrip('/')}/api/v1/federation/peers"
         try:
-            with safe_urlopen(url, timeout=10, allow_private_hosts=True) as resp:
+            with safe_urlopen(url, timeout=10, allow_private_hosts=_federation_allow_private()) as resp:
                 data = json.loads(resp.read())
                 return [
                     PeerInfo(

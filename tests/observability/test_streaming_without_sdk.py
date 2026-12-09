@@ -118,10 +118,15 @@ class TestStreamYieldsWhenCoordinatorMissing:
     """
 
     @pytest.mark.asyncio
-    async def test_empty_coordinator_still_produces_chunks(self):
+    async def test_empty_coordinator_still_produces_chunks(self, monkeypatch):
         from types import SimpleNamespace
 
         import distllm.api.streaming as streaming
+
+        # The test's premise is "no coordinator loaded" — clear any stale
+        # coordinator a previous suite left in app state, and restore it.
+        import distllm.api.api_state as api_state
+        monkeypatch.setattr(api_state._state, "coordinator", None)
 
         request = SimpleNamespace(
             model="m",

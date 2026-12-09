@@ -165,11 +165,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 # OpenAPI docs enabled by default (set DISTLLM_DISABLE_DOCS=1 to disable)
 _enable_docs = os.environ.get("DISTLLM_DISABLE_DOCS", "0").lower() not in ("1", "true")
 
+# Report the package version (was a stale hardcoded "0.4.0" while the
+# package shipped 0.7.0); fall back to importlib.metadata, then "unknown".
+try:
+    import distllm as _distllm_pkg
+
+    _app_version = getattr(_distllm_pkg, "__version__", None) or "unknown"
+except Exception:
+    _app_version = "unknown"
+
 app = FastAPI(
     lifespan=lifespan,
     title="Distributed LLM API",
     description="OpenAI-compatible REST API for distributed LLM inference across multiple machines using pipeline parallelism",
-    version="0.4.0",
+    version=_app_version,
     docs_url="/docs" if _enable_docs else None,
     redoc_url="/redoc" if _enable_docs else None,
     openapi_url="/openapi.json" if _enable_docs else None,
@@ -1296,45 +1305,68 @@ async def api_cluster_nodes(request: Request) -> dict:
     "/v1/federation/heartbeat",
     summary="Federation heartbeat",
     description="Receive heartbeat from a federated peer coordinator with load metrics. "
-                "Authenticated via cluster key in X-Cluster-Key header.",
+                "Authenticated via per-peer SPIFFE SVID (X-SVID-PEM); legacy X-Cluster-Key "
+                "only when legacy_cluster_key_enabled() (A4 zero-trust).",
     include_in_schema=False,
 )
 async def federation_heartbeat(request: Request) -> dict:
     """Receive and store heartbeat from a federated peer.
 
-    Requires a valid ``X-Cluster-Key`` header matching the local coordinator's
-    cluster key.  Prevents spoofed heartbeats from untrusted sources.
+    Zero-trust default (A4): a peer authenticates with its per-peer
+    SPIFFE SVID (``X-SVID-PEM`` header, verified against the dev CA and
+    the expected trust domain) — NOT a shared static secret. The legacy
+    ``X-Cluster-Key`` shared secret is consulted only when
+    ``legacy_cluster_key_enabled()`` is on (migration fallback, default
+    OFF); without either, the heartbeat is rejected.
     """
     coord = state.coordinator
     if coord is None:
         return JSONResponse(status_code=503, content={"status": "unavailable"})
 
-    # SECURITY: Cluster key is required
-    local_key = getattr(coord.config, 'cluster_key', None)
-    if not local_key:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "unavailable", "error": "Federation disabled: no cluster_key configured"},
-        )
-    received_key = request.headers.get("X-Cluster-Key", "")
-    if not received_key:
-        return JSONResponse(
-            status_code=401,
-            content={"status": "unauthorized", "error": "missing cluster key"},
-        )
+    from distllm.security.spiffe import (
+        DEFAULT_TRUST_DOMAIN,
+        legacy_cluster_key_enabled,
+        verify_svid,
+    )
 
-    # Accept current key or pending old key (grace period during rotation)
-    key_valid = hmac.compare_digest(received_key, local_key)
-    if not key_valid:
-        pending_old = getattr(coord, "_pending_old_cluster_key", None)
-        rotation_time = getattr(coord, "_key_rotation_time", 0)
-        grace_expiry = rotation_time + CLUSTER_KEY_ROTATION_GRACE_PERIOD  # 5-minute grace period
-        if pending_old and time.time() < grace_expiry:
-            key_valid = hmac.compare_digest(received_key, pending_old)
-    if not key_valid:
+    def _verify_federation_svid(svid_pem: str) -> bool:
+        return verify_svid(svid_pem, trust_domain=DEFAULT_TRUST_DOMAIN)
+
+    svid_pem = request.headers.get("X-SVID-PEM", "")
+    if svid_pem and _verify_federation_svid(svid_pem):
+        pass  # authenticated via per-peer SVID (default path)
+    elif legacy_cluster_key_enabled():
+        # SECURITY: legacy shared cluster key (migration fallback only).
+        local_key = getattr(coord.config, 'cluster_key', None)
+        if not local_key:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "unavailable", "error": "Federation disabled: no cluster_key configured"},
+            )
+        received_key = request.headers.get("X-Cluster-Key", "")
+        if not received_key:
+            return JSONResponse(
+                status_code=401,
+                content={"status": "unauthorized", "error": "missing cluster key"},
+            )
+
+        # Accept current key or pending old key (grace period during rotation)
+        key_valid = hmac.compare_digest(received_key, local_key)
+        if not key_valid:
+            pending_old = getattr(coord, "_pending_old_cluster_key", None)
+            rotation_time = getattr(coord, "_key_rotation_time", 0)
+            grace_expiry = rotation_time + CLUSTER_KEY_ROTATION_GRACE_PERIOD  # 5-minute grace period
+            if pending_old and time.time() < grace_expiry:
+                key_valid = hmac.compare_digest(received_key, pending_old)
+        if not key_valid:
+            return JSONResponse(
+                status_code=401,
+                content={"status": "unauthorized", "error": "invalid cluster key"},
+            )
+    else:
         return JSONResponse(
             status_code=401,
-            content={"status": "unauthorized", "error": "invalid cluster key"},
+            content={"status": "unauthorized", "error": "missing or invalid SVID"},
         )
 
     # Validate heartbeat body with Pydantic

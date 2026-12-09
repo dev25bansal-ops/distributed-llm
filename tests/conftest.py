@@ -37,6 +37,11 @@ try:
 except Exception:  # pragma: no cover - API stack unavailable
     _api_middleware = None
 
+try:
+    from distllm.api.circuit_breaker_middleware import _breaker as _circuit_breaker
+except Exception:  # pragma: no cover - API stack unavailable
+    _circuit_breaker = None
+
 
 @pytest.fixture(autouse=True)
 def _reset_api_rate_limiters():
@@ -45,14 +50,23 @@ def _reset_api_rate_limiters():
     Every TestClient request shares one client IP; without a reset the
     auth-attempt limiter (30/60s) and request limiter (1000/60s) trip
     mid-suite and unrelated tests receive 429s.
+
+    Also resets the circuit-breaker singleton: API tests deliberately drive
+    5xx responses through the real app, which trips the breaker open; without
+    a reset, later suites (e2e) get 503 "circuit breaker open" on every
+    request until the cooldown elapses.
     """
     if _api_middleware is not None:
         _api_middleware._rate_limiter.reset()
         _api_middleware._request_rate_limiter.reset()
+    if _circuit_breaker is not None:
+        _circuit_breaker.reset()
     yield
     if _api_middleware is not None:
         _api_middleware._rate_limiter.reset()
         _api_middleware._request_rate_limiter.reset()
+    if _circuit_breaker is not None:
+        _circuit_breaker.reset()
 
 
 def pytest_configure(config):

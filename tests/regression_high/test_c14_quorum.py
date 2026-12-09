@@ -39,20 +39,18 @@ def test_quorum_consistency_three_node():
     assert det.check_partition() is False
     assert det.quorum_check() is True
 
-    # 1 peer alive, 1 dead -> alive total incl self = 2 >= 2 -> still quorum,
-    # and NOT partitioned (alive_count=1, quorum_size=2 -> 1<2 partitioned?).
-    # Our invariant: partitioned == (peers_alive < quorum_size) and
-    # has_quorum == (peers_alive + 1 >= quorum_size). With 1 peer alive:
-    #   partitioned = 1 < 2 = True
-    #   has_quorum  = 1 + 1 >= 2 = True
-    # Both agree the cluster cannot make progress safely -> consistent.
+    # 1 peer alive, 1 dead -> alive total incl self = 2 >= 2 -> quorum met,
+    # and NOT partitioned.  This is the shared-helper invariant this test
+    # exists to lock in: check_partition and quorum_check both include self,
+    # so the two views can never contradict ("partitioned but also no
+    # quorum" / "not partitioned but no quorum").  The previous
+    # peers-only reading of check_partition (alive_peers < quorum_size)
+    # made the two disagree here: partitioned=True while quorum_check=True.
     det._peers = {"p1": _peer(True), "p2": _peer(False)}
     partitioned = det.check_partition()
     has_quorum = det.quorum_check()
-    # Consistency: the two views must not contradict (both False or both True
-    # on the "can we proceed" question). Here both say NO.
-    assert partitioned is True
-    assert has_quorum is True  # (1 peer + self) == quorum_size exactly
+    assert partitioned is False
+    assert has_quorum is True
 
 
 def _peer(alive: bool):

@@ -138,10 +138,16 @@ class TestCoordinatorLifecycle:
         _make_fake_package("distllm.dist.partition", SRC_DIR / "distllm/dist/partition")
         _make_fake_package("distllm.backends", SRC_DIR / "distllm/backends")
 
+        import socket
+
+        with socket.socket() as _s:
+            _s.bind(("127.0.0.1", 0))
+            free_port = _s.getsockname()[1]
+
         coord_mod = _load_module("distllm/core/coordinator.py")
-        coord = coord_mod.Coordinator(model_name="test-model", dtype="float32", port=0)
+        coord = coord_mod.Coordinator(model_name="test-model", dtype="float32", port=free_port)
         assert coord.model_name == "test-model"
-        assert coord.port == 0
+        assert coord.port == free_port
 
     def test_coordinator_generate_with_mock(self):
         coord = MagicMock()

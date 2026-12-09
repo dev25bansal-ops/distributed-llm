@@ -331,6 +331,83 @@ class LearningRouter:
             f"tenant={tenant_id or 'default'}"
         )
 
+    # ── Preference bridge (C1 -> A8) ──────────────────────────────────────
+    #
+    # A8's DPO self-improvement consumes (prompt, chosen, rejected)
+    # preference pairs. The bandit's learned per-bucket arm statistics are
+    # exactly that signal in aggregate: within a context bucket, the
+    # highest-mean-reward model is *chosen* over the lowest-mean-reward
+    # model. These three methods expose that derivation without changing
+    # any routing behaviour.
+
+    def add_preference_pair(
+        self,
+        prompt: str,
+        chosen_model: str,
+        rejected_model: str,
+    ) -> None:
+        """Record an explicit preference: ``chosen_model`` over ``rejected_model``.
+
+        Feeds the bandit synthetic extremes (chosen=1.0, rejected=0.0) in
+        the prompt's context bucket so the preference is learned. An
+        identical chosen/rejected pair carries no signal and is ignored
+        entirely (no bucket is created or touched).
+        """
+        if chosen_model == rejected_model:
+            return
+        self.record_outcome(
+            chosen_model, RewardSignal(user_rating=1.0), text=prompt
+        )
+        self.record_outcome(
+            rejected_model, RewardSignal(user_rating=0.0), text=prompt
+        )
+
+    def export_preference_pairs(
+        self, min_separation: float = 0.25
+    ) -> list[tuple[str, str, str]]:
+        """Derive (prompt_ref, chosen_model, rejected_model) pairs from stats.
+
+        Per (tenant, context bucket) with at least two pulled arms: pair
+        the highest-mean-reward arm (chosen) with the lowest (rejected)
+        when their mean-reward separation is >= ``min_separation``. The
+        prompt_ref is ``"<tenant>:bucket:<id>"`` — the bandit buckets by
+        hashed features, so the original text is not recoverable.
+        """
+        pairs: list[tuple[str, str, str]] = []
+        with self._lock:
+            # _get_policy("") returns _default_policy rather than a
+            # _policies entry, so iterate it explicitly as "default".
+            all_policies = {"default": self._default_policy, **self._policies}
+            for tenant, policy in all_policies.items():
+                for bucket, arms in policy.items():
+                    pulled = {
+                        m: s.mean_reward for m, s in arms.items() if s.pulls > 0
+                    }
+                    if len(pulled) < 2:
+                        continue
+                    chosen = max(pulled, key=pulled.get)
+                    rejected = min(pulled, key=pulled.get)
+                    if pulled[chosen] - pulled[rejected] >= min_separation:
+                        pairs.append(
+                            (f"{tenant}:bucket:{bucket}", chosen, rejected)
+                        )
+        return pairs
+
+    def feed_store(self, store: Any, min_separation: float = 0.25) -> int:
+        """Seed an A8 ``PreferenceStore`` from the learned bandit preferences.
+
+        Returns the number of pairs added. The store is duck-typed
+        (``add(prompt, chosen, rejected)``) so this module does not import
+        the preference-learning stack at module load.
+        """
+        added = 0
+        for prompt_ref, chosen, rejected in self.export_preference_pairs(
+            min_separation=min_separation
+        ):
+            store.add(prompt_ref, chosen, rejected)
+            added += 1
+        return added
+
     # ── Policy persistence ─────────────────────────────────────────────────
 
     def save_policy(self, path: str | Path) -> None:

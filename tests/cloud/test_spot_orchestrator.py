@@ -551,9 +551,15 @@ class TestSaladProvider:
         with patch.dict("os.environ", {"SALAD_ORGANIZATION": "myorg", "SALAD_PROJECT": "myproj"}):
             provider = _SaladProvider(api_key="salad-key")
             instances = provider.list_instances()
-            # Should return the fallback list
-            assert len(instances) > 0
-            assert instances[0].provider == "salad"
+            # Honest-empty contract: a failed API call returns [] and records
+            # _last_error; it must never fabricate fallback listings (the
+            # CLI's false-success rule). This test previously asserted the
+            # opposite ("should return the fallback list") and pinned the
+            # fabricated-data behaviour — corrected to the real contract
+            # documented in _SaladProvider.list_instances.
+            assert instances == []
+            assert provider._last_error is not None
+            assert "API unreachable" in provider._last_error
 
     @patch("distllm.cloud.spot_orchestrator._http_post")
     def test_bid_via_http(self, mock_post: MagicMock) -> None:

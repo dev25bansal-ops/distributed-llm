@@ -241,25 +241,40 @@ class MLInjectionClassifier:
             logger.warning(f"Failed to load ML injection model: {e}")
             self._pipeline = None
 
-    def classify(self, prompt: str) -> float:
-        """Classify a prompt for injection risk using the ML model.
+    @property
+    def available(self) -> bool:
+        """True when a model pipeline is loaded and can score."""
+        return self._pipeline is not None
 
-        Returns:
-            Score 0.0 (clean) to 1.0 (malicious).
+    def classify_with_reason(self, prompt: str) -> tuple[float | None, str]:
+        """Return ``(score, reason)``; abstains with ``None`` when unavailable.
+
+        Reasons: ``ml_scored`` (real score), ``classifier_unavailable``
+        (no model loaded), ``classifier_error`` (pipeline raised). An
+        abstention is never reported as a confident 0.5 (M6).
         """
         if self._pipeline is None:
-            return 0.5  # Uncertain when no model loaded
-
+            return None, "classifier_unavailable"
         try:
             result = self._pipeline(prompt[:512], truncation=True)[0]
             label = result.get("label", "LABEL_0")
             score = result.get("score", 0.5)
             if "LABEL_1" in label or "INJECTION" in label.upper():
-                return float(score)
-            return 1.0 - float(score)
+                return float(score), "ml_scored"
+            return 1.0 - float(score), "ml_scored"
         except Exception as e:
             logger.debug(f"ML classification failed: {e}")
-            return 0.5
+            return None, "classifier_error"
+
+    def classify(self, prompt: str) -> float | None:
+        """Classify a prompt for injection risk using the ML model.
+
+        Returns:
+            Score 0.0 (clean) to 1.0 (malicious), or ``None`` to abstain
+            when no model is loaded or scoring fails (M6: never a fake 0.5).
+        """
+        score, _reason = self.classify_with_reason(prompt)
+        return score
 
 
 # ── Prompt Sanitizer ───────────────────────────────────────────────────────
@@ -363,9 +378,11 @@ class PromptInjectionMiddleware(BaseHTTPMiddleware):
         if not prompt:
             return await call_next(request)
 
-        # Run detection
+        # Run detection (M6: the ML classifier abstains with None when it
+        # has no model; only a real score participates in the max).
         if self._ml_classifier is not None:
-            ml_score = self._ml_classifier.classify(prompt)
+            ml_score_value = self._ml_classifier.classify(prompt)
+            ml_score = ml_score_value if ml_score_value is not None else 0.0
         else:
             ml_score = 0.0
         fast_score = self._fast_classifier.classify(prompt)

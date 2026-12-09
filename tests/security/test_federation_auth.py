@@ -48,11 +48,22 @@ class TestFederationAuth:
 
             return fc
 
-    def test_build_auth_headers_with_key(self, coord):
-        """With a valid cluster key, auth headers should include X-Cluster-Key."""
+    def test_build_auth_headers_with_key(self, coord, monkeypatch):
+        """With the legacy flag on, auth headers include X-Cluster-Key.
+
+        A4 zero-trust: the shared cluster key is a migration fallback,
+        attached only when legacy_cluster_key_enabled() (default OFF).
+        """
+        monkeypatch.setenv("DISTLLM_LEGACY_CLUSTER_KEY_ENABLED", "1")
         headers = coord._build_auth_headers()
         assert "X-Cluster-Key" in headers
         assert headers["X-Cluster-Key"] == "valid-cluster-key"
+
+    def test_build_auth_headers_legacy_key_off_by_default(self, coord, monkeypatch):
+        """Default (flag unset): no X-Cluster-Key is attached (A4)."""
+        monkeypatch.delenv("DISTLLM_LEGACY_CLUSTER_KEY_ENABLED", raising=False)
+        headers = coord._build_auth_headers()
+        assert "X-Cluster-Key" not in headers
 
     def test_build_auth_headers_without_key(self):
         """Without a cluster key, auth headers should be empty."""

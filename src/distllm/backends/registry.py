@@ -710,25 +710,27 @@ def _module_available(name: str) -> bool:
 def _check_health(adapter_class: type) -> bool:
     """Probe backend health.
 
-    Uses a classmethod-style check: calls ``probe_health()`` on the
-    class if defined, otherwise falls back to a simple instance-based
-    health check.  Returns ``False`` on any error so a broken probe
-    does not silently pass as healthy (fail-closed).
+    Availability (C11) is the gate: a backend whose runtime imports are
+    absent (``is_available() == False``) is unhealthy. An import-available
+    backend (NIM/Triton) is considered healthy even before it connects —
+    its instance ``health_check()`` needs a live server, so requiring it
+    here silently dropped those backends from ``select()``. A real
+    ``probe_health`` override, when present, still runs.
     """
     try:
-        # If the class defines a ``probe_health`` classmethod, prefer it
-        # (no __init__ needed).
-        if hasattr(adapter_class, "probe_health"):
-            probe_fn = getattr(adapter_class, "probe_health")
-            if callable(probe_fn):
-                result = probe_fn()
-                return bool(result)
-        # Fallback for subclasses that only override ``health_check``:
-        # try a lightweight instance and call it.
+        is_available = getattr(adapter_class, "is_available", None)
+        if callable(is_available) and not bool(is_available()):
+            return False
+        # Prefer a real ``probe_health`` override when one exists (no
+        # __init__ needed). The base BackendAdapter.probe_health always
+        # returns True, so only an override distinct from it is consulted;
+        # a class without probe_health at all (e.g. minimal adapters) is
+        # healthy once availability passes.
         from distllm.backends.protocol import BackendAdapter as _BA
-        if adapter_class.health_check is not _BA.health_check:
-            probe = object.__new__(adapter_class)
-            return bool(probe.health_check())
+
+        probe_fn = getattr(adapter_class, "probe_health", None)
+        if callable(probe_fn) and probe_fn is not _BA.probe_health:
+            return bool(probe_fn())
         return True
     except Exception:
         # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.

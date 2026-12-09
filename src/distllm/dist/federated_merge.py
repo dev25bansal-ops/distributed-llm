@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 from distllm._optional_deps import optional_import
+from distllm.core.federated_incentives import CreditLedger
 
 torch = optional_import("torch")
 from loguru import logger
@@ -86,8 +87,12 @@ class FederatedMergeCoordinator:
         min_nodes_per_round: int = 2,
         rounds_per_checkpoint: int = 5,
         max_dataset_size: int = 1_000_000,
+        credit_ledger: CreditLedger | None = None,
     ):
         self._adapter_mgr = adapter_manager
+        # Federated incentive ledger (M14): credited on adapter submit,
+        # penalized on merge failure. Defaults to a fresh in-memory ledger.
+        self._ledger = credit_ledger if credit_ledger is not None else CreditLedger()
         self._merge_strategy = merge_strategy
         self._min_nodes = min_nodes_per_round
         self._checkpoint_interval = rounds_per_checkpoint
@@ -243,6 +248,13 @@ class FederatedMergeCoordinator:
             self._current_round.node_weights[node_id] = state.dataset_size
             self._current_round.loss_values[node_id] = loss
 
+            # M14: credit the contribution (weight = capped dataset size).
+            self._ledger.record_contribution(
+                self._current_round.round_id, node_id,
+                weight_metric=float(state.dataset_size),
+            )
+            self._ledger.apply_reputation(node_id, success=True)
+
             logger.info(
                 f"Node {node_id} submitted adapter (loss={loss:.4f}, "
                 f"dataset_size={state.dataset_size})"
@@ -306,13 +318,30 @@ class FederatedMergeCoordinator:
                     self._current_round = None
                     return merged
 
+                # Merge produced nothing (missing/corrupt adapter files):
+                # same failure branch as an exception — penalize participants.
+                logger.error("Merge failed: no merged adapter produced")
+                if self._ledger is not None:
+                    for nid in self._current_round.participating_nodes:
+                        self._ledger.apply_reputation(nid, success=False)
+                self._current_round.status = "failed"
+                return None
+
             except Exception as e:
                 logger.error(f"Merge failed: {e}")
+                # M14: failed merge lowers every participant's reputation.
+                if self._ledger is not None and self._current_round is not None:
+                    for nid in self._current_round.participating_nodes:
+                        self._ledger.apply_reputation(nid, success=False)
                 if self._current_round:
                     self._current_round.status = "failed"
                 return None
 
         return None
+
+    def get_ledger_balances(self) -> dict[str, dict[str, Any]]:
+        """Read-only per-node ledger snapshot (balance/reputation/count)."""
+        return self._ledger.snapshot()
 
     def _federated_average(self) -> str | None:
         """FedAvg: average adapter weights proportional to dataset size."""

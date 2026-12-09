@@ -70,8 +70,19 @@ def test_no_fake_package_bootstrap_present():
         "distllm.core resolved outside src/ — a fake/installed copy is shadowing it. "
         "Run with PYTHONPATH=src."
     )
-    # The fake-bootstrap markers must not be installed for this module.
-    assert "tests._import_helper" not in sys.modules
+    # The fake-bootstrap must not have replaced the package this suite
+    # imported. In a combined run, dozens of sibling conftests import
+    # tests._import_helper at collection, so its mere presence in
+    # sys.modules is normal and proves nothing; what matters is that
+    # distllm.__file__ still points at the real src/ tree (checked above
+    # for distllm.core). Standalone (the CI job), the helper is absent
+    # entirely — keep that signal too via the distllm package itself.
+    import distllm
+
+    assert Path(distllm.__file__).resolve().is_relative_to(SRC.resolve()), (
+        f"distllm resolved to {distllm.__file__}, outside {SRC} — a fake/stub "
+        "package has shadowed the real one."
+    )
 
 
 def test_top_level_packages_import():

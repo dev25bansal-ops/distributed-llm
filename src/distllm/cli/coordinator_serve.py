@@ -135,8 +135,26 @@ def start_cli_node_listener(
         max_workers=_grpc_max_workers(),
         cluster_key=cluster_key,
     )
+    # Mirror server_coordinator: TLS only when the coordinator config
+    # enables it with cert material; otherwise an explicit plaintext
+    # opt-out (C5 secure-by-default would otherwise fail closed here and
+    # leave the CLI coordinator with no worker listener at all).
+    srv_tls = False
+    srv_cert = srv_key = srv_ca = None
+    cfg = getattr(coordinator, "config", None)
+    tls_cfg = getattr(cfg, "tls", None) if cfg is not None else None
+    if tls_cfg is not None and getattr(tls_cfg, "enabled", False):
+        srv_tls = True
+        srv_cert = getattr(tls_cfg, "cert_file", None)
+        srv_key = getattr(tls_cfg, "key_file", None)
+        srv_ca = getattr(tls_cfg, "ca_cert_file", None)
     try:
-        server.start()
+        server.start(
+            use_tls=srv_tls,
+            cert_file=srv_cert,
+            key_file=srv_key,
+            ca_cert=srv_ca,
+        )
     except Exception as exc:
         logger.warning(
             "Could not start gRPC worker listener on port {}: {}", port, exc

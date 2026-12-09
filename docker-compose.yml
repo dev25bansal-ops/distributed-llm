@@ -46,6 +46,9 @@ services:
         --insecure
     environment:
       DISTLLM_CLUSTER_KEY: ${DISTLLM_CLUSTER_KEY:-}
+    depends_on:
+      coordinator:
+        condition: service_healthy
     deploy:
       resources:
         reservations:
@@ -71,6 +74,9 @@ services:
         --insecure
     environment:
       DISTLLM_CLUSTER_KEY: ${DISTLLM_CLUSTER_KEY:-}
+    depends_on:
+      coordinator:
+        condition: service_healthy
     deploy:
       resources:
         reservations:

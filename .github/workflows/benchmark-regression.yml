@@ -56,14 +56,14 @@ jobs:
             -p no:asyncio
 
       - name: Run custom regression check
+        # Blocking gate (E1): no `|| true` — a regression must fail the job.
         run: |
           python benchmarks/regression_check.py \
             --baseline benchmarks/baseline.json \
             --current benchmarks/results.json \
             --threshold 0.10 \
             --flamegraph benchmarks/ \
-            --git-aware \
-            --run || true
+            --git-aware
 
       - name: Generate comparison table
         if: github.event_name == 'pull_request'

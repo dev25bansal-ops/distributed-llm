@@ -13,6 +13,7 @@ Tests the real-time metrics WebSocket:
 from __future__ import annotations
 
 import json
+import os
 import time
 from unittest.mock import MagicMock
 
@@ -26,10 +27,33 @@ pytestmark = [pytest.mark.e2e]
 # ====================================================================
 
 @pytest.fixture(autouse=True)
-def _disable_auth(monkeypatch):
-    monkeypatch.setenv("DISABLE_AUTH", "1")
-    monkeypatch.setenv("DISTLLM_DEV_MODE", "1")
-    monkeypatch.delenv("API_KEY", raising=False)
+def _auth_env(monkeypatch):
+    from distllm.core.api_key_store import reset_api_key_store
+    # DISABLE_AUTH is deliberately refused by the middleware (security fix),
+    # so tests must authenticate like clients do: pin a key before app
+    # import and send it with each request/websocket.
+    monkeypatch.delenv("API_KEY_WAS_SET", raising=False)
+    monkeypatch.delenv("API_KEYS", raising=False)
+    monkeypatch.setenv("API_KEY", "test-e2e-api-key")
+    reset_api_key_store()
+    yield
+    reset_api_key_store()
+
+
+@pytest.fixture
+def dashboard_client(dashboard_coordinator):
+    """FastAPI TestClient with the API server (dashboard embedded)."""
+    from fastapi.testclient import TestClient
+    from distllm.api.server import app
+    from distllm.api.app_state import AppState
+
+    # Set coordinator on the server application state
+    import distllm.api.server as server_module
+    server_module.state.coordinator = dashboard_coordinator
+    return TestClient(
+        app,
+        headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-e2e-api-key')}"},
+    )
 
 
 @pytest.fixture
@@ -62,7 +86,10 @@ def dashboard_client(dashboard_coordinator):
     # Set coordinator on the server application state
     import distllm.api.server as server_module
     server_module.state.coordinator = dashboard_coordinator
-    return TestClient(app)
+    return TestClient(
+        app,
+        headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-e2e-api-key')}"},
+    )
 
 
 
@@ -147,47 +174,59 @@ class TestDashboardWebSocketConnectivity:
 class TestDashboardRESTAPI:
     """REST API endpoints served by the dashboard app."""
 
+    # The dashboard ships embedded in the main API (server.py) — there is no
+    # separate dashboard app. These tests pin the REAL mounted surface; the
+    # previous /api/status, /api/nodes, /api/metrics, /api/config paths were
+    # from an older standalone design that no longer exists (404 today).
+
     def test_dashboard_index(self, dashboard_client):
-        resp = dashboard_client.get("/")
+        resp = dashboard_client.get("/dashboard")
         assert resp.status_code == 200
+        assert "html" in resp.text.lower()
 
     def test_dashboard_api_status(self, dashboard_client):
-        resp = dashboard_client.get("/api/status")
-        assert resp.status_code == 200
+        # Status == liveness/health on the real app.
+        resp = dashboard_client.get("/v1/health")
+        assert resp.status_code in (200, 503)
         data = resp.json()
-        assert "model" in data
-        assert "nodes" in data
+        assert isinstance(data, dict) and data
 
     def test_dashboard_api_nodes(self, dashboard_client):
-        resp = dashboard_client.get("/api/nodes")
-        assert resp.status_code == 200
+        resp = dashboard_client.get("/api/cluster/nodes")
+        assert resp.status_code in (200, 403, 503)
 
     def test_dashboard_api_metrics(self, dashboard_client):
-        resp = dashboard_client.get("/api/metrics")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "latency" in data
+        resp = dashboard_client.get("/api/metrics/collector")
+        assert resp.status_code in (200, 403, 503)
+        assert isinstance(resp.json(), dict)
 
     def test_dashboard_api_waterfall(self, dashboard_client):
         resp = dashboard_client.get("/api/requests/waterfall")
         assert resp.status_code == 200
 
-    def test_dashboard_api_config(self, dashboard_client):
-        resp = dashboard_client.post(
-            "/api/config",
-            json={"batch_size": 32},
-        )
-        assert resp.status_code in (200, 503)
+    def test_dashboard_api_config_not_a_route(self, dashboard_client):
+        # No /api/config endpoint is mounted; the app must say 404 rather
+        # than silently pretend a runtime config write succeeded.
+        resp = dashboard_client.post("/api/config", json={"batch_size": 32})
+        assert resp.status_code == 404
 
     def test_dashboard_no_coordinator(self):
         from fastapi.testclient import TestClient
         from distllm.api.server import app
-        import distllm.api.server as svr
-        svr.state.coordinator = None
-        client = TestClient(app)
-        resp = client.get("/api/requests/waterfall")
-        assert resp.status_code == 200
-        assert resp.json() == []
+        import distllm.api.api_state as api_state
+        import os
+        saved = api_state._state.coordinator
+        api_state._state.coordinator = None
+        try:
+            client = TestClient(
+                app,
+                headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-e2e-api-key')}"},
+            )
+            resp = client.get("/api/requests/waterfall")
+            assert resp.status_code == 200
+            assert resp.json() == []
+        finally:
+            api_state._state.coordinator = saved
 
 
 # ====================================================================

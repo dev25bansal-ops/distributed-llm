@@ -7,7 +7,10 @@
 name: Load Testing
 
 on:
+  push:
+    branches: [main, master]
   pull_request:
+    branches: [main, master]
     paths:
       - "src/distllm/core/**"
       - "src/distllm/api/**"
@@ -176,7 +179,11 @@ jobs:
           print(report)
 
           if not all_passed:
-              print('\\n⚠️ SLO violations detected (see report artifact)')  # do not hard-fail
+              # E1: blocking gate — SLO violations fail the job (previously
+              # this only printed a warning and the workflow passed anyway).
+              print('\\n❌ SLO violations detected (see report artifact)')
+              import sys
+              sys.exit(1)
           else:
               print('\\n✅ All SLOs met!')
           "
@@ -184,6 +191,18 @@ jobs:
       - name: Upload load test results
         uses: actions/upload-artifact@v4
         if: always()
+        with:
+          name: load-test-results
+          path: tests/load/results/
+
+  comment-results:
+    # PR comment posting lives in its own job (E1): a bot permission
+    # failure here must never fail (or mask) the load-test gate job.
+    needs: load-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download load test results
+        uses: actions/download-artifact@v4
         with:
           name: load-test-results
           path: tests/load/results/

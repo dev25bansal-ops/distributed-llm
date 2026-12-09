@@ -139,6 +139,10 @@ class MetricsCollector:
         self._active_requests: deque[int] = deque(maxlen=120)
         self._last_collected: float = time.time()
         self._pipeline_topology: dict = {}
+        # N7: per-(model, partition) verification-history store.
+        from distllm.dashboard.verification_history import VerificationHistoryStore
+
+        self._verification_store = VerificationHistoryStore()
 
     def record_request(self, latency_ms: float, ttft_ms: float = 0,
                        tokens_per_sec: float = 0, model: str = "",
@@ -161,6 +165,31 @@ class MetricsCollector:
     def record_speculative(self, draft_count: int, accepted_count: int):
         self._spec_drafts += draft_count
         self._spec_accepted += accepted_count
+
+    def record_verification(self, model, partition, draft_logits, target_logits,
+                            draft_token_id, target_token_id, acceptance=None):
+        """Record one spec-decode verification (N7) and return its entry.
+
+        When *acceptance* is explicitly given it also folds one draft /
+        accept-or-reject into the speculative counters; without it the
+        spec counters are untouched.
+        """
+        entry = self._verification_store.record(
+            model, partition, draft_logits, target_logits,
+            draft_token_id, target_token_id, acceptance=acceptance,
+        )
+        if acceptance is not None:
+            self._spec_drafts += 1
+            if acceptance:
+                self._spec_accepted += 1
+        return entry
+
+    def verification_history(self) -> list[dict]:
+        """All recorded verification entries across (model, partition) keys."""
+        out: list[dict] = []
+        for model, partition in self._verification_store.keys():
+            out.extend(self._verification_store.history(model, partition))
+        return out
 
     def record_gpu_util(self, node_id: str, util_pct: float):
         self._gpu_util[node_id].append(util_pct)
@@ -251,6 +280,7 @@ class MetricsCollector:
             },
             "requests_by_model": dict(self._requests_by_model),
             "requests_by_endpoint": dict(self._requests_by_endpoint),
+            "verification_history": self.verification_history(),
         }
 
 

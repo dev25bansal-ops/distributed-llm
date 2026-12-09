@@ -117,7 +117,14 @@ def test_chaos_gate_no_continue_on_error_raw():
     text = "\n".join(
         ln for ln in raw.splitlines() if not ln.lstrip().startswith("#")
     )
-    assert "push:" in text and "branches: [main]" in text
+    # The repo's default branch is master; workflows trigger on
+    # [main, master] (the existing ci.yml convention), so assert `main`
+    # appears in a branches list rather than one exact literal spelling.
+    import re
+
+    assert "push:" in text
+    assert re.search(r"branches:\s*\[[^\]]*\bmain\b", text), \
+        "chaos.yml push trigger must include main"
     # chaos.yml should no longer contain any continue-on-error in real steps
     assert "continue-on-error" not in text, "chaos.yml still has continue-on-error"
 
