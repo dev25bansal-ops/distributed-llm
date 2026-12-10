@@ -23,6 +23,19 @@ from distllm.core.cortex_multimodel import ModelPool
 TIMEOUT = 10.0
 
 
+class _LoadedModel:
+    """Minimal real model object returned by the test factory."""
+
+    def __init__(self, name: str, config: dict) -> None:
+        self.name = name
+        self.config = config
+
+
+def _factory(name: str, config: dict) -> _LoadedModel:
+    """Test-boundary factory: produces the model object the pool stores."""
+    return _LoadedModel(name, config)
+
+
 def _run_with_watchdog(operation, timeout: float = TIMEOUT):
     """Run *operation* in a thread; fail the test if it exceeds *timeout*."""
     outcome: dict = {}
@@ -57,7 +70,7 @@ class TestModelPoolEvictionDeadlock:
         """
         pool = ModelPool(max_memory_bytes=1024)
         model_id = _run_with_watchdog(
-            lambda: pool.load("meta-llama/Llama-3-7B", memory_bytes=2048)
+            lambda: pool.load("meta-llama/Llama-3-7B", memory_bytes=2048, model_factory=_factory)
         )
         assert model_id
         # Budget exceeded but pool was empty -> nothing to evict; load succeeds.
@@ -66,9 +79,9 @@ class TestModelPoolEvictionDeadlock:
     def test_load_forces_real_eviction_without_hanging(self):
         """Second oversized load must evict the LRU resident and complete."""
         pool = ModelPool(max_memory_bytes=2048)
-        first_id = pool.load("model-a", memory_bytes=1500)
+        first_id = pool.load("model-a", memory_bytes=1500, model_factory=_factory)
         second_id = _run_with_watchdog(
-            lambda: pool.load("model-b", memory_bytes=1500)
+            lambda: pool.load("model-b", memory_bytes=1500, model_factory=_factory)
         )
 
         handles = {h.model_id: h.model_name for h in pool.list_loaded()}
@@ -83,8 +96,8 @@ class TestModelPoolEvictionDeadlock:
         _lock') that used to self-deadlock via the property getter.
         """
         pool = ModelPool(max_memory_bytes=200)
-        pool.load("m1", memory_bytes=80)
-        pool.load("m2", memory_bytes=80)
+        pool.load("m1", memory_bytes=80, model_factory=_factory)
+        pool.load("m2", memory_bytes=80, model_factory=_factory)
 
         def evict_under_lock() -> None:
             with pool._lock:
@@ -98,8 +111,8 @@ class TestModelPoolEvictionDeadlock:
     def test_max_memory_setter_eviction_path_without_hanging(self):
         """Shrinking max_memory_bytes triggers _evict_lru(0) under the lock."""
         pool = ModelPool(max_memory_bytes=4096)
-        pool.load("big-model", memory_bytes=3000)
-        pool.load("small-model", memory_bytes=500)
+        pool.load("big-model", memory_bytes=3000, model_factory=_factory)
+        pool.load("small-model", memory_bytes=500, model_factory=_factory)
 
         def shrink() -> None:
             pool.max_memory_bytes = 1000
@@ -112,8 +125,8 @@ class TestModelPoolEvictionDeadlock:
     def test_public_total_memory_property_still_works(self):
         """The property itself remains usable from external threads."""
         pool = ModelPool(max_memory_bytes=4096)
-        pool.load("a", memory_bytes=111)
-        pool.load("b", memory_bytes=222)
+        pool.load("a", memory_bytes=111, model_factory=_factory)
+        pool.load("b", memory_bytes=222, model_factory=_factory)
         assert _run_with_watchdog(lambda: pool.total_memory_bytes) == 333
 
     def test_repeated_load_unload_cycles_stay_live(self):
@@ -122,7 +135,7 @@ class TestModelPoolEvictionDeadlock:
 
         def churn() -> None:
             ids = [
-                pool.load(f"m{i}", memory_bytes=300) for i in range(20)
+                pool.load(f"m{i}", memory_bytes=300, model_factory=_factory) for i in range(20)
             ]
             # Only the most recent model fits the budget; earlier ids were
             # evicted, so unload just those still resident.

@@ -120,7 +120,6 @@ class DaaSServer:
         self._shutdown_event = threading.Event()
         self._semaphore: Any = None  # Lazy-initialized in create_app
         self._load_error: str = ""
-        self._allow_mock: bool = True  # Disabled by run(): a real server must not invent tokens
         self._uvicorn_server: Any = None  # Set by run(); /admin/shutdown needs it to exit
 
     def _load_model(self) -> None:
@@ -144,9 +143,8 @@ class DaaSServer:
             logger.info(f"Draft model loaded: {self._config.model_name}")
         except ImportError as e:
             self._load_error = f"model loading requires torch/transformers: {e}"
-            logger.warning(
-                "Model loading requires torch/transformers. "
-                "Running in mock mode for testing."
+            logger.error(
+                "Model loading requires torch/transformers; draft model unavailable."
             )
         except Exception as e:
             self._load_error = str(e)
@@ -199,22 +197,12 @@ class DaaSServer:
             self._load_model()
 
             if self._model is None:
-                if not self._allow_mock:
-                    # A serving process must never present fabricated tokens
-                    # as a successful completion.
-                    raise RuntimeError(
-                        f"draft model {self._config.model_name!r} is not loaded: "
-                        f"{self._load_error or 'model unavailable'}"
-                    )
-                # Mock mode for testing without a real model
-                result = self._mock_generate(max_tokens)
-                elapsed = time.monotonic() - start
-                with self._lock:
-                    self._metrics.total_requests += 1
-                    self._metrics.total_tokens_generated += len(result["choices"][0]["token_ids"])
-                    self._metrics.total_latency_s += elapsed
-                    self._metrics.active_requests -= 1
-                return result
+                # A serving process must never present fabricated tokens
+                # as a successful completion.
+                raise RuntimeError(
+                    f"draft model {self._config.model_name!r} is not loaded: "
+                    f"{self._load_error or 'model unavailable'}"
+                )
 
             import torch
 
@@ -230,6 +218,15 @@ class DaaSServer:
                 input_ids = self._tokenizer.encode(prompt, return_tensors="pt").to(device)
             else:
                 input_ids = torch.tensor([prompt], dtype=torch.long, device=device)
+
+            # An empty prompt has no last position to condition on; seed
+            # generation with the tokenizer's BOS (or token 0) instead of
+            # crashing on an index error.
+            if input_ids.shape[1] == 0:
+                seed_id = getattr(self._tokenizer, "bos_token_id", None)
+                if seed_id is None:
+                    seed_id = 0
+                input_ids = torch.tensor([[seed_id]], dtype=torch.long, device=device)
 
             # Generate
             with torch.no_grad():
@@ -307,33 +304,11 @@ class DaaSServer:
                 self._metrics.active_requests -= 1
             raise
 
-    def _mock_generate(self, max_tokens: int) -> dict[str, Any]:
-        """Generate mock tokens for testing without a real model."""
-
-        import random as _random
-        token_ids = [_random.randint(0, 32000) for _ in range(max_tokens)]
-        return {
-            "id": f"daas-mock-{int(time.time() * 1000)}",
-            "object": "text_completion",
-            "model": self._config.model_name,
-            "choices": [{
-                "index": 0,
-                "token_ids": token_ids,
-                "logprobs": None,
-                "finish_reason": "stop",
-            }],
-            "usage": {
-                "prompt_tokens": 0,
-                "completion_tokens": len(token_ids),
-                "total_tokens": len(token_ids),
-            },
-        }
-
     def health_check(self) -> dict[str, Any]:
         """Health check endpoint response."""
 
         return {
-            "status": "healthy",
+            "status": "healthy" if self._model is not None else "unavailable",
             "model": self._config.model_name,
             "hardware": self._config.hardware,
             "active_requests": self._metrics.active_requests,
@@ -343,9 +318,8 @@ class DaaSServer:
     def ready_check(self) -> dict[str, Any]:
         """Readiness check endpoint response."""
 
-        ready = self._model is not None or True  # Mock mode is always ready
         return {
-            "ready": ready,
+            "ready": self._model is not None,
             "model": self._config.model_name,
         }
 
@@ -494,8 +468,6 @@ class DaaSServer:
                 "(expected cpu, cuda[:N], mps, or auto)"
             )
 
-        # A real serving process never falls back to fabricated tokens.
-        self._allow_mock = False
         self._load_model()
         if self._model is None:
             raise SystemExit(

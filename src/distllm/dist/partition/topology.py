@@ -97,6 +97,9 @@ class TopologyProber:
 
         links: list[LinkProfile] = []
 
+        intra_bw = self._detect_intra_node_bandwidth()
+        inter_bw = self._detect_inter_node_bandwidth()
+
         for i, src in enumerate(node_ids):
             for j, dst in enumerate(node_ids):
                 if i >= j:
@@ -107,10 +110,9 @@ class TopologyProber:
                 )
 
                 if is_same_node:
-                    bw = self._detect_intra_node_bandwidth(src, dst)
                     links.append(LinkProfile(
                         source=src, target=dst,
-                        bandwidth_gbps=bw,
+                        bandwidth_gbps=intra_bw,
                         latency_us=self._measure_latency(src, dst),
                         is_nvlink=True,
                     ))
@@ -118,12 +120,11 @@ class TopologyProber:
                     latency = await self._measure_latency_async(
                         hosts.get(src, src), hosts.get(dst, dst),
                     )
-                    bw = self._detect_inter_node_bandwidth(src, dst)
                     links.append(LinkProfile(
                         source=src, target=dst,
-                        bandwidth_gbps=bw,
+                        bandwidth_gbps=inter_bw,
                         latency_us=latency,
-                        is_infiniband=bw > 25.0,
+                        is_infiniband=inter_bw > 25.0,
                     ))
 
         graph.links = links
@@ -147,23 +148,37 @@ class TopologyProber:
 
         return links
 
-    def _detect_intra_node_bandwidth(self, src: str, dst: str) -> float:
+    def _detect_intra_node_bandwidth(self) -> float:
+        """Measured local GPU P2P bandwidth, computed once per probe.
+
+        The measurement copies a 128 MB tensor between GPUs 0 and 1, so it
+        must not run once per link pair.  When no second GPU is available
+        the measurement raises and the configured default is used; the
+        value keeps its documented meaning (configured default), it is not
+        reported as a measurement.
+        """
         try:
             from distllm.dist.parallel import HardwareProber
             prober = HardwareProber()
             bw = prober._measure_p2p_bw(0, 1)
             return max(bw, 1.0)
         except Exception:
-            # CQ-08: intentional fail-open: fallback value returned on failure; callers handle it.
             return self._default_intra
 
-    def _detect_inter_node_bandwidth(self, src: str, dst: str) -> float:
+    def _detect_inter_node_bandwidth(self) -> float:
+        """Configured inter-node bandwidth, or the documented env override.
+
+        ``HardwareProber._measure_network_bw`` reads
+        ``DISTLLM_IB_BANDWIDTH_GBPS`` and otherwise returns the 12.5 Gbps
+        default constant — it performs no traffic measurement.  Probe the
+        environment once and report the value honestly instead of paying a
+        per-pair construction cost.
+        """
         try:
             from distllm.dist.parallel import HardwareProber
             prober = HardwareProber()
             return prober._measure_network_bw()
         except Exception:
-            # CQ-08: intentional fail-open: fallback value returned on failure; callers handle it.
             return self._default_inter
 
     def _detect_nvlink(self, num_gpus: int) -> bool:
@@ -196,8 +211,10 @@ class TopologyProber:
             await writer.wait_closed()
             return elapsed_us
         except Exception:
-            # CQ-08: intentional fail-open: fallback value returned on failure; callers handle it.
-            return 500.0
+            # Unreachable peer: report infinite latency so placement
+            # treats the link honestly instead of treating a fabricated
+            # 500us as a measurement.
+            return float("inf")
 
     @staticmethod
     def make_fallback_topology(

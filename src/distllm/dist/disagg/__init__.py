@@ -15,7 +15,10 @@ Usage::
 
     from distllm.dist.disagg import DisaggManager
 
-    mgr = DisaggManager()
+    mgr = DisaggManager(
+        transfer_fn=...,   # real KV transfer over your transport
+        decode_fn=...,     # real decode call into the decode node
+    )
     mgr.prefill_pool.register_node("node-a", "10.0.0.1:50051")
     mgr.decode_pool.register_node("node-b", "10.0.0.2:50051")
 
@@ -48,7 +51,10 @@ class DisaggManager:
 
     Usage::
 
-        mgr = DisaggManager()
+        mgr = DisaggManager(
+            transfer_fn=...,   # real KV transfer over your transport
+            decode_fn=...,     # real decode call into the decode node
+        )
         mgr.prefill_pool.register_node("node-a", "10.0.0.1:50051")
         mgr.decode_pool.register_node("node-b", "10.0.0.2:50051")
 
@@ -58,10 +64,15 @@ class DisaggManager:
             return output
     """
 
-    def __init__(self, transfer_fn: Optional[Callable] = None):
+    def __init__(
+        self,
+        transfer_fn: Optional[Callable] = None,
+        decode_fn: Optional[Callable] = None,
+    ):
         self.prefill_pool = PrefillPool()
         self.decode_pool = DecodePool()
         self.transfer_scheduler = KVCacheTransferScheduler(transfer_fn=transfer_fn)
+        self._decode_fn = decode_fn
 
     async def prefill(
         self,
@@ -129,10 +140,34 @@ class DisaggManager:
         decode_node = self.decode_pool._nodes.get(handle.decode_node_id)
         if decode_node is None:
             logger.error(f"Decode node {handle.decode_node_id} not found")
+            self.prefill_pool.release_node(handle.prefill_node_id)
             return None
 
-        await asyncio.sleep(0.01)  # placeholder for actual gRPC call
-        output_tokens = input_ids[-1:] + [42] * 10  # placeholder generation
+        if not callable(self._decode_fn):
+            logger.error(
+                "Disaggregated decode aborted for %s: no decode_fn configured",
+                handle.request_id,
+            )
+            self.decode_pool.release_node(handle.decode_node_id)
+            self.prefill_pool.release_node(handle.prefill_node_id)
+            return None
+
+        try:
+            output = self._decode_fn(
+                input_ids=input_ids,
+                handle=handle,
+                decode_node=decode_node,
+            )
+            if asyncio.iscoroutine(output):
+                output = await output
+            output_tokens = [int(token) for token in output]
+        except Exception as exc:
+            logger.error(
+                f"Disaggregated decode for {handle.request_id} failed: {exc}"
+            )
+            self.decode_pool.release_node(handle.decode_node_id)
+            self.prefill_pool.release_node(handle.prefill_node_id)
+            return None
 
         self.decode_pool.release_node(handle.decode_node_id)
         self.prefill_pool.release_node(handle.prefill_node_id)

@@ -159,11 +159,11 @@ class TestBuildMerkle:
 
 
 class TestVerifyChunk:
-    def test_no_merkle_tree_returns_true(self) -> None:
-        """Without a Merkle tree, all chunks are accepted."""
+    def test_no_merkle_tree_returns_false(self) -> None:
+        """Without a Merkle tree nothing can be trusted: fail closed."""
         dist = P2PModelDistributor(model_name="m")
-        assert dist.verify_chunk(0, b"any data") is True
-        assert dist.verify_chunk(99, b"") is True
+        assert dist.verify_chunk(0, b"any data") is False
+        assert dist.verify_chunk(99, b"") is False
 
     def test_with_merkle_tree(self) -> None:
         """verify_chunk delegates to merkle.verify_proof which handles:
@@ -273,14 +273,17 @@ class TestDownloadLayers:
 
 
 class TestAdvertiseChunks:
-    def test_is_noop(self) -> None:
+    def test_fails_closed_without_transport(self) -> None:
+        """No gossip transport is wired in: advertise_chunks must raise
+        instead of pretending peers were notified."""
         dist = P2PModelDistributor(model_name="m")
-        # Should not raise
-        dist.advertise_chunks([0, 1, 2])
+        with pytest.raises(NotImplementedError):
+            dist.advertise_chunks([0, 1, 2])
 
-    def test_empty_list(self) -> None:
+    def test_empty_list_also_raises(self) -> None:
         dist = P2PModelDistributor(model_name="m")
-        dist.advertise_chunks([])
+        with pytest.raises(NotImplementedError):
+            dist.advertise_chunks([])
 
 
 # ---------------------------------------------------------------------------

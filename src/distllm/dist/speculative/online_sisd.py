@@ -12,9 +12,9 @@ catastrophic forgetting.
 
 from __future__ import annotations
 
-import math
 import random
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -187,13 +187,8 @@ class SpeculativeFeedbackBuffer:
 # ---------------------------------------------------------------------------
 
 
-def _default_optimizer(params: list[Any], lr: float) -> Any:
-    """Placeholder optimizer factory.
-
-    In a real implementation this would instantiate ``torch.optim.AdamW``.
-    Returns a dict mimicking the optimiser interface for the stub.
-    """
-    return {"params": params, "lr": lr, "_type": "adamw"}
+LossFn = Any
+ApplyGradientsFn = Any
 
 
 class OnlineLoRAUpdater:
@@ -231,6 +226,9 @@ class OnlineLoRAUpdater:
         lora_r: int = 8,
         lora_alpha: float = 16,
         lr: float = 1e-4,
+        *,
+        loss_fn: LossFn = None,
+        apply_gradients_fn: ApplyGradientsFn = None,
     ) -> None:
         if lora_r < 1:
             raise ValueError(f"lora_r must be >= 1, got {lora_r}")
@@ -238,21 +236,29 @@ class OnlineLoRAUpdater:
             raise ValueError(f"lora_alpha must be positive, got {lora_alpha}")
         if lr <= 0:
             raise ValueError(f"lr must be positive, got {lr}")
+        if not callable(loss_fn):
+            raise ValueError(
+                "OnlineLoRAUpdater requires a callable loss_fn; "
+                "refusing to fabricate training metrics"
+            )
+        if not callable(apply_gradients_fn):
+            raise ValueError(
+                "OnlineLoRAUpdater requires a callable apply_gradients_fn; "
+                "refusing to pretend gradients were applied"
+            )
 
         self._model_ref = draft_model_ref
         self._lora_r = lora_r
         self._lora_alpha = lora_alpha
         self._lr = lr
         self._adapter_version: int = 0
+        self._loss_fn = loss_fn
+        self._apply_gradients_fn = apply_gradients_fn
 
-        # Placeholder for LoRA weight matrices: {layer_name: (A, B)}
-        # A shape: (in_features, r) , B shape: (r, out_features), or the
-        # transposed variant depending on framework convention.
+        # LoRA weight matrices supplied or updated by the training callbacks:
+        # {layer_name: (A, B)}.
         self._adapter: dict[str, tuple[Any, Any]] = {}
         self._base_weights: dict[str, Any] = {}
-
-        # Optimiser state (stub)
-        self._optimizer = _default_optimizer(list(self._adapter.values()), lr)
 
         self._lock = threading.Lock()
 
@@ -335,64 +341,25 @@ class OnlineLoRAUpdater:
     # -- Internal helpers ---------------------------------------------------
 
     def _compute_loss(self, batch: list[Trajectory]) -> dict[str, float]:
-        """Compute loss terms for a batch of trajectories.
+        """Compute loss terms using the caller-supplied training callback.
 
-        This is a framework-agnostic stub.  A real implementation would
-        invoke ``self._model_ref.forward(...)`` to obtain logits, compute
-        cross-entropy for accepted positions, negative cross-entropy for
-        rejected positions, and a KL divergence against a frozen copy of
-        the base model.
-
-        Parameters
-        ----------
-        batch : list of Trajectory
-            Sampled trajectories.
-
-        Returns
-        -------
-        dict of str -> float
-            Loss components.
+        ``loss_fn`` receives ``(batch, draft_model_ref)`` and must return a
+        mapping containing numeric ``loss``, ``accepted_nll``,
+        ``rejected_nll``, and ``kl_penalty`` values computed from the draft
+        model.  This class does not invent those values.
         """
-        # Count accepted / rejected tokens across the batch
-        total_accepted = 0
-        total_rejected = 0
-        for traj in batch:
-            for accepted in traj.accepted_mask:
-                if accepted:
-                    total_accepted += 1
-                else:
-                    total_rejected += 1
+        result = self._loss_fn(batch, self._model_ref)
+        if not isinstance(result, dict):
+            raise TypeError("loss_fn must return a metrics dict")
+        required = ("loss", "accepted_nll", "rejected_nll", "kl_penalty")
+        missing = [key for key in required if key not in result]
+        if missing:
+            raise ValueError(f"loss_fn result is missing metrics: {missing}")
+        return {key: float(result[key]) for key in required}
 
-        # Stub: simulate loss values.
-        # In production these would be actual forward-pass results.
-        accepted_nll = (
-            -math.log(0.8) * total_accepted / max(total_accepted, 1)
-            if total_accepted
-            else 0.0
-        )
-        rejected_nll = (
-            math.log(0.2) * total_rejected / max(total_rejected, 1)
-            if total_rejected
-            else 0.0
-        )
-        kl_penalty = 0.01 * (accepted_nll + abs(rejected_nll)) / 2.0
-
-        loss = accepted_nll + rejected_nll + kl_penalty
-        return {
-            "loss": loss,
-            "accepted_nll": accepted_nll,
-            "rejected_nll": rejected_nll,
-            "kl_penalty": kl_penalty,
-        }
-
-    def _apply_gradients(self, _metrics: dict[str, float]) -> None:
-        """Apply gradients to the LoRA parameters.
-
-        Stub: in a real implementation this would call
-        ``self._optimizer.step()`` and ``self._optimizer.zero_grad()``.
-        """
-        # Placeholder for actual gradient application
-        pass
+    def _apply_gradients(self, metrics: dict[str, float]) -> None:
+        """Apply gradients using the caller-supplied training callback."""
+        self._apply_gradients_fn(metrics, self)
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +399,9 @@ def create_sisd_pipeline(
     target_model: Any,
     draft_model: Any,
     config: SISDConfig | None = None,
+    *,
+    loss_fn: LossFn = None,
+    apply_gradients_fn: ApplyGradientsFn = None,
 ) -> tuple[Any, SpeculativeFeedbackBuffer, OnlineLoRAUpdater]:
     """Create the full self-improving speculative-decoding pipeline.
 
@@ -478,6 +448,8 @@ def create_sisd_pipeline(
         lora_r=config.lora_r,
         lora_alpha=config.lora_alpha,
         lr=config.lr,
+        loss_fn=loss_fn,
+        apply_gradients_fn=apply_gradients_fn,
     )
 
     # Build a lightweight wrapper that collects trajectories and feeds
@@ -506,11 +478,12 @@ def create_sisd_pipeline(
     def _background_loop() -> None:
 
         while True:
-            _time.sleep(config.update_interval_s)
+            time.sleep(config.update_interval_s)
             try:
                 updater.update(buffer)
             except Exception:
-                # Log and continue — the background loop must never die
+                # Keep the background training loop alive; synchronous
+                # callers still see failures raised by update().
                 pass
 
     updater_thread = threading.Thread(
