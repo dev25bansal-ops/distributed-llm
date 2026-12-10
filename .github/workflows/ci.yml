@@ -111,6 +111,7 @@ jobs:
           # own code, which is exactly the bare "exit code 5" in the log.
           set +e
           failed=0
+          chunk_n=0
           # No --cov-fail-under: pyproject.toml sets no fail_under floor
           # (E2) — the coverage gate is the baseline ratchet below
           # (scripts/ci/coverage_ratchet.py), which fails on a regression
@@ -121,9 +122,15 @@ jobs:
           # tests/scripts and friends are exactly that. Exit 5 is "nothing to
           # run here", not "a test failed"; anything else is a real failure.
           run_chunk() {
-            pytest "$@" -q -p no:cacheprovider \
+            # Each chunk writes its OWN coverage data file (no --cov-append):
+            # appending forced every chunk to load+copy the accumulated
+            # dataset at save time, and by chunk ~93 coverage.py raised
+            # MemoryError in flush_data with all tests passing (release run
+            # 48554623559). Files are merged once by `coverage combine`.
+            chunk_n=$((chunk_n + 1))
+            COVERAGE_FILE=".coverage.chunk$chunk_n" pytest "$@" -q -p no:cacheprovider \
               -m "not e2e and not slow and not chaos and not benchmark" \
-              --cov=distllm --cov-append --cov-report= \
+              --cov=distllm --cov-report= \
               --continue-on-collection-errors
             rc=$?
             if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
@@ -151,6 +158,7 @@ jobs:
           # silent zero would have dropped 610 tests from the matrix while the
           # job still reported success.
           run_chunk tests/*.py
+          coverage combine || true
           coverage xml || true
           exit $failed
       - name: Coverage ratchet gate (E2)
