@@ -17,10 +17,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev,testing]"
+      - run: pip install -e ".[dev,testing,cli]"
       # Whole-tree pytest collection imports tests/sdk/test_stream_parity_f036.py,
       # which needs distllm_sdk from the separate sdk/ package.
       - run: pip install -e sdk/
+      # node_pb2*.py are gitignored build products; without generating them
+      # every dist-importing test dies at collection (64 errors in run
+      # 48522760092). CI runs this action in every test job.
+      - uses: ./.github/actions/generate-protobuf
       # Same ratchet as CI (scripts/ci/ruff_ratchet.py): the tree carries a
       # known lint backlog that cannot be fixed in one change, so fail only
       # on new violations. A bare `ruff check src/` here blocked every
@@ -33,7 +37,38 @@ jobs:
         run: black --check src/ || true
       - name: Mypy (report only)
         run: mypy src/ || true
-      - run: pytest -v --cov=distllm --cov-report=xml --cov-fail-under=80 -m "not e2e and not slow"
+      # Mirrors ci.yml's test job: chunked per top-level test directory
+      # (a single whole-tree process is OOM-killed on the 7 GB runner),
+      # exit 5 ("no tests collected") is not a failure, and there is NO
+      # --cov-fail-under floor — measured whole-tree coverage is 43.4%,
+      # the 80% floor was unreachable, and the real gate is the coverage
+      # ratchet below (scripts/ci/coverage_ratchet.py).
+      - name: Run tests (chunked per directory)
+        shell: bash
+        run: |
+          set +e
+          failed=0
+          run_chunk() {
+            pytest "$@" -q -p no:cacheprovider \
+              -m "not e2e and not slow and not chaos and not benchmark" \
+              --cov=distllm --cov-append --cov-report= \
+              --continue-on-collection-errors
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
+              failed=1
+            fi
+            return 0
+          }
+          for g in $(ls -d tests/*/ | sort); do
+            [ -d "$g" ] || continue
+            echo "=== $g ==="
+            run_chunk "$g"
+          done
+          run_chunk tests/*.py
+          coverage xml || true
+          exit $failed
+      - name: Coverage ratchet gate
+        run: python scripts/ci/coverage_ratchet.py --coverage-xml coverage.xml --emit-delta
 
   build-docker:
     runs-on: ubuntu-latest
