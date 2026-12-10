@@ -31,6 +31,8 @@ import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from distllm.cli.http_client import make_console
+
 # ---------------------------------------------------------------------------
 # Check dataclass
 # ---------------------------------------------------------------------------

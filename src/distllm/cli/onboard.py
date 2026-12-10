@@ -38,6 +38,8 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
+from distllm.cli.http_client import make_console
+
 # ── Hardware detection ─────────────────────────────────────────────────────
 
 def _detect_hardware() -> dict[str, Any]:

@@ -20,6 +20,7 @@ Use :func:`client_for` instead of constructing ``httpx.Client`` directly, and
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import httpx
 
