@@ -125,6 +125,10 @@ def test_singleton_scans_only_once_across_calls(monkeypatch):
         return _fake_devices(1)
 
     monkeypatch.setattr(dr, "detect_all_devices", fake_detect_all)
+    # Pin the platform gate open: on a GPU-less CI runner detect_platform()
+    # returns "cpu" and the scan is skipped entirely (0 calls), which is the
+    # gate's correct behaviour but not what this test measures.
+    monkeypatch.setattr(dr, "detect_platform", lambda: "cuda")
 
     m1 = grm.get_gpu_resource_manager()
     m2 = grm.get_gpu_resource_manager()
