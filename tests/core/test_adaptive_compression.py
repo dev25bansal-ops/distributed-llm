@@ -320,16 +320,35 @@ class TestAdaptiveCompressionManager:
         assert results[0].model_name == "test-model"
 
     def test_concurrent_compression_jobs_unique(self):
+        # Deterministic version of the uniqueness contract: hold the first
+        # compression in-flight with a blocking compressor, so the second
+        # tick provably hits the _compressing_now guard. (The original form
+        # raced the worker thread: if compression *failed* fast — e.g. on a
+        # loaded runner — the flag cleared without recording the variant and
+        # tick 2 legitimately re-picked the model, producing 2 jobs.)
+        import threading
+
+        release = threading.Event()
+
+        class BlockingCompressor:
+            def compress(self, name, path, tag="compressed"):
+                release.wait(timeout=10)
+                return "/tmp/compressed"
+
         mgr = self.AdaptiveCompressionManager(
             config=self.AdaptiveCompressionConfig(
                 enabled=True, idle_threshold_pct=100, idle_duration_s=0,
             ),
             utilization_fn=lambda: 0.0,
             hot_swap_mgr=StubHotSwapMgr(),
+            compressor=BlockingCompressor(),
         )
-        mgr._tick()
-        mgr._tick()
-        assert len(mgr.jobs) == 1
+        try:
+            mgr._tick()
+            mgr._tick()
+            assert len(mgr.jobs) == 1
+        finally:
+            release.set()
 
     def test_job_recorded_on_compression_failure(self):
         call_count = [0]
