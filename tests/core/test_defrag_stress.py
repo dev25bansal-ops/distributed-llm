@@ -211,7 +211,9 @@ def test_concurrent_alloc_free_during_defrag():
                         mgr.allocate_sequence(seq_id, num_tokens=32)
                 finally:
                     mgr.release_lock()
-            except RuntimeError:
+            except (RuntimeError, TimeoutError):
+                # Lock contention: acquire_lock signals a missed window with
+                # TimeoutError (its documented contract), not corruption.
                 pass
             except Exception as e:
                 with errors_lock:
@@ -227,7 +229,7 @@ def test_concurrent_alloc_free_during_defrag():
                         mgr.free_sequence(seq_ids[0])
                 finally:
                     mgr.release_lock()
-            except RuntimeError:
+            except (RuntimeError, TimeoutError):
                 pass
             except Exception as e:
                 with errors_lock:
@@ -241,7 +243,7 @@ def test_concurrent_alloc_free_during_defrag():
                     defrag.defragment(mgr)
                 finally:
                     mgr.release_lock()
-            except RuntimeError:
+            except (RuntimeError, TimeoutError):
                 pass
             except Exception as e:
                 with errors_lock:

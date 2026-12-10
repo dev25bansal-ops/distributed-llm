@@ -186,6 +186,10 @@ class TestPopulateGauges:
     """
 
     def _populate(self):
+        pytest.importorskip(
+            "prometheus_client",
+            reason="prometheus_client not installed (observability extra)",
+        )
         from distllm.observability.exporter import DistLLMPrometheusExporter
         from prometheus_client import generate_latest
 
@@ -232,6 +236,10 @@ class TestPopulateGauges:
         assert _sample_value(text, "distllm_spot_interruptions_total", " ") == 5.0
 
     def test_repeated_population_does_not_inflate_counters(self):
+        pytest.importorskip(
+            "prometheus_client",
+            reason="prometheus_client not installed (observability extra)",
+        )
         from distllm.observability.exporter import DistLLMPrometheusExporter
         from prometheus_client import generate_latest
 
@@ -264,6 +272,10 @@ class TestPopulateGauges:
         exporter.populate_gauges(coordinator=_Bare())
 
     def test_record_anomaly_increments_family(self):
+        pytest.importorskip(
+            "prometheus_client",
+            reason="prometheus_client not installed (observability extra)",
+        )
         from distllm.observability.exporter import DistLLMPrometheusExporter
         from prometheus_client import generate_latest
 

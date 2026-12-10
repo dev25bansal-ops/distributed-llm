@@ -77,7 +77,7 @@ jobs:
       # the extra they fail with ModuleNotFoundError (prompt_toolkit) and with
       # empty --help output (no typer), which reads as seven broken CLI commands
       # rather than a missing test dependency.
-      - run: pip install -e ".[dev,testing,cli]"
+      - run: pip install -e ".[dev,testing,cli,observability]"
       # tests/sdk/test_stream_parity_f036.py imports distllm_sdk, which lives in
       # its own package (sdk/, distribution name distllm-sdk) and is not part
       # of the root install; without it whole-tree pytest dies at collection.
@@ -134,7 +134,16 @@ jobs:
           for g in $(ls -d tests/*/ | sort); do
             [ -d "$g" ] || continue
             echo "=== $g ==="
-            run_chunk "$g"
+            if [ "$g" = "tests/regression_high/" ]; then
+              # 70 files / ~520 tests in one coverage-traced process OOM-kills
+              # the 7 GB runner (release run 48528625328, CI leg alike). Split
+              # it so no single process holds the whole directory.
+              for f in tests/regression_high/test_*.py; do
+                run_chunk "$f"
+              done
+            else
+              run_chunk "$g"
+            fi
           done
           # Tests directly under tests/ (not in a subdirectory). Naming them
           # explicitly: `pytest tests/ --ignore-glob='tests/*/'` collects ZERO

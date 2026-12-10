@@ -122,13 +122,20 @@ class TestAtRestEncryption:
         assert first.id != second.id
 
     def test_env_kek_is_respected_and_reproducible(self, webhook_store, kek_env):
-        """The same KEK env value derives the same Fernet key (multi-replica)."""
+        """The same KEK env value derives the same Fernet key (multi-replica).
+
+        Proven through public behavior: a token wrapped under one derivation
+        must decrypt under the other. (Key bytes themselves are never compared
+        — reaching into Fernet internals is what made this test version-brittle.)
+        """
         key_a = webhooks_routes._get_fernet()
         assert key_a is not None
-        # A second module-resolution (fresh cache) must yield the same cipher.
+        token = key_a.encrypt(b"multi-replica-probe")
+        # A second module-resolution (fresh cache) must derive an equivalent key.
         webhooks_routes._fernet_cache = None
         key_b = webhooks_routes._get_fernet()
-        assert key_a is key_b or key_a._signing_key == key_b._signing_key
+        assert key_b is not None
+        assert key_b.decrypt(token) == b"multi-replica-probe"
 
     def test_kek_derivation_accepts_raw_32_byte_key(self, monkeypatch, tmp_path):
         """A 43-char base64url 32-byte key is used directly, not stretched."""

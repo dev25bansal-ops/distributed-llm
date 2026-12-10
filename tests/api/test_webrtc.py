@@ -318,6 +318,9 @@ class TestICE:
         self, client: TestClient, auth_header: dict[str, str]
     ) -> None:
         """The success path stays a 200 {"status": "ok"}."""
+        # The route 503s before touching the transport when aiortc is absent,
+        # so this success path only exists where the dependency is installed.
+        pytest.importorskip("aiortc")
         sid = _seed_session("ice-session-ok")
 
         class _RecordingTransport:

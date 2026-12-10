@@ -961,17 +961,24 @@ class TestConstrainedConstraint:
     def test_get_logits_mask_timing(self, token_index, json_fsm):
         """Constrained get_logits_mask should not be excessively slow."""
         constraint = ConstrainedConstraint(json_fsm, token_index)
-        # Baseline: torch.zeros allocation
-        baseline_start = time.perf_counter()
-        for _ in range(50):
+        # Warm up both paths (first-call imports/lazy init must not count).
+        for _ in range(5):
             _ = torch.zeros(256, dtype=torch.bool)
-        baseline_elapsed = time.perf_counter() - baseline_start
-
-        # Constrained: get_logits_mask with FSM
-        constrained_start = time.perf_counter()
-        for _ in range(50):
             _ = constraint.get_logits_mask(256)
-        constrained_elapsed = time.perf_counter() - constrained_start
+
+        def _timed(fn) -> float:
+            # Best of three: a single measurement on a loaded CI runner is
+            # scheduler noise (the ratio hit 254x once from one hiccup).
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                for _ in range(50):
+                    fn()
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        baseline_elapsed = _timed(lambda: torch.zeros(256, dtype=torch.bool))
+        constrained_elapsed = _timed(lambda: constraint.get_logits_mask(256))
 
         # Constrained should not be more than 100x slower than baseline
         # (accounts for FSM traversal + token index lookups)
