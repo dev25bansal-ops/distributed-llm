@@ -35,7 +35,7 @@ import threading
 _random = random
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from distllm._optional_deps import optional_import
 

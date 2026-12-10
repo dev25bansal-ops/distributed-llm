@@ -11,6 +11,8 @@ import typer
 from distllm.cli.http_client import auth_headers as _cli_auth_headers
 from distllm.cli.http_client import make_console
 
+from rich.table import Table
+
 console = make_console()
 
 
