@@ -8,21 +8,37 @@ from rich.console import Console
 from rich.table import Table
 
 from distllm.prompts.library import (
-    get_prompt,
-    list_categories,
-    list_by_category,
-    search_prompts,
     SYSTEM_PROMPTS,
+    get_prompt,
+    list_by_category,
+    list_categories,
+    search_prompts,
 )
 
 prompt_app = typer.Typer(help="Browse and use built-in system prompt templates")
-_console = Console()
+from distllm.cli.http_client import make_console
+
+_console = make_console()
+
+
+def _print_json(payload) -> None:
+    """Emit machine-readable JSON on stdout without Rich post-processing.
+
+    ``Console.print`` soft-wraps long lines at the terminal width, inserting
+    real newlines inside JSON string values and corrupting the document
+    (``--json`` output then fails ``json.load``).  ``markup=False`` and
+    ``highlight=False`` additionally keep prompt text containing ``[...]``
+    from being reinterpreted as Rich markup.  ``soft_wrap=True`` disables
+    wrapping entirely, so the output parses at any ``COLUMNS``.
+    """
+    text = payload if isinstance(payload, str) else _json.dumps(payload, indent=2)
+    _console.print(text, soft_wrap=True, markup=False, highlight=False)
 
 
 @prompt_app.command("list")
 def prompt_list(
-    category: Optional[str] = typer.Option(None, "--category", "-c", help="Filter by category"),
-    search: Optional[str] = typer.Option(None, "--search", "-s", help="Search prompts by name, description, or tags"),
+    category: str | None = typer.Option(None, "--category", "-c", help="Filter by category"),
+    search: str | None = typer.Option(None, "--search", "-s", help="Search prompts by name, description, or tags"),
     json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
     """List available system prompt templates."""
@@ -38,7 +54,7 @@ def prompt_list(
             {"id": p.id, "category": p.category, "name": p.name, "description": p.description, "tags": p.tags}
             for p in results
         ]
-        _console.print(_json.dumps(data, indent=2))
+        _print_json(data)
         return
 
     if not results:
@@ -69,11 +85,11 @@ def prompt_show(
     """Show full details of a specific prompt template."""
     prompt = get_prompt(prompt_id)
     if prompt is None:
-        _console.print(f"[red]Prompt '{prompt_id}' not found. Use 'distllm prompt list' to see available prompts.[/red]")
+        _console.print(f"[red]Prompt '{prompt_id}' not found. Use 'distllm model prompt list' to see available prompts.[/red]")
         raise typer.Exit(1)
 
     if json:
-        _console.print(_json.dumps({
+        _print_json({
             "id": prompt.id,
             "category": prompt.category,
             "name": prompt.name,
@@ -81,7 +97,7 @@ def prompt_show(
             "prompt": prompt.prompt,
             "tags": prompt.tags,
             "version": prompt.version,
-        }, indent=2))
+        })
         return
 
     _console.print(f"[bold cyan]ID:[/bold cyan]          {prompt.id}")
@@ -102,7 +118,7 @@ def prompt_categories(
     """List all prompt categories."""
     cats = list_categories()
     if json:
-        _console.print(_json.dumps(cats, indent=2))
+        _print_json(cats)
         return
 
     table = Table(title=f"Prompt Categories ({len(cats)})")
@@ -129,11 +145,11 @@ def prompt_use(
         raise typer.Exit(1)
 
     if json:
-        _console.print(_json.dumps({
+        _print_json({
             "role": "system",
             "content": prompt.prompt,
             "id": prompt.id,
             "name": prompt.name,
-        }, indent=2))
+        })
     else:
         _console.print(prompt.prompt)

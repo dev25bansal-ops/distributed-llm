@@ -9,12 +9,12 @@ import asyncio
 import json
 import time
 from collections import defaultdict, deque
-from typing import Any, AsyncGenerator
+from collections.abc import AsyncGenerator
+from typing import Any
 
 from fastapi import WebSocket
 from fastapi.responses import StreamingResponse
 from loguru import logger
-
 
 # ---------------------------------------------------------------------------
 # Connection manager with per-client subscriptions
@@ -73,6 +73,7 @@ class ConnectionManager:
             try:
                 await conn.send_text(data)
             except Exception:
+                # CQ-08: failure is recorded/handled inline (caller-visible or cleanup); not propagated.
                 disconnected.add(conn)
         self.active_connections -= disconnected
 
@@ -85,6 +86,7 @@ class ConnectionManager:
         try:
             await websocket.send_text(json.dumps(message))
         except Exception:
+            # CQ-08: failure is recorded/handled inline (caller-visible or cleanup); not propagated.
             self.disconnect(websocket)
 
     def clients_due(self, now: float) -> list[WebSocket]:
@@ -137,6 +139,10 @@ class MetricsCollector:
         self._active_requests: deque[int] = deque(maxlen=120)
         self._last_collected: float = time.time()
         self._pipeline_topology: dict = {}
+        # N7: per-(model, partition) verification-history store.
+        from distllm.dashboard.verification_history import VerificationHistoryStore
+
+        self._verification_store = VerificationHistoryStore()
 
     def record_request(self, latency_ms: float, ttft_ms: float = 0,
                        tokens_per_sec: float = 0, model: str = "",
@@ -159,6 +165,31 @@ class MetricsCollector:
     def record_speculative(self, draft_count: int, accepted_count: int):
         self._spec_drafts += draft_count
         self._spec_accepted += accepted_count
+
+    def record_verification(self, model, partition, draft_logits, target_logits,
+                            draft_token_id, target_token_id, acceptance=None):
+        """Record one spec-decode verification (N7) and return its entry.
+
+        When *acceptance* is explicitly given it also folds one draft /
+        accept-or-reject into the speculative counters; without it the
+        spec counters are untouched.
+        """
+        entry = self._verification_store.record(
+            model, partition, draft_logits, target_logits,
+            draft_token_id, target_token_id, acceptance=acceptance,
+        )
+        if acceptance is not None:
+            self._spec_drafts += 1
+            if acceptance:
+                self._spec_accepted += 1
+        return entry
+
+    def verification_history(self) -> list[dict]:
+        """All recorded verification entries across (model, partition) keys."""
+        out: list[dict] = []
+        for model, partition in self._verification_store.keys():
+            out.extend(self._verification_store.history(model, partition))
+        return out
 
     def record_gpu_util(self, node_id: str, util_pct: float):
         self._gpu_util[node_id].append(util_pct)
@@ -249,6 +280,7 @@ class MetricsCollector:
             },
             "requests_by_model": dict(self._requests_by_model),
             "requests_by_endpoint": dict(self._requests_by_endpoint),
+            "verification_history": self.verification_history(),
         }
 
 
@@ -300,6 +332,7 @@ async def collect_metrics_snapshot(coordinator) -> dict:
                 try:
                     gpu_util = gpu_util()
                 except Exception:
+                    # CQ-08: intentional fail-open: fallback default assigned on failure.
                     gpu_util = 0
             collector.record_gpu_util(node_id, float(gpu_util))
             node_info = {
@@ -476,6 +509,7 @@ async def metrics_broadcaster(coordinator, interval: float = 0.2):
                     try:
                         await conn.send_text(json.dumps(message))
                     except Exception:
+                        # CQ-08: failure is recorded/handled inline (caller-visible or cleanup); not propagated.
                         manager.disconnect(conn)
                     else:
                         manager.mark_sent(conn, now)

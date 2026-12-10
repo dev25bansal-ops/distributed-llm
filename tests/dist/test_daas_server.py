@@ -17,6 +17,58 @@ import pytest
 from distllm.dist.daas_server import DaaSConfig, DaaSMetrics, DaaSServer
 
 
+class _FakeTokenizer:
+    """Deterministic tokenizer double for the DaaS generation path."""
+
+    eos_token_id: int | None = None
+
+    def encode(self, text, return_tensors=None):
+        import torch
+
+        ids = [ord(ch) % 1000 + 1 for ch in text]
+        tensor = torch.tensor([ids], dtype=torch.long)
+        return tensor.to("cpu") if return_tensors else ids
+
+
+class _FakeModel:
+    """Callable model double returning fixed logits.
+
+    Argmax (temperature=0) always picks token 7; sampling with
+    temperature=1.0 picks from a two-token distribution via torch's own
+    multinomial.  ``parameters()`` yields a CPU parameter so the server's
+    device discovery works without CUDA.
+    """
+
+    def __init__(self) -> None:
+        import torch
+
+        self._param = torch.nn.Parameter(torch.zeros(1))
+        self._logits = torch.full((1, 1, 64), -10.0)
+        self._logits[0, 0, 7] = 10.0
+
+    def parameters(self):
+        return iter([self._param])
+
+    def __call__(self, input_ids):
+        import torch
+
+        class _Out:
+            pass
+
+        out = _Out()
+        out.logits = self._logits.repeat(1, input_ids.shape[1], 1).clone()
+        return out
+
+
+def _loaded_server(config: DaaSConfig | None = None) -> DaaSServer:
+    """DaaSServer with a real (test-boundary) model and tokenizer installed,
+    so _generate exercises the production generation loop."""
+    server = DaaSServer(config)
+    server._model = _FakeModel()
+    server._tokenizer = _FakeTokenizer()
+    return server
+
+
 # =========================================================================
 # DaaSConfig
 # =========================================================================
@@ -178,17 +230,25 @@ class TestDaaSServerEndpoints:
     def test_health_check(self) -> None:
         server = DaaSServer()
         result = server.health_check()
-        assert result["status"] == "healthy"
+        assert result["status"] == "unavailable"  # no model loaded
         assert result["model"] == "SmolLM-135M"
         assert result["hardware"] == "cpu"
         assert result["active_requests"] == 0
         assert isinstance(result["uptime_s"], float)
 
+    def test_health_check_when_loaded(self) -> None:
+        server = _loaded_server()
+        assert server.health_check()["status"] == "healthy"
+
     def test_ready_check(self) -> None:
         server = DaaSServer()
         result = server.ready_check()
-        assert result["ready"] is True  # mock mode always ready
+        assert result["ready"] is False  # no model loaded -> not ready
         assert result["model"] == "SmolLM-135M"
+
+    def test_ready_check_when_loaded(self) -> None:
+        server = _loaded_server()
+        assert server.ready_check()["ready"] is True
 
     def test_metrics_initial(self) -> None:
         server = DaaSServer()
@@ -265,112 +325,96 @@ class TestDaaSServerRateLimit:
         assert server._check_rate_limit("b") is False
 
 
-class TestDaaSServerMockGenerate:
-    """Mock generation (_mock_generate)."""
+class TestDaaSServerGenerateWithoutModel:
+    """Fail-closed contract: no fabricated tokens when no model is loaded."""
 
-    def test_structure(self) -> None:
+    def test_generate_without_model_raises(self) -> None:
         server = DaaSServer()
-        result = server._mock_generate(5)
-        assert result["object"] == "text_completion"
-        assert result["model"] == "SmolLM-135M"
-        assert len(result["choices"]) == 1
-        assert result["choices"][0]["finish_reason"] == "stop"
-        assert result["choices"][0]["logprobs"] is None
-        assert result["usage"]["completion_tokens"] == 5
-        assert result["usage"]["total_tokens"] == 5
-        assert result["usage"]["prompt_tokens"] == 0
+        with pytest.raises(RuntimeError, match="is not loaded"):
+            server._generate(prompt=[1], max_tokens=2)
 
-    def test_zero_tokens(self) -> None:
+    def test_generate_without_model_counts_error_and_releases_slot(self) -> None:
         server = DaaSServer()
-        result = server._mock_generate(0)
-        assert result["usage"]["completion_tokens"] == 0
-        assert result["choices"][0]["token_ids"] == []
+        with pytest.raises(RuntimeError):
+            server._generate(prompt=[1], max_tokens=2)
+        assert server._metrics.errors == 1
+        assert server._metrics.active_requests == 0
+        assert server._metrics.total_tokens_generated == 0
 
-    def test_token_ids_in_range(self) -> None:
+    def test_no_mock_generate_method(self) -> None:
         server = DaaSServer()
-        result = server._mock_generate(200)
-        ids = result["choices"][0]["token_ids"]
-        assert len(ids) == 200
-        for tid in ids:
-            assert 0 <= tid <= 32000
-
-    def test_id_prefix(self) -> None:
-        server = DaaSServer()
-        result = server._mock_generate(1)
-        assert result["id"].startswith("daas-mock-")
-
-    def test_model_name_reflects_config(self) -> None:
-        server = DaaSServer(DaaSConfig(model_name="OtherModel"))
-        result = server._mock_generate(3)
-        assert result["model"] == "OtherModel"
+        assert not hasattr(server, "_mock_generate")
 
 
 class TestDaaSServerGenerate:
-    """Real _generate in mock mode (no torch/model loaded)."""
+    """Real _generate against the deterministic test-boundary model."""
 
-    def test_mock_mode_list_prompt(self) -> None:
-        server = DaaSServer()
-        result = server._generate(prompt=[101, 102], max_tokens=4)
+    def test_list_prompt(self) -> None:
+        server = _loaded_server()
+        result = server._generate(prompt=[101, 102], max_tokens=4, temperature=0)
         assert result["object"] == "text_completion"
-        # Mock mode always returns prompt_tokens=0
-        assert result["usage"]["prompt_tokens"] == 0
+        assert result["id"].startswith("daas-")
+        # The fake model's argmax is token 7 every step.
+        assert result["choices"][0]["token_ids"] == [7, 7, 7, 7]
+        assert result["usage"]["prompt_tokens"] == 2
         assert result["usage"]["completion_tokens"] == 4
-        assert len(result["choices"][0]["token_ids"]) == 4
 
-    def test_mock_mode_string_prompt(self) -> None:
-        server = DaaSServer()
-        result = server._generate(prompt="hello world", max_tokens=3)
-        # String prompts are encoded via tokenizer; when no tokenizer is
-        # loaded the mock path uses the string as-is as the prompt length 0
-        # in the usage dictionary.
+    def test_string_prompt(self) -> None:
+        server = _loaded_server()
+        result = server._generate(prompt="hello world", max_tokens=3, temperature=0)
+        assert result["choices"][0]["token_ids"] == [7, 7, 7]
+        # String prompt usage counts 0 prompt tokens (encoded length is
+        # not reported by this endpoint; that is the documented behavior).
         assert result["usage"]["prompt_tokens"] == 0
 
     def test_zero_max_tokens(self) -> None:
-        server = DaaSServer()
+        server = _loaded_server()
         result = server._generate(prompt=[1], max_tokens=0)
         assert result["usage"]["completion_tokens"] == 0
         assert result["choices"][0]["token_ids"] == []
 
     def test_max_tokens_capped_by_config(self) -> None:
-        """The max_tokens_per_request cap only applies in the real model path,
-        not in mock mode (where _mock_generate accepts the raw max_tokens)."""
-        server = DaaSServer(DaaSConfig(max_tokens_per_request=4))
-        result = server._generate(prompt=[1], max_tokens=100)
-        # Mock mode uses max_tokens directly (no cap)
-        assert result["usage"]["completion_tokens"] == 100
+        """The max_tokens_per_request cap applies in the real model path."""
+        server = _loaded_server(DaaSConfig(max_tokens_per_request=4))
+        result = server._generate(prompt=[1], max_tokens=100, temperature=0)
+        assert result["usage"]["completion_tokens"] == 4
 
     def test_empty_list_prompt(self) -> None:
-        server = DaaSServer()
-        result = server._generate(prompt=[], max_tokens=2)
+        server = _loaded_server()
+        result = server._generate(prompt=[], max_tokens=2, temperature=0)
         assert result["usage"]["prompt_tokens"] == 0
+        assert result["usage"]["completion_tokens"] == 2
 
     def test_metrics_updated_after_generate(self) -> None:
-        """Mock mode now properly updates metrics."""
-        server = DaaSServer()
+        server = _loaded_server()
         assert server._metrics.total_requests == 0
-        result = server._generate(prompt=[1, 2, 3], max_tokens=5)
+        result = server._generate(prompt=[1, 2, 3], max_tokens=5, temperature=0)
         assert server._metrics.total_requests == 1
         assert server._metrics.total_tokens_generated == 5
         assert server._metrics.total_latency_s > 0
         assert server._metrics.active_requests == 0
         assert result is not None
 
-    def test_invalid_prompt_type_falls_through(self) -> None:
-        """An invalid prompt type is caught by mock mode and returns OK."""
-        server = DaaSServer()
-        result = server._generate(prompt=12345, max_tokens=5)  # type: ignore[arg-type]
-        # Mock mode does not inspect the prompt type, so it succeeds.
-        assert result["object"] == "text_completion"
+    def test_invalid_prompt_type_raises(self) -> None:
+        """An invalid prompt type is rejected, not silently accepted."""
+        server = _loaded_server()
+        with pytest.raises(Exception):
+            server._generate(prompt=12345, max_tokens=5)  # type: ignore[arg-type]
+        assert server._metrics.errors == 1
+        assert server._metrics.active_requests == 0
 
     def test_with_logprobs_enabled(self) -> None:
-        server = DaaSServer(DaaSConfig(enable_logprobs=True))
-        result = server._generate(prompt=[1], max_tokens=3)
+        server = _loaded_server(DaaSConfig(enable_logprobs=True))
+        result = server._generate(prompt=[1], max_tokens=3, temperature=0)
         assert result["object"] == "text_completion"
+        assert result["choices"][0]["logprobs"] is not None
+        assert len(result["choices"][0]["logprobs"]["token_logprobs"]) == 3
 
     def test_with_logprobs_disabled(self) -> None:
-        server = DaaSServer(DaaSConfig(enable_logprobs=False))
-        result = server._generate(prompt=[1], max_tokens=3)
+        server = _loaded_server(DaaSConfig(enable_logprobs=False))
+        result = server._generate(prompt=[1], max_tokens=3, temperature=0)
         assert result["object"] == "text_completion"
+        assert result["choices"][0]["logprobs"] is None
 
 
 class TestDaaSServerLoadModel:
@@ -383,10 +427,10 @@ class TestDaaSServerLoadModel:
         assert server._model is not None
 
     def test_load_model_fallback_to_mock(self) -> None:
-        """Without torch, _load_model warns and leaves _model as None."""
+        """Without torch, _load_model leaves _model as None (fail-closed)."""
         server = DaaSServer()
         server._load_model()
-        assert server._model is None  # falls back to mock mode
+        assert server._model is None  # generation will refuse, not fabricate
 
 
 class TestDaaSServerFastAPI:
@@ -399,20 +443,36 @@ class TestDaaSServerFastAPI:
         assert app.version == "0.1.0"
 
     def test_health_endpoint(self) -> None:
-        server = DaaSServer()
+        server = _loaded_server()
         app = server.create_app()
         client = TestClient(app)
         resp = client.get("/health")
         assert resp.status_code == 200
         assert resp.json()["status"] == "healthy"
 
-    def test_ready_endpoint(self) -> None:
+    def test_health_endpoint_unloaded(self) -> None:
         server = DaaSServer()
+        app = server.create_app()
+        client = TestClient(app)
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "unavailable"
+
+    def test_ready_endpoint(self) -> None:
+        server = _loaded_server()
         app = server.create_app()
         client = TestClient(app)
         resp = client.get("/ready")
         assert resp.status_code == 200
         assert resp.json()["ready"] is True
+
+    def test_ready_endpoint_unloaded(self) -> None:
+        server = DaaSServer()
+        app = server.create_app()
+        client = TestClient(app)
+        resp = client.get("/ready")
+        assert resp.status_code == 200
+        assert resp.json()["ready"] is False
 
     def test_metrics_endpoint(self) -> None:
         server = DaaSServer(DaaSConfig(api_key="k"))
@@ -434,6 +494,21 @@ class TestDaaSServerFastAPI:
         assert data["data"][0]["object"] == "model"
 
     def test_completions_success(self) -> None:
+        server = _loaded_server()
+        app = server.create_app()
+        client = TestClient(app)
+        resp = client.post(
+            "/v1/completions",
+            json={"prompt": [1, 2, 3], "max_tokens": 5, "temperature": 0},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["object"] == "text_completion"
+        assert len(data["choices"]) == 1
+        assert data["choices"][0]["token_ids"] == [7, 7, 7, 7, 7]
+
+    def test_completions_without_model_fails(self) -> None:
+        """No model loaded -> 500, never fabricated tokens."""
         server = DaaSServer()
         app = server.create_app()
         client = TestClient(app)
@@ -441,39 +516,36 @@ class TestDaaSServerFastAPI:
             "/v1/completions",
             json={"prompt": [1, 2, 3], "max_tokens": 5},
         )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["object"] == "text_completion"
-        assert len(data["choices"]) == 1
+        assert resp.status_code == 500
 
     def test_completions_string_prompt(self) -> None:
-        server = DaaSServer()
+        server = _loaded_server()
         app = server.create_app()
         client = TestClient(app)
         resp = client.post(
             "/v1/completions",
-            json={"prompt": "Hello", "max_tokens": 3},
+            json={"prompt": "Hello", "max_tokens": 3, "temperature": 0},
         )
         assert resp.status_code == 200
 
     def test_completions_no_prompt(self) -> None:
         """Missing prompt defaults to empty list."""
-        server = DaaSServer()
+        server = _loaded_server()
         app = server.create_app()
         client = TestClient(app)
-        resp = client.post("/v1/completions", json={})
+        resp = client.post("/v1/completions", json={"temperature": 0})
         assert resp.status_code == 200
 
     def test_completions_default_parameters(self) -> None:
         """Only prompt provided; all other params use defaults."""
-        server = DaaSServer()
+        server = _loaded_server()
         app = server.create_app()
         client = TestClient(app)
         resp = client.post("/v1/completions", json={"prompt": [1]})
         assert resp.status_code == 200
 
     def test_completions_with_temperature_topk_topp(self) -> None:
-        server = DaaSServer()
+        server = _loaded_server()
         app = server.create_app()
         client = TestClient(app)
         resp = client.post(
@@ -502,7 +574,7 @@ class TestDaaSServerFastAPI:
         assert "detail" in resp.json()
 
     def test_completions_auth_valid(self) -> None:
-        server = DaaSServer(DaaSConfig(api_key="secret-123"))
+        server = _loaded_server(DaaSConfig(api_key="secret-123"))
         app = server.create_app()
         client = TestClient(app)
         resp = client.post(
@@ -539,7 +611,7 @@ class TestDaaSServerFastAPI:
     # --- Rate limiting via endpoints ---
 
     def test_completions_rate_limited(self) -> None:
-        server = DaaSServer(DaaSConfig(api_key="", rate_limit_per_minute=1))
+        server = _loaded_server(DaaSConfig(api_key="", rate_limit_per_minute=1))
         app = server.create_app()
         client = TestClient(app)
 
@@ -599,7 +671,7 @@ class TestDaaSServerFastAPI:
     # --- Metrics reflect activity ---
 
     def test_metrics_updates_after_completions(self) -> None:
-        server = DaaSServer(DaaSConfig(api_key="k"))
+        server = _loaded_server(DaaSConfig(api_key="k"))
         app = server.create_app()
         client = TestClient(app)
         h = {"Authorization": "Bearer k"}

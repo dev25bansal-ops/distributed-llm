@@ -3,16 +3,18 @@
 Profiles model inference performance: latency, throughput, memory.
 """
 
-import time
 import json
+import time
 from typing import Any
 
 import httpx
+import typer
 from rich.console import Console
 from rich.table import Table
 
+from distllm.cli.http_client import client_for, make_console
 
-console = Console()
+console = make_console()
 
 
 def run_profile(
@@ -42,9 +44,9 @@ def run_profile(
     for i in range(num_iterations):
         start = time.time()
         try:
-            with httpx.Client(timeout=120.0) as client:
+            with client_for(host, port, timeout=120.0) as client:
                 response = client.post(
-                    f"http://{host}:{port}/v1/completions",
+                    "/v1/completions",
                     json={
                         "model": model,
                         "prompt": f"Token sequence: {prompt_tokens[:10]}...",
@@ -77,6 +79,7 @@ def run_profile(
             console.print(f"  [{i+1}/{num_iterations}] [red]Connection failed[/red]")
             results.append({"iteration": i + 1, "error": "connection_failed"})
         except Exception as e:
+            # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
             console.print(f"  [{i+1}/{num_iterations}] [red]Error: {e}[/red]")
             results.append({"iteration": i + 1, "error": str(e)})
 
@@ -84,7 +87,10 @@ def run_profile(
     successful = [r for r in results if "error" not in r]
     if not successful:
         console.print("[red]No successful iterations. Check that the API server is running.[/red]")
-        return
+        # Zero successful iterations is a failed profile run, not a pass. A
+        # dead server or a rejected key used to print this and exit 0; the
+        # sibling benchmark commands exit 2 on the same failure.
+        raise typer.Exit(2)
 
     latencies = [r["total_latency_ms"] for r in successful]
     ttfts = [r["ttft_ms"] for r in successful]

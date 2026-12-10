@@ -6,12 +6,43 @@ import gc
 import inspect
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import torch
-import torch.nn as nn
+if TYPE_CHECKING:
+    from transformers import BitsAndBytesConfig
+
+# torch and transformers are [self-hosted]-extra dependencies. This module is
+# imported by the coordinator, the API server and the worker on their startup
+# paths, so unconditional imports here made every console-script entry point
+# require the full ML stack. All uses are inside methods except DTYPE_MAP,
+# which is built lazily below; touching torch without it installed raises a
+# RuntimeError naming the fix.
+class _MlStackNotInstalled:
+    def __init__(self, package: str) -> None:
+        self._package = package
+
+    def __getattr__(self, name: str):
+        raise RuntimeError(
+            f"{self._package} is required for model partitioning. Install the "
+            "ML stack: pip install 'distributed-llm[self-hosted]'"
+        )
+
+
+try:
+    import torch
+    import torch.nn as nn
+except ImportError:  # pragma: no cover - exercised only on torch-free installs
+    torch = _MlStackNotInstalled("torch")  # type: ignore[assignment]
+    nn = _MlStackNotInstalled("torch")  # type: ignore[assignment]
+
 from loguru import logger
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+
+try:
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+except ImportError:  # pragma: no cover - exercised only on torch-free installs
+    AutoConfig = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
+    AutoModelForCausalLM = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
+    AutoTokenizer = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
 
 from distllm.config.settings import QuantizationSettings as QuantizationConfig
 from distllm.dist.fsdp import FSDPConfig, FSDPShard
@@ -25,7 +56,15 @@ def _get_trusted_models() -> set[str]:
 
 _TRUSTED_FROM_REGISTRY = _get_trusted_models()
 
-DTYPE_MAP = {"float16": torch.float16, "float32": torch.float32, "bfloat16": torch.bfloat16}
+
+def _dtype_map() -> dict[str, Any]:
+    """Build the dtype map lazily: torch.float16 is evaluated on first use,
+    not at import, so this module loads on a torch-free install."""
+    return {
+        "float16": torch.float16,
+        "float32": torch.float32,
+        "bfloat16": torch.bfloat16,
+    }
 
 
 def _find_attr(model: Any, candidates: list[str]) -> Any:
@@ -44,7 +83,7 @@ def _get_base_prefix(model: Any) -> str:
     return ""
 
 
-def build_quantization_config(quant_config: QuantizationConfig | None) -> "BitsAndBytesConfig | None":
+def build_quantization_config(quant_config: QuantizationConfig | None) -> BitsAndBytesConfig | None:
     """Build a BitsAndBytesConfig from QuantizationConfig dataclass."""
     if quant_config.method == "none":
         return None
@@ -57,7 +96,7 @@ def build_quantization_config(quant_config: QuantizationConfig | None) -> "BitsA
     if quant_config.method == "bnb_4bit":
         return BitsAndBytesConfig(
             load_in_4bit=True,
-            bnb_4bit_compute_dtype=DTYPE_MAP.get(quant_config.bnb_4bit_compute_dtype, torch.float16),
+            bnb_4bit_compute_dtype=_dtype_map().get(quant_config.bnb_4bit_compute_dtype, torch.float16),
             bnb_4bit_quant_type=quant_config.bnb_4bit_quant_type,
             bnb_4bit_use_double_quant=quant_config.bnb_4bit_use_double_quant,
         )
@@ -107,7 +146,7 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 class ModelPartitioner:
     """Splits a model's layers across multiple nodes for pipeline parallelism."""
 
-    def __init__(self, model_name: str, device: str = "auto", dtype: str = "float16", trust_remote_code: bool | None = None, quantization_config: QuantizationConfig | None = None, compression_config: Any = None):
+    def __init__(self, model_name: str, device: str = "auto", dtype: str = "float16", trust_remote_code: bool | None = None, quantization_config: QuantizationConfig | None = None, compression_config: Any = None, cache_dir: str | None = None):
         self.model_name = model_name
         self.device = device
         self.dtype = dtype
@@ -115,6 +154,10 @@ class ModelPartitioner:
         self.model_revision = hf_revision()
         self.quantization_config = quantization_config
         self.compression_config = compression_config
+        # Where HuggingFace downloads land. None means "use the library default"
+        # ($HF_HOME/~/.cache/huggingface), which is what every call site did
+        # before this parameter existed — so passing None changes nothing.
+        self.cache_dir = cache_dir
         self.config = None
         self.tokenizer = None
 
@@ -157,14 +200,16 @@ class ModelPartitioner:
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
 
-        torch_dtype = DTYPE_MAP.get(self.dtype, torch.float16)
+        torch_dtype = _dtype_map().get(self.dtype, torch.float16)
         quant_config = build_quantization_config(self.quantization_config) if self.quantization_config else None
 
         model_kwargs = {
@@ -180,6 +225,7 @@ class ModelPartitioner:
         self.full_model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
             **model_kwargs,
         )
 
@@ -246,15 +292,17 @@ class ModelPartitioner:
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
 
         device = device or self.device
-        torch_dtype = DTYPE_MAP.get(self.dtype, torch.float16)
+        torch_dtype = _dtype_map().get(self.dtype, torch.float16)
 
         # Try selective safetensors loading first
         if self._try_load_selective(start_layer, end_layer, total_layers, device, torch_dtype, trust):
@@ -278,6 +326,7 @@ class ModelPartitioner:
         model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
             **model_kwargs,
         )
         model.eval()
@@ -451,6 +500,7 @@ class ModelPartitioner:
             partial_model.load_state_dict(state_dict, strict=False, assign=True)
             return True
         except Exception:
+            # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
             return False
 
     def _extract_subset(self, full_model: Any, start_layer: int, end_layer: int, total_layers: int, device: str) -> None:
@@ -513,6 +563,25 @@ class ModelPartitioner:
 
         if layers_attr is None:
             raise ModelLoadError(self.model_name, "Cannot find transformer layers")
+
+        # RoPE module (Llama/Qwen2/Mistral/SmolLM).  Modern transformers
+        # decoder layers take `position_embeddings=(cos, sin)` explicitly
+        # instead of computing rotary inside attention; without this the
+        # layer forward raises "cannot unpack non-iterable NoneType object"
+        # on the first attention call of every subset node.
+        for attr in ['rotary_emb', 'rotary']:
+            rotary = getattr(base_model, attr, None)
+            if rotary is not None:
+                self.rotary_emb = rotary.to(device)
+                logger.info(f"Loaded rotary embedding ({attr})")
+                break
+        else:
+            for layer in layers_attr[start_layer:start_layer + 1]:
+                if "position_embeddings" in inspect.signature(layer.forward).parameters:
+                    self.rotary_emb = getattr(layer, "rotary_emb", None)
+                    if self.rotary_emb is not None:
+                        logger.info("Loaded rotary embedding (from decoder layer)")
+                    break
 
         self.layers = nn.ModuleList()
         self.assigned_layers = []
@@ -607,6 +676,29 @@ class ModelPartitioner:
         shards after.
         """
         new_past_key_values = []
+        # ``hidden_states`` arrives from the wire on CPU (protobuf decode) while
+        # the layer weights live on the model device. Move it (and any matching
+        # inputs) onto the weight's device before the layer loop, or every
+        # matmul raises "Expected all tensors to be on the same device".
+        if len(self.layers) > 0:
+            anchor = getattr(self.layers[0], "input_layernorm", None)
+            if anchor is None:
+                anchor = self.layers[0]
+            anchor_w = getattr(anchor, "weight", None)
+            if anchor_w is not None and hidden_states.device != anchor_w.device:
+                hidden_states = hidden_states.to(anchor_w.device)
+                if position_ids is not None:
+                    position_ids = position_ids.to(anchor_w.device)
+                if attention_mask is not None:
+                    attention_mask = attention_mask.to(anchor_w.device)
+                if past_key_values:
+                    past_key_values = [
+                        (
+                            (k.to(anchor_w.device) if k is not None else None,
+                             v.to(anchor_w.device) if v is not None else None),
+                        )
+                        for (k, v) in past_key_values
+                    ]
         seq_len = hidden_states.shape[1]
 
         if position_ids is None:
@@ -722,6 +814,16 @@ class ModelPartitioner:
         if fsdp is not None:
             fsdp.gather()
 
+        # The token IDs arrive from the wire on CPU (protobuf deserialization)
+        # while the embedding weight is on the model device; indexing a CUDA
+        # embedding with a CPU index tensor raises "Expected all tensors to be
+        # on the same device". Own the move here so callers never have to.
+        weight = getattr(self.embed_tokens, "weight", None)
+        if weight is not None and input_ids.device != weight.device:
+            input_ids = input_ids.to(weight.device)
+        if input_ids.dtype != torch.long:
+            input_ids = input_ids.to(torch.long)
+
         try:
             hidden = self.embed_tokens(input_ids)
             if self.position_embeds is not None:
@@ -762,6 +864,7 @@ class ModelPartitioner:
                 self.model_name,
                 trust_remote_code=trust,
                 revision=self.model_revision,
+                cache_dir=self.cache_dir,
             )
         return {
             "hidden_size": self.config.hidden_size,

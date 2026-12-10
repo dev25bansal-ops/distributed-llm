@@ -717,7 +717,9 @@ class TestNodeServer:
         node = _make_worker()
         server = NodeServer(node, port=0)
         try:
-            server.start()
+            # Explicit plaintext opt-out: bare start() is secure-by-default
+            # (C5) and would fail closed without cert material.
+            server.start(use_tls=False)
             assert server._running.is_set()
             assert server._server is not None
         finally:
@@ -734,7 +736,7 @@ class TestNodeServer:
         node = _make_worker()
         server = NodeServer(node, port=0)
         try:
-            server.start()
+            server.start(use_tls=False)  # C5 explicit opt-out (see above)
         finally:
             server.stop()
         server.stop()  # second stop should not raise
@@ -744,7 +746,7 @@ class TestNodeServer:
         node = _make_worker()
         server = NodeServer(node, port=0)
         try:
-            server.start()
+            server.start(use_tls=False)  # C5 explicit opt-out (see above)
 
             def _do_stop() -> None:
                 time.sleep(0.05)

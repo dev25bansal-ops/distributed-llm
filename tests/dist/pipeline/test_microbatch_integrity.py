@@ -48,8 +48,14 @@ KV: dict[str, None] = {"node-0": None, "node-1": None}
 
 
 async def _echo(**kwargs: object) -> torch.Tensor:
-    """Echo the hidden states back (stands in for a healthy worker)."""
+    """Echo the inbound payload back (stands in for a healthy worker).
+
+    The entry stage sends token IDs (``input_ids``); later stages send
+    hidden states (``hidden_states``).  A healthy worker accepts either.
+    """
     hs = kwargs.get("hidden_states")
+    if hs is None:
+        hs = kwargs.get("input_ids")
     assert hs is not None
     return hs.clone()
 

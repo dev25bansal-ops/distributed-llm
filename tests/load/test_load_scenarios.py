@@ -7,13 +7,14 @@ Tests:
 """
 
 import asyncio
+import os
 import time
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-import distllm.api.server as server_module
+import distllm.api.api_state as api_state_module
 from distllm.api.server import app
 
 
@@ -28,11 +29,15 @@ pytestmark = [
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
-def _disable_auth(monkeypatch):
-    monkeypatch.setenv("DISABLE_AUTH", "1")
-    monkeypatch.setenv("DISTLLM_DEV_MODE", "1")
+def _auth_env(monkeypatch):
+    from distllm.core.api_key_store import reset_api_key_store
+    monkeypatch.delenv("API_KEY_WAS_SET", raising=False)
+    monkeypatch.delenv("API_KEYS", raising=False)
+    monkeypatch.setenv("API_KEY", "test-load-api-key")
     monkeypatch.setenv("DISTLLM_RATE_LIMIT_ENABLED", "0")
-    monkeypatch.delenv("API_KEY", raising=False)
+    reset_api_key_store()
+    yield
+    reset_api_key_store()
 
 
 @pytest.fixture
@@ -46,10 +51,14 @@ def coordinator():
     coord.metrics_exporter = None
     coord._vlm_pipeline = None
     coord._spec_decoder = None
+    coord.adapter_manager = None
+    coord.model_info = None
     coord._agent_loop = None
     coord._rag_pipeline = None
     coord._shutting_down = False
     coord._disagg_orchestrator = None
+    coord._model_router = MagicMock()
+    coord._model_router.resolve.return_value = "test-model"
 
     def encode_fn(text, **kwargs):
         tokens = list(range(1, len(text.split()) + 1))
@@ -61,7 +70,10 @@ def coordinator():
     coord.tokenizer = MagicMock()
     coord.tokenizer.encode.side_effect = encode_fn
     coord.tokenizer.decode.side_effect = lambda tokens, **kwargs: " ".join(
-        f"tok-{t}" for t in (tokens if isinstance(tokens, list) else tokens.tolist())
+        f"tok-{t}" for t in (
+            [tokens] if isinstance(tokens, int)
+            else (tokens if isinstance(tokens, list) else tokens.tolist())
+        )
     )
     coord.tokenizer.eos_token_id = 0
     coord.list_models.return_value = ["test-model"]
@@ -72,11 +84,15 @@ def coordinator():
 
 @pytest.fixture
 def client(coordinator):
-    original = server_module.coordinator
-    server_module.coordinator = coordinator
-    c = TestClient(app, raise_server_exceptions=False)
+    original = api_state_module._state.coordinator
+    api_state_module._state.coordinator = coordinator
+    c = TestClient(
+        app,
+        raise_server_exceptions=False,
+        headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-load-api-key')}"},
+    )
     yield c
-    server_module.coordinator = original
+    api_state_module._state.coordinator = original
 
 
 # ---------------------------------------------------------------------------
@@ -201,16 +217,17 @@ class TestBurstLoad:
             return MagicMock(status_code=200)
 
         middleware = BackpressureMiddleware(MagicMock())
-        orig_max = middleware.MAX_PENDING_REQUESTS
-        middleware.MAX_PENDING_REQUESTS = 5
+        orig_max = middleware._TIER_HIGH
+        middleware._TIER_HIGH = 5
 
         # Mock coordinator with overloaded scheduler
-        with patch("distllm.api.server.coordinator") as mock_coord:
-            mock_coord._shutting_down = False
-            mock_coord.scheduler.stats.return_value = {"pending_requests": 100}
+        mock_coord = MagicMock()
+        mock_coord._shutting_down = False
+        mock_coord.scheduler.stats.return_value = {"pending_requests": 100}
+        with patch.object(api_state_module._state, "coordinator", mock_coord):
             response = await middleware.dispatch(mock_request, call_next)
 
-        middleware.MAX_PENDING_REQUESTS = orig_max
+        middleware._TIER_HIGH = orig_max
         assert response.status_code == 503
         assert not called[0], "call_next should not have been called"
 
@@ -225,15 +242,16 @@ class TestBurstLoad:
             return MagicMock(status_code=200, spec_set=["status_code"])
 
         middleware = BackpressureMiddleware(MagicMock())
-        orig_max = middleware.MAX_PENDING_REQUESTS
-        middleware.MAX_PENDING_REQUESTS = 100
+        orig_max = middleware._TIER_HIGH
+        middleware._TIER_HIGH = 100
 
-        with patch("distllm.api.server.coordinator") as mock_coord:
-            mock_coord._shutting_down = False
-            mock_coord.scheduler.stats.return_value = {"pending_requests": 5}
+        mock_coord = MagicMock()
+        mock_coord._shutting_down = False
+        mock_coord.scheduler.stats.return_value = {"pending_requests": 5}
+        with patch.object(api_state_module._state, "coordinator", mock_coord):
             response = await middleware.dispatch(mock_request, call_next)
 
-        middleware.MAX_PENDING_REQUESTS = orig_max
+        middleware._TIER_HIGH = orig_max
         assert response.status_code == 200
 
 

@@ -8,13 +8,27 @@ prevent alert storms.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+#: File name (under the DistLLM data dir) that holds the persisted history.
+NOTIFICATIONS_HISTORY_FILENAME = "notifications.jsonl"
+
+
+def _default_data_dir() -> Path:
+    """Same data-dir convention as the rest of the stack."""
+    return Path(os.environ.get("DISTLLM_DATA_DIR", os.path.expanduser("~/.distllm")))
+
+
+def _default_history_path() -> Path:
+    return _default_data_dir() / NOTIFICATIONS_HISTORY_FILENAME
 
 
 class NotificationSeverity(Enum):
@@ -79,7 +93,16 @@ class NotificationManager:
         ))
     """
 
-    def __init__(self) -> None:
+    def __init__(self, history_path: str | Path | None = None) -> None:
+        """Create a notification manager.
+
+        Args:
+            history_path: JSONL file used to persist sent notifications.
+                Defaults to ``$DISTLLM_DATA_DIR/notifications.jsonl``
+                (``~/.distllm`` when the env var is unset) so history
+                survives across processes. Pass an explicit path (e.g. a
+                tmp dir in tests) to isolate the history.
+        """
         self._lock = threading.RLock()
         self._channels: dict[NotificationChannel, NotificationChannelConfig] = {
             NotificationChannel.CONSOLE: NotificationChannelConfig(
@@ -88,6 +111,9 @@ class NotificationManager:
         }
         self._sent: list[Notification] = []
         self._rate_limiters: dict[str, list[float]] = {}
+        self._history_path: Path = (
+            Path(history_path) if history_path is not None else _default_history_path()
+        )
 
     # ── Channel configuration ───────────────────────────────────────────
 
@@ -173,6 +199,7 @@ class NotificationManager:
 
         notification.timestamp = time.time()
         self._sent.append(notification)
+        self._persist(notification)
 
         try:
             if channel == NotificationChannel.SLACK:
@@ -208,8 +235,17 @@ class NotificationManager:
     # ── Queries ─────────────────────────────────────────────────────────
 
     def recent(self, limit: int = 50, severity: NotificationSeverity | None = None) -> list[Notification]:
-        """Return recent notifications, optionally filtered by severity."""
-        result = self._sent[-limit:]
+        """Return recent notifications, optionally filtered by severity.
+
+        Reads the persisted history file so results survive across
+        processes (e.g. separate ``distllm system notify`` invocations).
+        When the file is absent, empty, or unreadable, falls back to the
+        in-memory list so a persistence failure never hides notifications
+        sent by this instance.
+        """
+        persisted = self._load_history()
+        source = persisted if persisted else list(self._sent)
+        result = source[-limit:] if limit else list(source)
         if severity:
             result = [n for n in result if n.severity == severity]
         return result
@@ -219,6 +255,69 @@ class NotificationManager:
         if config is None:
             return False
         return config.enabled
+
+    # ── History persistence ─────────────────────────────────────────────
+
+    def _persist(self, notification: Notification) -> None:
+        """Append a sent notification to the JSONL history file.
+
+        Best-effort: a persistence failure logs a warning and never breaks
+        sending (the console/webhook path has already run or is returning
+        its own result).
+        """
+        try:
+            record = {
+                "title": notification.title,
+                "message": notification.message,
+                "severity": notification.severity.value,
+                "channel": notification.channel.value,
+                "source": notification.source,
+                "timestamp": notification.timestamp,
+                "metadata": notification.metadata,
+            }
+            with self._lock:
+                self._history_path.parent.mkdir(parents=True, exist_ok=True)
+                with self._history_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, default=str) + "\n")
+        except Exception as e:
+            logger.warning(f"Failed to persist notification history: {e}")
+
+    def _load_history(self) -> list[Notification] | None:
+        """Read persisted notifications, or ``None`` if the file can't be read.
+
+        Unparseable lines are skipped (a partially written line must not
+        break history). A missing file is a valid empty history.
+        """
+        try:
+            if not self._history_path.exists():
+                return []
+            out: list[Notification] = []
+            with self._history_path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                        out.append(Notification(
+                            title=rec.get("title", ""),
+                            message=rec.get("message", ""),
+                            severity=NotificationSeverity(
+                                rec.get("severity", NotificationSeverity.INFO.value)
+                            ),
+                            channel=NotificationChannel(
+                                rec.get("channel", NotificationChannel.CONSOLE.value)
+                            ),
+                            source=rec.get("source", ""),
+                            timestamp=float(rec.get("timestamp", 0.0) or 0.0),
+                            metadata=rec.get("metadata") or {},
+                        ))
+                    except (ValueError, TypeError, KeyError):
+                        continue
+            return out
+        except Exception as e:
+            logger.warning(f"Failed to read notification history: {e}")
+            return None
 
     # ── Channel implementations ─────────────────────────────────────────
 

@@ -293,6 +293,8 @@ class TestDisplayPlan:
 class TestRunPartitioner:
     """run_partitioner() async entry point — uses real objects end to end."""
 
+    @pytest.mark.asyncio
+
     async def test_default_args(self, capsys: pytest.CaptureFixture[str]) -> None:
         from distllm.dist.partition.cli import build_parser, run_partitioner
 
@@ -300,6 +302,8 @@ class TestRunPartitioner:
         await run_partitioner(args)
         out = capsys.readouterr().out
         assert out.strip(), "Expected some output from the partitioner"
+
+    @pytest.mark.asyncio
 
     async def test_with_compare(self, capsys: pytest.CaptureFixture[str]) -> None:
         from distllm.dist.partition.cli import build_parser, run_partitioner
@@ -309,6 +313,8 @@ class TestRunPartitioner:
         out = capsys.readouterr().out
         assert "Strategy comparison" in out
 
+    @pytest.mark.asyncio
+
     async def test_verbose(self, capsys: pytest.CaptureFixture[str]) -> None:
         from distllm.dist.partition.cli import build_parser, run_partitioner
 
@@ -316,6 +322,8 @@ class TestRunPartitioner:
         await run_partitioner(args)
         out = capsys.readouterr().out
         assert out.strip(), "Expected output even with verbose mode"
+
+    @pytest.mark.asyncio
 
     async def test_save_plan(self) -> None:
         from distllm.dist.partition.cli import build_parser, run_partitioner
@@ -335,6 +343,8 @@ class TestRunPartitioner:
             if os.path.isfile(save_path):
                 os.unlink(save_path)
 
+    @pytest.mark.asyncio
+
     async def test_save_with_compare(self) -> None:
         from distllm.dist.partition.cli import build_parser, run_partitioner
 
@@ -348,6 +358,8 @@ class TestRunPartitioner:
         finally:
             if os.path.isfile(save_path):
                 os.unlink(save_path)
+
+    @pytest.mark.asyncio
 
     async def test_custom_model_params(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Small model config — fewer layers, smaller hidden size."""
@@ -373,6 +385,8 @@ class TestRunPartitioner:
         out = capsys.readouterr().out
         assert out.strip()
 
+    @pytest.mark.asyncio
+
     async def test_explicit_single_node(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Explicit node name flows through to output."""
         from distllm.dist.partition.cli import build_parser, run_partitioner
@@ -388,6 +402,8 @@ class TestRunPartitioner:
         await run_partitioner(args)
         out = capsys.readouterr().out
         assert "worker-1" in out
+
+    @pytest.mark.asyncio
 
     async def test_explicit_two_nodes(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Two nodes triggers the DP multi-node path."""
@@ -412,6 +428,8 @@ class TestRunPartitioner:
         # Should mention both nodes in summaries
         assert "alpha" in out and "beta" in out
 
+    @pytest.mark.asyncio
+
     async def test_explicit_hostnames(self, capsys: pytest.CaptureFixture[str]) -> None:
         """--hostnames parameter is parsed and forwarded correctly."""
         from distllm.dist.partition.cli import build_parser, run_partitioner
@@ -435,6 +453,8 @@ class TestRunPartitioner:
         assert "n1" in out
         assert "n2" in out
 
+    @pytest.mark.asyncio
+
     async def test_invalid_gpu_counts_format_raises(self) -> None:
         """Missing colon in gpu-counts raises ValueError during parse."""
         from distllm.dist.partition.cli import build_parser, run_partitioner
@@ -449,6 +469,8 @@ class TestRunPartitioner:
         )
         with pytest.raises(ValueError):
             await run_partitioner(args)
+
+    @pytest.mark.asyncio
 
     async def test_invalid_hostnames_format_raises(self) -> None:
         """Missing colon in hostnames raises ValueError during parse."""
@@ -466,6 +488,8 @@ class TestRunPartitioner:
         )
         with pytest.raises(ValueError):
             await run_partitioner(args)
+
+    @pytest.mark.asyncio
 
     async def test_oom_zero_memory_gpu(self, capsys: pytest.CaptureFixture[str]) -> None:
         """GPU with zero memory is handled gracefully (falls to CPU path)."""
@@ -486,6 +510,8 @@ class TestRunPartitioner:
         await run_partitioner(args)
         out = capsys.readouterr().out
         assert out.strip()
+
+    @pytest.mark.asyncio
 
     async def test_low_layer_count(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Single layer is the minimum reasonable input."""

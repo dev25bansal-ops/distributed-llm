@@ -39,8 +39,12 @@ def check_port(host, port, timeout=3):
         sock.close()
 
 
-def test_coordinator(host, port=8000):
-    """Test the coordinator API."""
+def check_coordinator_api(host, port=8000):
+    """Check the coordinator API (script helper — not a pytest test).
+
+    Named without the test_ prefix: pytest collects test_* functions and
+    would error on the missing `host` fixture in full-suite runs.
+    """
     import httpx
 
     print(f"\n{'='*50}")
@@ -119,7 +123,7 @@ def main():
         print(f"\n🔍 Checking connectivity to {args.coordinator}:{args.port}...")
         if check_port(args.coordinator, args.port):
             print(f"✅ Port {args.port} is reachable")
-            test_coordinator(args.coordinator, args.port)
+            check_coordinator_api(args.coordinator, args.port)
         else:
             print(f"❌ Port {args.port} is NOT reachable")
             print(f"\n   Troubleshooting:")

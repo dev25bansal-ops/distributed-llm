@@ -21,8 +21,14 @@ def run_inference(
     console: Console,
     debug: bool = False,
     prompt: str | None = None,
+    download_dir: str | None = None,
 ):
     """Run inference with the specified parameters."""
+    if download_dir:
+        import os as _os
+
+        _os.makedirs(download_dir, exist_ok=True)
+        console.print(f"Download directory: {download_dir}")
     if debug:
         set_debug_mode(True)
         console.print("[yellow]Debug mode enabled: tensor shape logging active[/yellow]")
@@ -30,7 +36,10 @@ def run_inference(
     console.print("\n[bold blue]Starting DistLLM Inference[/bold blue]")
     console.print(f"Model: {model}")
     console.print(f"Mode: {'Local' if local else 'Distributed'}")
-    console.print(f"Port: {port}\n")
+    if prompt is None:
+        console.print(f"Port: {port}\n")
+    else:
+        console.print()
 
     try:
         # Load config if provided
@@ -40,11 +49,41 @@ def run_inference(
             model = cfg.get("model", {}).get("name", model)
             dtype = cfg.get("model", {}).get("dtype", dtype)
 
+        if prompt is not None:
+            # Single-shot non-interactive mode (--prompt): load, generate once,
+            # print the completion, and return without starting uvicorn.
+            # Unlike server mode below, load/generation failures here are fatal:
+            # there is no server left to serve, so a swallowed error would exit 0
+            # with no output and look like success.
+            try:
+                coordinator = create_coordinator(
+                    model_name=model, dtype=dtype, local=local,
+                    download_dir=download_dir,
+                )
+            except Exception as e:
+                console.print(f"[red]Error:[/red] failed to load model/coordinator: {e}")
+                raise SystemExit(1) from e
+
+            try:
+                completion = coordinator.generate(
+                    prompt, max_new_tokens=max_tokens, temperature=temperature
+                )
+            except Exception as e:
+                console.print(f"[red]Error:[/red] generation failed: {e}")
+                raise SystemExit(1) from e
+
+            console.print("[bold]Completion:[/bold]")
+            # markup/highlight off: completion text is model output, not Rich markup
+            console.print(str(completion), markup=False, highlight=False)
+            return
+
         # Create coordinator (best effort: a failed model load must not take
         # down the API server, which can still serve health/docs/routes)
         try:
-            create_coordinator(model_name=model, dtype=dtype, local=local)
+            create_coordinator(model_name=model, dtype=dtype, local=local,
+                               download_dir=download_dir)
         except Exception as e:
+            # CQ-08: failure is surfaced via console output; not propagated.
             console.print(
                 f"[yellow]Warning: coordinator/model load failed ({e}) — "
                 f"starting API server without a loaded model.[/yellow]"
@@ -60,5 +99,6 @@ def run_inference(
     except KeyboardInterrupt:
         console.print("\nShutting down...")
     except Exception as e:
+        # CQ-08: failure is surfaced via console output; not propagated.
         console.print(f"\n[red]Error:[/red] {e}")
         sys.exit(1)

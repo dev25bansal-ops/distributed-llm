@@ -5,7 +5,7 @@ on your own hardware with DistLLM.
 
 Usage::
 
-    distllm cost-avoid --model meta-llama/Llama-3.1-70B --requests-per-day 50000
+    distllm system cost-avoid --model meta-llama/Llama-3.1-70B --requests-per-day 50000
 """
 
 import argparse
@@ -85,7 +85,25 @@ def calculate_cost_avoidance(
 
     Returns:
         Dict with cost comparison breakdown.
+
+    Raises:
+        ValueError: If ``gpu_type`` is not a known GPU or any of the numeric
+            inputs is negative — a wrong price must fail, not be guessed.
     """
+    if gpu_type not in _CLOUD_GPU_PRICING:
+        raise ValueError(
+            f"Unknown GPU type '{gpu_type}'. Supported GPU types: "
+            + ", ".join(_CLOUD_GPU_PRICING)
+        )
+    for name, value in (
+        ("requests_per_day", requests_per_day),
+        ("avg_input_tokens", avg_input_tokens),
+        ("avg_output_tokens", avg_output_tokens),
+        ("days_per_month", days_per_month),
+    ):
+        if value < 0:
+            raise ValueError(f"'{name}' must be non-negative, got {value}")
+
     model_size_b = _estimate_model_size(model_name)
     vram_gb = _estimate_vram_gb(model_size_b)
 
@@ -135,17 +153,20 @@ def main() -> None:
     parser.add_argument("--cloud-api", default="llama-3.1-70b-deepinfra", help="Cloud API for comparison")
     args = parser.parse_args()
 
-    result = calculate_cost_avoidance(
-        model_name=args.model,
-        requests_per_day=args.requests_per_day,
-        avg_input_tokens=args.avg_input_tokens,
-        avg_output_tokens=args.avg_output_tokens,
-        gpu_type=args.gpu_type,
-        cloud_api=args.cloud_api,
-    )
+    try:
+        result = calculate_cost_avoidance(
+            model_name=args.model,
+            requests_per_day=args.requests_per_day,
+            avg_input_tokens=args.avg_input_tokens,
+            avg_output_tokens=args.avg_output_tokens,
+            gpu_type=args.gpu_type,
+            cloud_api=args.cloud_api,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))  # exits 2 with usage on stderr
 
     print(f"\n{'='*55}")
-    print(f"  Cost Avoidance Calculator")
+    print("  Cost Avoidance Calculator")
     print(f"{'='*55}")
     print(f"  Model:              {result['model']}")
     print(f"  Size:               {result['model_size_b']}B parameters")
@@ -160,7 +181,7 @@ def main() -> None:
     if result['payback_period_days'] < 3650:
         print(f"  GPU payback:        ~{result['payback_period_days']} days")
     else:
-        print(f"  GPU payback:        N/A (no savings)")
+        print("  GPU payback:        N/A (no savings)")
     print("=" * 55 + "\n")
 
 

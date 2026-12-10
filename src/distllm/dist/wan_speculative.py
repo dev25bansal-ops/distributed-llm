@@ -25,8 +25,10 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
-import torch
-import torch.nn.functional as F
+from distllm._optional_deps import no_grad, optional_import
+
+torch = optional_import("torch")
+F = optional_import("torch.nn.functional")
 from loguru import logger
 
 
@@ -50,6 +52,10 @@ class WANSpeculativeDecoder:
         device: Torch device for local operations.
         max_speculation_depth: Maximum tokens to speculate before
             falling back to standard generation.
+        transport_observer: Optional ``WANTransportObserver`` (A7). When
+            set, each WAN round-trip records sent/received bytes and
+            latency under peer ``"wan"``; when ``None`` (default) the
+            send path is unchanged and records nothing.
     """
 
 
@@ -62,6 +68,7 @@ class WANSpeculativeDecoder:
         top_k: int = 20,
         device: str = "cuda",
         max_speculation_depth: int = 16,
+        transport_observer: Any = None,
     ):
         self._target = target_forward
         self._draft = draft_forward
@@ -70,6 +77,7 @@ class WANSpeculativeDecoder:
         self._top_k = top_k
         self._device = torch.device(device)
         self._max_speculation_depth = max_speculation_depth
+        self._transport_observer = transport_observer
 
         self._stats = {
             "draft_calls": 0,
@@ -93,7 +101,7 @@ class WANSpeculativeDecoder:
         )
         return s
 
-    @torch.no_grad()
+    @no_grad()
     async def generate(
         self,
         input_ids: torch.Tensor,
@@ -132,11 +140,25 @@ class WANSpeculativeDecoder:
             full_input = torch.cat([generated, draft_tokens], dim=1)
             t0 = time.monotonic()
 
+            # A7: transport observability hook at the WAN send site. The
+            # observer (eBPF or userspace fallback) shares one interface;
+            # with no observer attached this is a no-op and the send path
+            # behaves exactly as before.
+            obs = self._transport_observer
+            if obs is not None:
+                obs.record_sent("wan", float(full_input.numel() * full_input.element_size()))
+
             target_logits = await self._target(full_input, **kwargs)
             self._stats["target_calls"] += 1
             self._stats["wan_rounds"] += 1
 
             wan_ms = (time.monotonic() - t0) * 1000
+            if obs is not None:
+                obs.record_recv(
+                    "wan",
+                    float(target_logits.numel() * target_logits.element_size()),
+                )
+                obs.record_latency("wan", wan_ms)
             logger.debug(
                 f"WAN speculative: {num_draft} candidates verified in {wan_ms:.0f}ms "
                 f"(RTT amortized over {num_draft} tokens)"

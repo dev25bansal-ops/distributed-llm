@@ -10,7 +10,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Callable
 
 
 class FaultType(str, Enum):
@@ -70,21 +70,22 @@ class ScenarioGenerator:
     @staticmethod
     def from_config(yaml_path: str) -> list[FaultScenario]:
         """Load fault scenarios from a YAML configuration file."""
-        try:
-            import yaml
-            with open(yaml_path) as f:
-                data = yaml.safe_load(f) or {}
-            scenarios = []
-            for item in data.get("scenarios", []):
-                scenarios.append(FaultScenario(
-                    fault_type=FaultType(item.get("fault_type", "node_kill")),
-                    target=FaultTarget(item.get("target", "worker")),
-                    duration_s=item.get("duration_s", 30),
-                    intensity=item.get("intensity", 1.0),
-                ))
-            return scenarios
-        except Exception:
-            return ScenarioGenerator.predefined_scenarios()
+        # Config errors must surface: silently running the predefined
+        # suite would report a different experiment than the caller asked
+        # for.  Only the parsing below is guarded indirectly by letting
+        # the exception propagate.
+        import yaml
+        with open(yaml_path) as f:
+            data = yaml.safe_load(f) or {}
+        scenarios = []
+        for item in data.get("scenarios", []):
+            scenarios.append(FaultScenario(
+                fault_type=FaultType(item.get("fault_type", "node_kill")),
+                target=FaultTarget(item.get("target", "worker")),
+                duration_s=item.get("duration_s", 30),
+                intensity=item.get("intensity", 1.0),
+            ))
+        return scenarios
 
     @staticmethod
     def random_scenario(seed: int | None = None) -> FaultScenario:
@@ -104,7 +105,11 @@ class ChaosOrchestrator:
 
     Usage::
 
-        chaos = ChaosOrchestrator(coordinator_url="http://localhost:8000")
+        chaos = ChaosOrchestrator(
+            coordinator_url="http://localhost:8000",
+            fault_injector=inject_fault_via_api,
+            health_checker=probe_cluster_health,
+        )
         scenario = FaultScenario(FaultType.NODE_KILL, FaultTarget.WORKER, 30)
         result = chaos.run_scenario(scenario)
         print(f"Recovery time: {result.recovery_time_s:.1f}s")
@@ -115,10 +120,25 @@ class ChaosOrchestrator:
         coordinator_url: str = "http://localhost:8000",
         staging: bool = True,
         healer: Any | None = None,
+        *,
+        fault_injector: Callable[[FaultScenario], Any] | None = None,
+        health_checker: Callable[[], bool] | None = None,
     ):
+        if not callable(fault_injector):
+            raise ValueError(
+                "ChaosOrchestrator requires a callable fault_injector; "
+                "refusing to report a simulated experiment as real"
+            )
+        if not callable(health_checker):
+            raise ValueError(
+                "ChaosOrchestrator requires a callable health_checker; "
+                "refusing to invent recovery results"
+            )
         self.coordinator_url = coordinator_url
         self.staging = staging
         self._healer = healer
+        self._fault_injector = fault_injector
+        self._health_checker = health_checker
         self._experiments_run: int = 0
         self._recovery_successes: int = 0
         self._recovery_times: list[float] = []
@@ -145,10 +165,7 @@ class ChaosOrchestrator:
         start = time.time()
 
         try:
-            if self.staging:
-                self._inject_fault_simulated(scenario)
-            else:
-                self._inject_fault(scenario)
+            self._inject_fault(scenario)
 
             # Wait for healing or timeout
             recovered = self._wait_for_recovery(scenario, timeout_s)
@@ -159,6 +176,7 @@ class ChaosOrchestrator:
                 self._recovery_successes += 1
                 self._recovery_times.append(result.recovery_time_s)
         except Exception as e:
+            # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
             result.success = False
             result.side_effects.append(str(e))
 
@@ -195,17 +213,9 @@ class ChaosOrchestrator:
 
     # ── Private helpers ──────────────────────────────────────────────────
 
-    def _inject_fault_simulated(self, scenario: FaultScenario) -> None:
-        """Simulated fault injection for staging/testing."""
-        pass
-
     def _inject_fault(self, scenario: FaultScenario) -> None:
-        """Real fault injection against the cluster.
-
-        Uses the coordinator's admin API to kill workers, partition network, etc.
-        """
-        if self.coordinator_url and self.staging is False:
-            pass  # Would call coordinator API to inject fault
+        """Inject a fault through the caller-supplied injector."""
+        self._fault_injector(scenario)
 
     def _wait_for_recovery(self, scenario: FaultScenario, timeout_s: int) -> bool:
         """Wait for the cluster to recover from a fault.
@@ -220,10 +230,5 @@ class ChaosOrchestrator:
         return False
 
     def _check_health(self) -> bool:
-        """Check if the cluster is healthy.
-
-        In staging mode, always returns True after a brief delay.
-        """
-        recovery_delay = random.uniform(1.0, 5.0)
-        time.sleep(recovery_delay)
-        return True
+        """Check cluster health through the caller-supplied probe."""
+        return bool(self._health_checker())

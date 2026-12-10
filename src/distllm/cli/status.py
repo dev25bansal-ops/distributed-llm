@@ -1,11 +1,13 @@
 """Cluster status command for DistLLM CLI.
 
-Two presentations of the same information:
+`fetch_one_line_summary()` — single JSON payload with a one-line summary; used
+by the top-level ``distllm status`` for shell prompts and cron jobs.
 
-* ``show_status()`` — full Rich table; used by ``distllm cluster status``.
-* ``fetch_one_line_summary()`` — single JSON payload with a one-line
-  summary; used by the top-level ``distllm status`` for shell prompts
-  and cron jobs.
+``distllm cluster status`` is a different command (in cli/cluster.py) that
+renders the full Rich table. This module used to carry a second, unreferenced
+copy of that table (show_status) whose docstring claimed cluster.py used it and
+whose node-roster parsing had the envelope bug cluster.py already fixes; it was
+deleted rather than maintained in parallel.
 
 The top-level command emits a single colored line::
 
@@ -23,70 +25,11 @@ from typing import Any
 import httpx
 import typer
 from rich.console import Console
-from rich.table import Table
+
+from distllm.cli.http_client import client_for, make_console
 
 
-def show_status(host: str, port: int, console: Console):
-    """Show cluster status and node health."""
-    base_url = f"http://{host}:{port}"
-
-    try:
-        with httpx.Client() as client:
-            # Health check
-            response = client.get(f"{base_url}/health", timeout=10.0)
-            response.raise_for_status()
-            health = response.json()
-
-            # Models
-            models_response = client.get(f"{base_url}/v1/models", timeout=10.0)
-            models_response.raise_for_status()
-            models = models_response.json()
-
-            # Metrics
-            metrics_response = client.get(f"{base_url}/metrics", timeout=10.0)
-            metrics_response.raise_for_status()
-            metrics_text = metrics_response.text
-
-        # Display health
-        console.print(f"\n[bold blue]Cluster Status[/bold blue]\n")
-
-        status_table = Table(title="System Health")
-        status_table.add_column("Metric", style="cyan")
-        status_table.add_column("Value", style="green")
-
-        status_table.add_row("Status", health.get("status", "unknown"))
-        status_table.add_row("Model", health.get("model", "N/A"))
-        status_table.add_row("Nodes", str(health.get("nodes", 0)))
-
-        if "node_health" in health:
-            for node_id, node_info in health["node_health"].items():
-                healthy = "✓ Healthy" if node_info.get("healthy") else "✗ Unhealthy"
-                status_table.add_row(f"Node: {node_id}", healthy)
-                if "memory_used" in node_info and node_info.get("memory_total", 0) > 0:
-                    mem_pct = node_info["memory_used"] / node_info["memory_total"] * 100
-                    status_table.add_row(f"  Memory", f"{mem_pct:.1f}%")
-
-        console.print(status_table)
-
-        # Display models
-        console.print(f"\n[bold]Available Models:[/bold]")
-        for model_data in models.get("data", []):
-            console.print(f"  • {model_data['id']}")
-
-        # Display key metrics
-        console.print(f"\n[bold]Metrics:[/bold]")
-        for line in metrics_text.split("\n")[:10]:  # Show first 10 metrics
-            if line and not line.startswith("#"):
-                console.print(f"  {line}")
-
-    except httpx.ConnectError:
-        console.print(f"[red]Error:[/red] Could not connect to {base_url}")
-        console.print("Is the API server running?")
-    except Exception as e:
-        console.print(f"[red]Error:[/red] {e}")
-
-
-# ── One-line summary ────────────────────────────────────────────────────────
+# ── One-line summary ──────────────────────────────────────────────
 
 
 def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
@@ -96,7 +39,11 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
     ``status`` (``ok``/``degraded``/``unreachable``), ``coordinator``,
     ``nodes``, ``models``, ``load`` and the formatted ``line`` itself.
     """
-    base_url = f"http://{host}:{port}"
+    # `localhost` resolves to both ::1 and 127.0.0.1; httpx tries each in turn,
+    # so a refused probe pays the connect budget once per family. Pin the IPv4
+    # loopback for the common local case — that is where a local server listens.
+    probe_host = "127.0.0.1" if host == "localhost" else host
+    base_url = f"http://{probe_host}:{port}"
     summary: dict[str, Any] = {
         "status": "unreachable",
         "coordinator": f"{host}:{port}",
@@ -107,21 +54,28 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
     }
 
     try:
-        with httpx.Client(timeout=timeout) as client:
+        with client_for(host, port, timeout=timeout, connect_timeout=0.75) as client:
             # /health — coordinator liveness
             try:
                 health_resp = client.get(f"{base_url}/health")
                 health_resp.raise_for_status()
                 health = health_resp.json()
             except Exception:
+                # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
                 summary["line"] = (
                     f"DOWN  coordinator={host}:{port}  (health endpoint unreachable)"
                 )
+                # The coordinator is unreachable; do not spend two more connect
+                # timeouts probing the node roster. On Windows each refused
+                # connect costs ~1s, and `status` is documented for shell
+                # prompts where that latency is the difference between usable
+                # and not.
                 return json.dumps(summary)
 
-            # /v1/cluster/nodes — node roster (path varies; try common forms)
+            # Node roster. /api/cluster/nodes is the live route; /admin/v1/nodes
+            # is the admin alias. /v1/cluster/nodes and /v1/nodes never existed.
             nodes: list[dict[str, Any]] = []
-            for path in ("/v1/cluster/nodes", "/admin/v1/nodes", "/v1/nodes"):
+            for path in ("/api/cluster/nodes", "/admin/v1/nodes"):
                 try:
                     nodes_resp = client.get(f"{base_url}{path}")
                     if nodes_resp.status_code == 200:
@@ -132,18 +86,41 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
                             nodes = data
                         break
                 except Exception:
+                    # CQ-08: skip this item and continue with the rest (partial results are acceptable).
                     continue
+            # Both roster routes are admin-gated: without an admin key they
+            # 401 and `nodes` stays empty, which made a healthy 2-node cluster
+            # read as DEGRADED (exit 2). /health already embeds the same roster
+            # for any authenticated caller — use it when the admin routes fail.
+            if not nodes and isinstance(health, dict):
+                embedded = health.get("node_health")
+                if isinstance(embedded, dict):
+                    roster = embedded.get("nodes")
+                    if isinstance(roster, dict):
+                        nodes = list(roster.values())
+                    elif isinstance(roster, list):
+                        nodes = roster
 
-            # /v1/models — model count
+            # /v1/models — model count. /health is unauthenticated, so a bad
+            # API key still passes the liveness check while /v1/models answers
+            # 401; swallowing that reported OK with models=0 under an invalid
+            # credential. A rejected key (or an unreadable models payload)
+            # means the count is unknown — say so instead of inventing 0.
             models: list[dict[str, Any]] = []
+            models_known = True
+            auth_rejected = False
             try:
                 models_resp = client.get(f"{base_url}/v1/models")
                 if models_resp.status_code == 200:
                     models_data = models_resp.json()
                     if isinstance(models_data, dict):
                         models = list(models_data.get("data", []))
+                else:
+                    models_known = False
+                    auth_rejected = models_resp.status_code in (401, 403)
             except Exception:
-                pass
+                # CQ-08: best-effort: the count stays unknown (models=unknown) rather than 0.
+                models_known = False
 
             healthy_nodes = sum(
                 1
@@ -164,7 +141,11 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
             load = (mem_used / mem_total) if mem_total > 0 else 0.0
 
             overall = health.get("status", "unknown")
-            if overall not in ("ok", "healthy"):
+            if auth_rejected:
+                # The liveness endpoint answered but the credential was
+                # rejected: the health picture is unverified, not OK.
+                status = "degraded"
+            elif overall not in ("ok", "healthy"):
                 status = "degraded"
             elif total_nodes > 0 and healthy_nodes < total_nodes:
                 status = "degraded"
@@ -175,16 +156,19 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
                 {
                     "status": status,
                     "nodes": total_nodes,
-                    "models": len(models),
+                    "models": len(models) if models_known else None,
                     "load": round(load, 3),
                 }
             )
 
+            models_field = str(len(models)) if models_known else "unknown"
             line = (
                 f"{status.upper():4}  coordinator={host}:{port}  "
                 f"nodes={total_nodes}  healthy={healthy_nodes}  "
-                f"models={len(models)}  load={load:.0%}"
+                f"models={models_field}  load={load:.0%}"
             )
+            if auth_rejected:
+                line += "  (API key rejected: set DISTLLM_API_KEY or API_KEY)"
             summary["line"] = line
             return json.dumps(summary)
 
@@ -192,6 +176,7 @@ def fetch_one_line_summary(host: str, port: int, timeout: float = 3.0) -> str:
         summary["line"] = f"DOWN  coordinator={host}:{port}  (connection refused)"
         return json.dumps(summary)
     except Exception as e:
+        # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
         summary["line"] = f"DOWN  coordinator={host}:{port}  ({e})"
         return json.dumps(summary)
 
@@ -225,7 +210,7 @@ def register(app: typer.Typer) -> None:
         json_output: bool = typer.Option(False, "--json", help="Output JSON instead of colored line"),
     ) -> None:
         """One-line cluster health summary."""
-        console = Console()
+        console = make_console()
         payload = fetch_one_line_summary(host, port)
         info = parse_status_payload(payload)
 

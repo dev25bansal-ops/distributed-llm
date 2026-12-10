@@ -24,7 +24,12 @@ function loadLogs(): LogEntry[] {
 function persistLogs(logs: LogEntry[]) {
   // Keep only last MAX_LOGS
   const trimmed = logs.slice(-MAX_LOGS);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Quota exceeded / storage disabled — logging must never throw from an
+    // event handler and skip notify().
+  }
 }
 
 type LogListener = (logs: LogEntry[]) => void;

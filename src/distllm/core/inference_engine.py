@@ -1,5 +1,7 @@
 """Generation engine — local and distributed inference."""
 
+from __future__ import annotations
+
 import concurrent.futures
 import os
 import time
@@ -7,10 +9,13 @@ import uuid
 from collections.abc import Generator
 from typing import Any, Protocol
 
-import torch
+from distllm._optional_deps import optional_import
+
+torch = optional_import("torch")
 from loguru import logger
 
 from distllm.core.request_replay import DeterministicMode, RequestReplayBuffer, get_replay_buffer
+
 # Shared speculative-verification kernel (single source of truth for
 # acceptance math). Imported here so the AST lint test (M-02) can prove no
 # decoder reimplements rejection sampling.
@@ -85,6 +90,7 @@ from distllm.core.strategies import (  # noqa: E402
     _SpeculativeStrategy,
 )
 
+
 class InferenceEngine:
     """Handles text generation (local and distributed).
 
@@ -108,9 +114,12 @@ class InferenceEngine:
         recovery_manager=None,
         draft_model_fn=None,
         draft_model_fns: list | None = None,
+        cache_dir: str | None = None,
     ):
         self.model_name = model_name
         self.dtype = dtype
+        # Where HuggingFace downloads land; None keeps the library default.
+        self.cache_dir = cache_dir
         # O-02: never forward an ambiguous None to from_pretrained — HF
         # treats a repo as trusted when None is allowed to leak through the
         # deep loader's own defaulting. Explicit caller value wins; else
@@ -194,12 +203,14 @@ class InferenceEngine:
             model_name=self.model_name,
             dtype=self.dtype,
             trust_remote_code=self.trust_remote_code,
+            cache_dir=self.cache_dir,
         )
         self.local_partitioner.load_full_model()
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=self.trust_remote_code,
             revision=self.model_revision,
+            cache_dir=self.cache_dir,
         )
         self.model_info = get_model_info(self.model_name, self.trust_remote_code)
         self.total_layers = self.model_info["num_layers"]
@@ -383,7 +394,7 @@ class InferenceEngine:
                 # speculation.  Route through the distributed path which
                 # does one token per forward.
                 logger.debug(
-                    f"spec_method=greedy: bypassing speculative decoding"
+                    "spec_method=greedy: bypassing speculative decoding"
                 )
                 return self._distributed_strategy
             if spec_method_lower == "ngram":

@@ -13,6 +13,7 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import time
 import threading
 from dataclasses import dataclass, field
@@ -205,7 +206,39 @@ class DynamicClusterTopology:
             self._probe_active_links(info)
 
     def _probe_active_links(self, info: NodeInfo) -> None:
-        pass
+        """Measure links from *info* to existing nodes with the prober.
+
+        The caller must already hold ``_lock`` (``_add_default_links`` runs
+        under it).  Measured values replace the heuristic defaults so the
+        graph does not silently present estimates as measurements.
+        """
+        node_ids = [info.node_id, *self._nodes.keys()]
+        hostnames = {
+            node_id: node.host for node_id, node in self._nodes.items()
+        }
+        gpu_counts = {
+            node_id: node.gpu_count for node_id, node in self._nodes.items()
+        }
+        probed = asyncio.run(
+            self._prober.probe(
+                node_ids,
+                hostnames=hostnames,
+                gpu_counts=gpu_counts,
+            )
+        )
+        measured = {
+            (link.source, link.target): link
+            for link in probed.links
+        }
+        for link in self._graph.links:
+            replacement = measured.get((link.source, link.target)) or measured.get(
+                (link.target, link.source)
+            )
+            if replacement is not None:
+                link.bandwidth_gbps = replacement.bandwidth_gbps
+                link.latency_us = replacement.latency_us
+                link.is_nvlink = replacement.is_nvlink
+                link.is_infiniband = replacement.is_infiniband
 
     def _build_link(
         self,

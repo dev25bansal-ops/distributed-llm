@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import subprocess
 import sys
+import textwrap
 import traceback
 from pathlib import Path
 
@@ -40,22 +43,49 @@ def core_module_names() -> list[str]:
 
 
 def sweep() -> tuple[list[str], dict[str, str]]:
-    """Import every core module in-process; return (ok_names, broken_map).
+    """Import every core module in a clean subprocess; return (ok_names, broken_map).
+
+    Runs in a child interpreter with PYTHONPATH=src because this sweep's whole
+    purpose is to catch what the fake-import harness hides — exercising the
+    REAL package graph from a pristine sys.modules.  In-process, sibling
+    suites' fake-package stubs (tests/chaos|integration|comprehensive
+    conftests inject bare `distllm`/`distllm.core` modules) replace the real
+    parents, and never-preloaded subpackages (dp_inference.config/mechanisms)
+    then fail to resolve even though they import cleanly for real users.
 
     ``broken_map`` maps a dotted module name to a short error message.
     """
-    ok: list[str] = []
-    broken: dict[str, str] = {}
-    for dotted in core_module_names():
-        try:
-            importlib.import_module(dotted)
-            ok.append(dotted)
-        except Exception as e:  # noqa: BLE001 - we want to record every failure
-            err = str(e)
-            if not err:
-                err = traceback.format_exc(limit=1).strip().splitlines()[-1]
-            broken[dotted] = err[:200]
-    return ok, broken
+    names = core_module_names()
+    child = textwrap.dedent(
+        """
+        import importlib, json, sys, traceback
+        names = json.loads(sys.argv[1])
+        ok, broken = [], {}
+        for dotted in names:
+            try:
+                importlib.import_module(dotted)
+                ok.append(dotted)
+            except Exception as e:
+                err = str(e)
+                if not err:
+                    err = traceback.format_exc(limit=1).strip().splitlines()[-1]
+                broken[dotted] = err[:200]
+        print(json.dumps({"ok": ok, "broken": broken}))
+        """
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
+    proc = subprocess.run(
+        [sys.executable, "-c", child, json.dumps(names)],
+        capture_output=True, text=True, env=env, timeout=560,
+    )
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-5:]
+        raise RuntimeError(
+            "real-import sweep subprocess failed:\n" + "\n".join(tail)
+        )
+    result = json.loads(proc.stdout.strip().splitlines()[-1])
+    return result["ok"], result["broken"]
 
 
 def main() -> int:

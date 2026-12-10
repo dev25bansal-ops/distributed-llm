@@ -1,8 +1,39 @@
 """Interactive chat command for DistLLM CLI."""
 
 import httpx
+import typer
 from rich.console import Console
 from rich.markdown import Markdown
+
+from distllm.cli.http_client import client_for
+
+
+def _running_as_cli() -> bool:
+    """True when executing inside a Typer command, not a direct import.
+
+    The installed command (and CliRunner) push a click context; a bare
+    ``run_chat(...)`` call from tests or library code does not. typer >= 0.13
+    vendors click (``typer._click``), so the top-level ``click`` module never
+    sees that context; older typer re-exports stock click.
+    """
+    try:
+        from typer._click.globals import get_current_context
+    except ImportError:
+        try:
+            from click.globals import get_current_context
+        except ImportError:
+            return False
+    return get_current_context(silent=True) is not None
+
+
+def _fail_exit() -> None:
+    """Exit nonzero after a printed failure, when running as the CLI.
+
+    A scripted consumer (``distllm chat < script && next``) must not read a
+    failed chat as success; direct callers keep the old quiet return.
+    """
+    if _running_as_cli():
+        raise typer.Exit(1)
 
 
 def run_chat(
@@ -15,18 +46,42 @@ def run_chat(
 ):
     """Run interactive chat mode."""
     base_url = f"http://{host}:{port}"
-    console.print(f"\n[bold blue]DistLLM Interactive Chat[/bold blue]")
+    console.print("\n[bold blue]DistLLM Interactive Chat[/bold blue]")
     console.print(f"Model: {model}")
     console.print(f"Server: {base_url}")
     console.print("Type 'quit' or 'exit' to stop, 'clear' to reset\n")
 
+    # Fail before the prompt rather than after the first message: the old code
+    # entered the loop, accepted input, then errored, which reads as though the
+    # message had been sent.
+    try:
+        with client_for(host, port, timeout=10.0) as probe:
+            probe.get("/health").raise_for_status()
+    except (httpx.HTTPError, OSError):
+        console.print(
+            f"[red]Cannot reach the server at {base_url}.[/red]\n"
+            "Start one with:\n"
+            "  [cyan]distllm cluster start --model <model>[/cyan]\n"
+            "or point at another server with [cyan]--host/--port[/cyan]."
+        )
+        _fail_exit()
+        return
+
     conversation = []
+    # True once any turn fails (HTTP 4xx/5xx, connection dropped, malformed
+    # response). The REPL keeps going so the user can retry, but a scripted
+    # run must not look successful just because the loop reached 'exit':
+    # `distllm chat < script && next` would otherwise proceed as if every
+    # turn had been answered.
+    turn_failed = False
 
     try:
-        with httpx.Client(timeout=120.0) as client:
+        with client_for(host, port, timeout=120.0) as client:
             while True:
                 try:
-                    prompt = input("\n[bold You:[/bold] ").strip()
+                    # input() is not a Rich renderer: a markup prompt is shown
+                    # to the user as the literal string "[bold You:[/bold]".
+                    prompt = input("\nYou: ").strip()
                 except (EOFError, KeyboardInterrupt):
                     console.print("\nGoodbye!")
                     break
@@ -47,7 +102,7 @@ def run_chat(
 
                 try:
                     response = client.post(
-                        f"{base_url}/v1/chat/completions",
+                        "/v1/chat/completions",
                         json={
                             "model": model,
                             "messages": conversation,
@@ -60,7 +115,7 @@ def run_chat(
                     data = response.json()
                     assistant_msg = data["choices"][0]["message"]["content"]
 
-                    console.print(f"\n[bold green]Assistant:[/bold green]")
+                    console.print("\n[bold green]Assistant:[/bold green]")
                     console.print(Markdown(assistant_msg))
 
                     if "usage" in data:
@@ -73,7 +128,13 @@ def run_chat(
                     conversation.append({"role": "assistant", "content": assistant_msg})
 
                 except httpx.HTTPError as e:
+                    turn_failed = True
                     console.print(f"\n[red]Error:[/red] {e}")
 
     except Exception as e:
+        # CQ-08: failure is surfaced via console output; not propagated.
+        turn_failed = True
         console.print(f"[red]Error:[/red] {e}")
+
+    if turn_failed:
+        _fail_exit()

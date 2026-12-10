@@ -51,9 +51,9 @@ class TestCLIHelp:
         from distllm.cli.main import app
         result = cli_runner.invoke(app, ["--help"])
         assert result.exit_code == 0
-        for cmd in ["setup", "run", "validate-config", "status", "chat",
-                     "models", "cluster", "adapters", "logs",
-                     "benchmark", "verify", "backup", "cert"]:
+        for cmd in ["config", "system", "status", "chat",
+                     "model", "cluster",
+                     "benchmark", "cache", "tune"]:  # current top-level groups
             assert cmd in result.stdout
 
     def test_version_displayed(self, cli_runner):
@@ -71,7 +71,7 @@ class TestCLISetup:
 
     def test_setup_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["setup", "--help"])
+        result = cli_runner.invoke(app, ["config", "setup", "--help"])
         assert result.exit_code == 0
         assert "config" in result.stdout.lower()
 
@@ -81,7 +81,7 @@ class TestCLISetup:
             path = f.name
         try:
             result = cli_runner.invoke(
-                app, ["setup", "--config", path],
+                app, ["config", "setup", "--config", path],
                 input="test-model\nfloat32\n",
             )
             assert result.exit_code in (0, 1)
@@ -100,7 +100,7 @@ class TestCLIValidateConfig:
     def test_validate_config_passes(self, cli_runner, monkeypatch):
         monkeypatch.setenv("DISTLLM_DEV_MODE", "1")
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["validate-config"])
+        result = cli_runner.invoke(app, ["config", "validate"])
         assert result.exit_code == 0
 
 
@@ -238,7 +238,10 @@ class TestCLIClusterRebalance:
         result = cli_runner.invoke(
             app, ["cluster", "rebalance", "--host", "127.0.0.1", "--strategy", "balanced"]
         )
-        assert result.exit_code in (0, 1)
+        # No server build implements rebalancing; the command must say so and
+        # exit 2 (honest refusal) instead of pretending success (exit 0/1).
+        assert result.exit_code == 2
+        assert "not implemented" in result.stdout.lower()
 
 
 class TestCLIClusterListNodes:
@@ -279,7 +282,9 @@ class TestCLIClusterScale:
         result = cli_runner.invoke(
             app, ["cluster", "scale", "3", "--host", "127.0.0.1"]
         )
-        assert result.exit_code in (0, 1)
+        # No scale endpoint exists; honest refusal is exit 2 with a message.
+        assert result.exit_code == 2
+        assert "not supported" in result.stdout.lower()
 
 
 # ====================================================================
@@ -312,29 +317,29 @@ class TestCLIModels:
 
     def test_models_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["models", "--help"])
+        result = cli_runner.invoke(app, ["model", "--help"])
         assert result.exit_code == 0
         for cmd in ["list", "info", "load", "unload"]:
             assert cmd in result.stdout
 
     def test_models_list_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["models", "list", "--help"])
+        result = cli_runner.invoke(app, ["model", "list", "--help"])
         assert result.exit_code == 0
 
     def test_models_info_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["models", "info", "--help"])
+        result = cli_runner.invoke(app, ["model", "info", "--help"])
         assert result.exit_code == 0
 
     def test_models_load_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["models", "load", "--help"])
+        result = cli_runner.invoke(app, ["model", "load", "--help"])
         assert result.exit_code == 0
 
     def test_models_unload_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["models", "unload", "--help"])
+        result = cli_runner.invoke(app, ["model", "unload", "--help"])
         assert result.exit_code == 0
 
 
@@ -347,12 +352,12 @@ class TestCLIOtherGroups:
 
     def test_adapters_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["adapters", "--help"])
+        result = cli_runner.invoke(app, ["model", "adapters", "--help"])
         assert result.exit_code == 0
 
     def test_logs_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["logs", "--help"])
+        result = cli_runner.invoke(app, ["system", "logs", "--help"])
         assert result.exit_code == 0
 
     def test_benchmark_help(self, cli_runner):
@@ -362,32 +367,32 @@ class TestCLIOtherGroups:
 
     def test_verify_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["verify", "--help"])
+        result = cli_runner.invoke(app, ["benchmark", "verify", "--help"])
         assert result.exit_code == 0
 
     def test_backup_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["backup", "--help"])
+        result = cli_runner.invoke(app, ["config", "backup", "--help"])
         assert result.exit_code == 0
 
     def test_cert_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["cert", "--help"])
+        result = cli_runner.invoke(app, ["security", "cert", "--help"])
         assert result.exit_code == 0
 
     def test_webhook_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["webhook", "--help"])
+        result = cli_runner.invoke(app, ["config", "webhook", "--help"])
         assert result.exit_code == 0
 
     def test_notify_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["notify", "--help"])
+        result = cli_runner.invoke(app, ["system", "notify", "--help"])
         assert result.exit_code == 0
 
     def test_quota_help(self, cli_runner):
         from distllm.cli.main import app
-        result = cli_runner.invoke(app, ["quota", "--help"])
+        result = cli_runner.invoke(app, ["config", "quota", "--help"])
         assert result.exit_code == 0
 
 
@@ -402,10 +407,8 @@ class TestCLIEndToEndWorkflow:
         from distllm.cli.main import app
         result = cli_runner.invoke(app, ["--help"])
         assert result.exit_code == 0
-        for cmd in ["setup", "run", "validate-config", "status", "chat",
-                     "models", "cluster", "adapters", "logs",
-                     "benchmark", "verify", "backup", "cert",
-                     "webhook", "notify", "quota"]:
+        for cmd in ["config", "system", "status", "chat", "model", "cluster",
+                     "benchmark", "cache", "tune", "security"]:
             assert cmd in result.stdout
 
     def test_cluster_workflow_commands(self, cli_runner):

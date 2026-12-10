@@ -13,6 +13,14 @@ from distllm.dist.topology_dynamic import (
 from distllm.dist.partition.topology import LinkProfile, TopologyGraph, TopologyProber
 
 
+def _topo(**kwargs) -> DynamicClusterTopology:
+    """Topology with probing off by default (tests assert heuristic defaults
+    and must not open real TCP connections to fake hosts).  Pass
+    probe_on_join=True explicitly for the real-probe test."""
+    kwargs.setdefault("probe_on_join", False)
+    return DynamicClusterTopology(**kwargs)
+
+
 # ---------------------------------------------------------------------------
 # NodeInfo
 # ---------------------------------------------------------------------------
@@ -75,7 +83,7 @@ class TestNodeInfo:
 
 class TestDynamicClusterTopologyConstruction:
     def test_default_construction(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         assert topo.node_count() == 0
         assert topo.total_gpus() == 0
         assert topo.get_healthy_nodes() == []
@@ -88,6 +96,7 @@ class TestDynamicClusterTopologyConstruction:
         topo = DynamicClusterTopology(
             default_bandwidth=100.0,
             default_latency_us=200.0,
+            probe_on_join=False,
         )
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
@@ -102,11 +111,25 @@ class TestDynamicClusterTopologyConstruction:
         assert topo._prober is prober
 
     def test_probe_on_join_false(self) -> None:
-        """_probe_active_links is a no-op, but verify probe_on_join=False works."""
+        """With probe_on_join=False links keep heuristic defaults (no measurement)."""
         topo = DynamicClusterTopology(probe_on_join=False)
         topo.on_node_join("a", host="h1")
-        topo.on_node_join("b", host="h2")
+        graph = topo.on_node_join("b", host="h2")
         assert topo.node_count() == 2
+        assert graph.links[0].bandwidth_gbps == 12.5
+        assert graph.links[0].latency_us == 500.0
+
+    def test_probe_on_join_measures_localhost(self) -> None:
+        """probe_on_join=True runs the real prober; same-host links get the
+        intra-node profile instead of the cross-host heuristic."""
+        topo = DynamicClusterTopology(probe_on_join=True)
+        topo.on_node_join("a", host="localhost")
+        graph = topo.on_node_join("b", host="localhost")
+        assert len(graph.links) == 1
+        link = graph.links[0]
+        assert link.is_nvlink is True
+        assert link.bandwidth_gbps == 600.0
+        assert link.latency_us == 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +139,7 @@ class TestDynamicClusterTopologyConstruction:
 
 class TestNodeJoin:
     def test_join_first_node(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         graph = topo.on_node_join("node-0", host="10.0.0.1", gpu_count=4)
         assert topo.node_count() == 1
         assert topo.total_gpus() == 4
@@ -125,7 +148,7 @@ class TestNodeJoin:
         assert graph.links == []
 
     def test_join_second_node_cross_host_creates_link(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("node-0", host="10.0.0.1")
         graph = topo.on_node_join("node-1", host="10.0.0.2")
         assert topo.node_count() == 2
@@ -139,7 +162,7 @@ class TestNodeJoin:
         assert link.is_infiniband is False
 
     def test_join_second_node_same_host_creates_nvlink(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("node-0", host="10.0.0.1")
         graph = topo.on_node_join("node-1", host="10.0.0.1")
         assert len(graph.links) == 1
@@ -150,7 +173,7 @@ class TestNodeJoin:
         assert link.is_infiniband is False
 
     def test_join_third_node_creates_links_to_all_existing(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         graph = topo.on_node_join("c", host="h3")
@@ -161,7 +184,7 @@ class TestNodeJoin:
         assert ("b", "c") in sources_targets or ("c", "b") in sources_targets
 
     def test_join_duplicate_node(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("node-0", host="10.0.0.1", gpu_count=2)
         topo.on_node_join("node-0", host="10.0.0.1", gpu_count=8)
         assert topo.node_count() == 1
@@ -171,35 +194,35 @@ class TestNodeJoin:
         assert node.gpu_count == 8
 
     def test_join_duplicate_does_not_add_extra_links(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         topo.on_node_join("a", host="h1")  # re-join
         assert len(topo.get_graph().links) == 1  # still just a-b
 
     def test_join_updates_host_update(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="old-host")
         topo.on_node_join("n", host="new-host")
         assert topo.get_node("n") is not None
         assert topo.get_node("n").host == "new-host"  # type: ignore[union-attr]
 
     def test_join_with_tags(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h", tags={"rack": "42"})
         node = topo.get_node("n")
         assert node is not None
         assert node.tags == {"rack": "42"}
 
     def test_join_host_defaults_to_node_id(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("my-node")
         node = topo.get_node("my-node")
         assert node is not None
         assert node.host == "my-node"
 
     def test_join_custom_port(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h", port=9999)
         node = topo.get_node("n")
         assert node is not None
@@ -207,7 +230,7 @@ class TestNodeJoin:
 
     def test_join_high_infiniband_bandwidth(self) -> None:
         """Cross-host links with bandwidth > 25.0 are marked as infiniband."""
-        topo = DynamicClusterTopology(default_bandwidth=100.0)
+        topo = DynamicClusterTopology(default_bandwidth=100.0, probe_on_join=False)
         topo.on_node_join("a", host="h1")
         graph = topo.on_node_join("b", host="h2")
         link = graph.links[0]
@@ -216,14 +239,14 @@ class TestNodeJoin:
 
 class TestNodeLeave:
     def test_leave_removes_node(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.on_node_leave("n")
         assert topo.node_count() == 0
         assert topo.get_node("n") is None
 
     def test_leave_clears_links(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         topo.on_node_join("c", host="h3")
@@ -234,7 +257,7 @@ class TestNodeLeave:
             assert "b" not in (link.source, link.target)
 
     def test_leave_clears_graph_metadata(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h", gpu_count=4)
         topo.on_node_leave("n")
         graph = topo.get_graph()
@@ -243,17 +266,17 @@ class TestNodeLeave:
         assert "n" not in graph.node_hostnames
 
     def test_leave_unknown_node_returns_current_graph(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         graph = topo.on_node_leave("nonexistent")
         assert graph is not None
         assert graph.node_ids == []
 
     def test_leave_unknown_node_does_not_raise(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_leave("ghost")  # must not raise
 
     def test_leave_last_node_cleans_up(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.on_node_leave("n")
         assert topo.node_count() == 0
@@ -261,7 +284,7 @@ class TestNodeLeave:
         assert topo.get_healthy_nodes() == []
 
     def test_leave_then_rejoin(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         topo.on_node_leave("b")
@@ -271,7 +294,7 @@ class TestNodeLeave:
         assert len(graph.links) == 1
 
     def test_leave_node_id_not_in_graph_node_ids(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h")
         topo.on_node_leave("a")
         graph = topo.get_graph()
@@ -285,7 +308,7 @@ class TestNodeLeave:
 
 class TestHealthManagement:
     def test_mark_unhealthy(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.mark_unhealthy("n")
         assert topo.get_healthy_nodes() == []
@@ -294,7 +317,7 @@ class TestHealthManagement:
         assert node.healthy is False
 
     def test_mark_healthy(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.mark_unhealthy("n")
         topo.mark_healthy("n")
@@ -304,15 +327,15 @@ class TestHealthManagement:
         assert node.healthy is True
 
     def test_mark_unhealthy_unknown_node(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.mark_unhealthy("ghost")  # must not raise
 
     def test_mark_healthy_unknown_node(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.mark_healthy("ghost")  # must not raise
 
     def test_healthy_nodes_multiple(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         topo.on_node_join("c", host="h3")
@@ -321,14 +344,14 @@ class TestHealthManagement:
         assert sorted(healthy) == ["a", "c"]
 
     def test_mark_unhealthy_then_leave(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.mark_unhealthy("n")
         topo.on_node_leave("n")
         assert topo.node_count() == 0
 
     def test_new_node_is_healthy(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         assert topo.get_node("n") is not None
         assert topo.get_node("n").healthy is True  # type: ignore[union-attr]
@@ -341,7 +364,7 @@ class TestHealthManagement:
 
 class TestGraphQueries:
     def test_get_graph_returns_copy(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         graph1 = topo.get_graph()
@@ -351,7 +374,7 @@ class TestGraphQueries:
         assert len(topo.get_graph().links) == 1
 
     def test_get_graph_deep_copies_lists_and_dicts(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1", gpu_count=2)
         graph = topo.get_graph()
         graph.node_ids.append("bogus")
@@ -360,7 +383,7 @@ class TestGraphQueries:
         assert topo.get_graph().gpu_counts == {"a": 2}
 
     def test_get_node_returns_node_info(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h", gpu_count=8)
         node = topo.get_node("n")
         assert node is not None
@@ -369,11 +392,11 @@ class TestGraphQueries:
         assert node.gpu_count == 8
 
     def test_get_node_nonexistent_returns_none(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         assert topo.get_node("nobody") is None
 
     def test_get_nodes_returns_copy(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         nodes = topo.get_nodes()
@@ -381,33 +404,33 @@ class TestGraphQueries:
         assert "a" in topo.get_nodes()
 
     def test_get_bandwidth_no_link_returns_default(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         assert topo.get_bandwidth("x", "y") == 1.0
 
     def test_get_bandwidth_existing_link(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         bw = topo.get_bandwidth("a", "b")
         assert bw == 12.5
 
     def test_get_latency_no_link_returns_default(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         assert topo.get_latency("x", "y") == 1000.0
 
     def test_get_latency_existing_link(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         lat = topo.get_latency("a", "b")
         assert lat == 500.0
 
     def test_node_count_zero_on_empty(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         assert topo.node_count() == 0
 
     def test_total_gpus_multiple_nodes(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1", gpu_count=4)
         topo.on_node_join("b", host="h2", gpu_count=8)
         assert topo.total_gpus() == 12
@@ -421,7 +444,7 @@ class TestGraphQueries:
 class TestCallbacks:
     def test_on_change_fires_on_join(self) -> None:
         events: list[tuple[str, str]] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
 
         def cb(node_id: str, event: str, graph: object) -> None:
             events.append((node_id, event))
@@ -432,7 +455,7 @@ class TestCallbacks:
 
     def test_on_change_fires_on_leave(self) -> None:
         events: list[tuple[str, str]] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.on_change(lambda nid, ev, g: events.append((nid, ev)))
         topo.on_node_leave("n")
@@ -440,7 +463,7 @@ class TestCallbacks:
 
     def test_on_change_multiple_callbacks(self) -> None:
         call_count = 0
-        topo = DynamicClusterTopology()
+        topo = _topo()
 
         def cb1(*_: object) -> None:
             nonlocal call_count
@@ -457,7 +480,7 @@ class TestCallbacks:
 
     def test_callback_receives_graph_on_join(self) -> None:
         received_graph: list[object] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_change(lambda nid, ev, g: received_graph.append(g))
         graph = topo.on_node_join("a", host="h")
         assert received_graph[0] is graph  # same object
@@ -465,7 +488,7 @@ class TestCallbacks:
     def test_callback_error_does_not_block(self) -> None:
         """A failing callback should not prevent other callbacks or the operation."""
         events: list[str] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_change(lambda *_: (_ for _ in ()).throw(RuntimeError("boom")))
         topo.on_change(lambda nid, ev, g: events.append(nid))
         topo.on_node_join("n", host="h")
@@ -474,7 +497,7 @@ class TestCallbacks:
     def test_callback_not_called_after_node_join_for_leave(self) -> None:
         """Verify join callback doesn't get called on leave."""
         events: list[str] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.on_change(lambda nid, ev, g: events.append(ev))
         topo.on_node_leave("n")
@@ -488,7 +511,7 @@ class TestCallbacks:
 
 class TestStats:
     def test_stats_empty(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         s = topo.stats()
         assert s["node_count"] == 0
         assert s["total_gpus"] == 0
@@ -498,7 +521,7 @@ class TestStats:
         assert s["nodes"] == {}
 
     def test_stats_with_nodes(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1", gpu_count=4)
         topo.on_node_join("b", host="h2", gpu_count=2)
         topo.mark_unhealthy("b")
@@ -510,7 +533,7 @@ class TestStats:
         assert s["unhealthy_nodes"] == 1
 
     def test_stats_node_details(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="10.0.0.1", gpu_count=8)
         s = topo.stats()
         assert "a" in s["nodes"]
@@ -521,13 +544,13 @@ class TestStats:
         assert isinstance(na["uptime_s"], float)
 
     def test_stats_uptime_is_positive(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h")
         s = topo.stats()
         assert s["nodes"]["a"]["uptime_s"] >= 0.0
 
     def test_stats_after_leave(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         topo.on_node_leave("a")
@@ -543,7 +566,7 @@ class TestStats:
 
 class TestReset:
     def test_reset_clears_everything(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1", gpu_count=4)
         topo.on_node_join("b", host="h2", gpu_count=8)
         topo.on_change(lambda *_: None)
@@ -555,13 +578,13 @@ class TestReset:
         assert topo.get_graph().links == []
 
     def test_reset_after_reset_is_idempotent(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.reset()
         topo.reset()
         assert topo.node_count() == 0
 
     def test_reset_allows_reuse(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.reset()
         topo.on_node_join("b", host="h2")
@@ -576,7 +599,7 @@ class TestReset:
 
 class TestLinkBuilding:
     def test_same_host_nvlink_high_bandwidth(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="10.0.0.1")
         graph = topo.on_node_join("b", host="10.0.0.1")
         link = graph.links[0]
@@ -586,7 +609,7 @@ class TestLinkBuilding:
         assert link.is_infiniband is False
 
     def test_cross_host_default_link(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="10.0.0.1")
         graph = topo.on_node_join("b", host="10.0.0.2")
         link = graph.links[0]
@@ -596,7 +619,7 @@ class TestLinkBuilding:
         assert link.is_infiniband is False
 
     def test_cross_host_link_with_high_bw_is_infiniband(self) -> None:
-        topo = DynamicClusterTopology(default_bandwidth=40.0)
+        topo = DynamicClusterTopology(default_bandwidth=40.0, probe_on_join=False)
         topo.on_node_join("a", host="h1")
         graph = topo.on_node_join("b", host="h2")
         link = graph.links[0]
@@ -604,14 +627,14 @@ class TestLinkBuilding:
 
     def test_cross_host_link_boundary_infiniband(self) -> None:
         """Exactly 25.0 should NOT be infiniband (bw > 25.0)."""
-        topo = DynamicClusterTopology(default_bandwidth=25.0)
+        topo = DynamicClusterTopology(default_bandwidth=25.0, probe_on_join=False)
         topo.on_node_join("a", host="h1")
         graph = topo.on_node_join("b", host="h2")
         link = graph.links[0]
         assert link.is_infiniband is False
 
     def test_links_are_bidirectional_in_graph(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         bw_ab = topo.get_bandwidth("a", "b")
@@ -627,19 +650,19 @@ class TestLinkBuilding:
 
 class TestEdgeCases:
     def test_empty_node_id_on_join(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("", host="h")
         assert topo.node_count() == 1
         assert topo.get_node("") is not None
 
     def test_empty_node_id_on_leave(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("", host="h")
         topo.on_node_leave("")
         assert topo.node_count() == 0
 
     def test_join_leave_join_same_node(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.on_node_leave("n")
         topo.on_node_join("n", host="h")
@@ -647,14 +670,14 @@ class TestEdgeCases:
         assert topo.get_node("n") is not None
 
     def test_many_nodes_no_crash(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         for i in range(100):
             topo.on_node_join(f"node-{i}", host=f"10.0.0.{i}")
         assert topo.node_count() == 100
         assert len(topo.get_graph().links) == 4950  # 100*99/2
 
     def test_many_nodes_leave_all(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         for i in range(50):
             topo.on_node_join(f"n-{i}", host=f"h{i}")
         for i in range(50):
@@ -663,13 +686,13 @@ class TestEdgeCases:
         assert topo.get_graph().links == []
 
     def test_get_node_returns_none_after_leave(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h")
         topo.on_node_leave("n")
         assert topo.get_node("n") is None
 
     def test_join_with_zero_gpus(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("n", host="h", gpu_count=0)
         assert topo.total_gpus() == 0
         assert topo.get_graph().gpu_counts == {"n": 0}
@@ -685,7 +708,7 @@ class TestConcurrencySafety:
         """Basic sanity: multiple threads joining nodes should not corrupt state."""
         import threading
 
-        topo = DynamicClusterTopology()
+        topo = _topo()
         n_threads = 10
         barrier = threading.Barrier(n_threads)
         errors: list[Exception] = []
@@ -709,7 +732,7 @@ class TestConcurrencySafety:
         assert topo.node_count() == n_threads
 
     def test_concurrent_leave_does_not_crash(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
         for i in range(10):
             topo.on_node_join(f"n-{i}", host=f"h{i}")
 
@@ -742,7 +765,7 @@ class TestConcurrencySafety:
 
 class TestIntegration:
     def test_full_lifecycle(self) -> None:
-        topo = DynamicClusterTopology()
+        topo = _topo()
 
         # Join nodes
         topo.on_node_join("server-1", host="10.0.0.1", gpu_count=4)
@@ -787,7 +810,7 @@ class TestIntegration:
 
     def test_callback_receives_correct_graph_on_join(self) -> None:
         events: list[TopologyGraph] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
 
         def cb(node_id: str, event: str, graph: TopologyGraph) -> None:
             events.append(graph)
@@ -799,7 +822,7 @@ class TestIntegration:
 
     def test_callback_receives_correct_graph_on_leave(self) -> None:
         graphs: list[TopologyGraph] = []
-        topo = DynamicClusterTopology()
+        topo = _topo()
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
 
@@ -812,7 +835,7 @@ class TestIntegration:
         assert graphs[0] is result
 
     def test_large_bandwidth_infiniband_through_stats(self) -> None:
-        topo = DynamicClusterTopology(default_bandwidth=200.0)
+        topo = DynamicClusterTopology(default_bandwidth=200.0, probe_on_join=False)
         topo.on_node_join("a", host="h1")
         topo.on_node_join("b", host="h2")
         s = topo.stats()

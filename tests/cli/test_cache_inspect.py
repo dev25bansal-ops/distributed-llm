@@ -5,18 +5,18 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
+import pytest
 from typer.testing import CliRunner
 
 from distllm.cli.cache import (
+    _MANAGER_REGISTRY,
     _count_blocks,
     _inspect_manager,
-    _MANAGER_REGISTRY,
     print_cache_inspect,
     register_cache_manager,
     run_cache_inspect,
 )
 from distllm.cli.main import app
-
 
 runner = CliRunner()
 
@@ -208,3 +208,139 @@ class TestCacheCliCommand:
         data = json.loads(out[start:end + 1])
         assert data["token_hash"] == "no-such-hash"
         assert data["entry"] is None
+
+    def test_cache_inspect_accepts_host_port_options(self):
+        result = runner.invoke(
+            app, ["cache", "inspect", "--help"],
+        )
+        assert result.exit_code == 0
+        assert "--host" in result.output
+        assert "--port" in result.output
+
+
+class TestServerFirstLookup:
+    """run_cache_inspect queries the live server before in-process state."""
+
+    @pytest.fixture
+    def server(self):
+        import http.server
+        import threading
+
+        state = {"status": 404, "body": "{}"}
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                payload = state["body"].encode()
+                self.send_response(state["status"])
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        state["port"] = httpd.server_address[1]
+        yield state
+        httpd.shutdown()
+        httpd.server_close()
+
+    def setup_method(self):
+        _MANAGER_REGISTRY.clear()
+
+    def teardown_method(self):
+        _MANAGER_REGISTRY.clear()
+
+    def test_server_entry_wins_over_local(self, server):
+        server["status"] = 200
+        server["body"] = json.dumps({
+            "found": True,
+            "entry": {
+                "token_hash": "abc123",
+                "source": "prefix_cache_manager",
+                "model_id": "server-model",
+                "layer_index": 0,
+                "sequence_id": "req-9",
+                "block_count": 3,
+                "last_access_ts": 1700000000.0,
+                "created_at": 1699999000.0,
+                "prefix_hash": "abc123",
+                "request_id": "req-9",
+                "extra": {},
+            },
+        })
+        # A local manager that would also match — the server must win.
+        manager = MagicMock()
+        manager.caches = {}
+        manager._metadata = {}
+        manager._request_prefix = {"req-local": "abc123"}
+        manager.model_id = "local-model"
+        register_cache_manager(manager)
+
+        result = run_cache_inspect(
+            "abc123", host="127.0.0.1", port=server["port"],
+        )
+        assert result is not None
+        assert result["model_id"] == "server-model"
+        assert result["source"] == "prefix_cache_manager"
+        from distllm.cli.cache import last_server_status
+        assert last_server_status() == "found"
+
+    def test_server_404_falls_back_to_local(self, server):
+        server["status"] = 404
+        server["body"] = json.dumps({"detail": "No cache entry..."})
+        manager = MagicMock()
+        cache = MagicMock()
+        cache.cache = [None, None]
+        manager.caches = {"req-1": cache}
+        manager._metadata = {"req-1": {"last_accessed": 1.0}}
+        manager._request_prefix = {"req-1": "abc123"}
+        manager.model_id = "local-model"
+        register_cache_manager(manager)
+
+        result = run_cache_inspect("abc123", host="127.0.0.1", port=server["port"])
+        assert result is not None
+        assert result["model_id"] == "local-model"
+        from distllm.cli.cache import last_server_status
+        assert last_server_status() == "missing"
+
+    def test_dead_server_falls_back_to_local(self):
+        import socket
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+
+        manager = MagicMock()
+        cache = MagicMock()
+        cache.cache = [None]
+        manager.caches = {"req-1": cache}
+        manager._metadata = {"req-1": {"last_accessed": 1.0}}
+        manager._request_prefix = {"req-1": "zzz999"}
+        manager.model_id = "local-model"
+        register_cache_manager(manager)
+
+        result = run_cache_inspect("zzz999", host="127.0.0.1", port=port)
+        assert result is not None
+        assert result["model_id"] == "local-model"
+        from distllm.cli.cache import last_server_status
+        assert last_server_status() == "unavailable"
+
+    def test_use_server_false_skips_probe(self):
+        manager = MagicMock()
+        cache = MagicMock()
+        cache.cache = []
+        manager.caches = {"req-1": cache}
+        manager._metadata = {"req-1": {}}
+        manager._request_prefix = {"req-1": "skip-probe"}
+        manager.model_id = "local-only"
+        register_cache_manager(manager)
+
+        result = run_cache_inspect("skip-probe", use_server=False)
+        assert result is not None
+        assert result["model_id"] == "local-only"
+        assert result["source"] == "in-process"

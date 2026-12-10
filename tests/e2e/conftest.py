@@ -29,6 +29,10 @@ def e2e_coordinator():
     coord.scheduler = None
     coord.prefix_cache = None
     coord.metrics_exporter = None
+    coord._vlm_pipeline = None
+    coord._spec_decoder = None
+    coord.adapter_manager = None
+    coord.model_info = None
 
     def encode_fn(text, **kwargs):
         tokens = list(range(1, len(text.split()) + 1))
@@ -39,7 +43,10 @@ def e2e_coordinator():
     coord.tokenizer = MagicMock()
     coord.tokenizer.encode.side_effect = encode_fn
     coord.tokenizer.decode.side_effect = lambda tokens, **kwargs: " ".join(
-        f"tok-{t}" for t in (tokens if isinstance(tokens, list) else tokens.tolist())
+        f"tok-{t}" for t in (
+            [tokens] if isinstance(tokens, int)
+            else (tokens if isinstance(tokens, list) else tokens.tolist())
+        )
     )
     coord.tokenizer.eos_token_id = 0
     coord.tokenizer.bos_token_id = 1
@@ -66,7 +73,7 @@ def e2e_coordinator():
 
 
 @pytest.fixture
-def e2e_api_client(e2e_coordinator):
+def e2e_api_client(e2e_coordinator, monkeypatch):
     """FastAPI TestClient with E2E coordinator injected.
 
     Hits the real API server middleware stack (auth, rate limiting, etc.).
@@ -74,15 +81,29 @@ def e2e_api_client(e2e_coordinator):
     from fastapi.testclient import TestClient
 
     from distllm.api.server import app
+    from distllm.core.api_key_store import reset_api_key_store
     import distllm.api.api_state as api_state_module
+
+    monkeypatch.delenv("API_KEY_WAS_SET", raising=False)
+    monkeypatch.delenv("API_KEYS", raising=False)
+    monkeypatch.setenv("API_KEY", os.environ.get("API_KEY", "test-e2e-api-key"))
+    reset_api_key_store()
 
     original_coordinator = api_state_module._state.coordinator
     api_state_module._state.coordinator = e2e_coordinator
 
-    client = TestClient(app, raise_server_exceptions=False)
+    # The API key auth path is mandatory (DISABLE_AUTH is no longer honored),
+    # so every request through this client must carry the key this module
+    # pinned at import time.
+    client = TestClient(
+        app,
+        raise_server_exceptions=False,
+        headers={"Authorization": f"Bearer {os.environ.get('API_KEY', 'test-e2e-api-key')}"},
+    )
     yield client
 
     api_state_module._state.coordinator = original_coordinator
+    reset_api_key_store()
 
 
 @pytest.fixture

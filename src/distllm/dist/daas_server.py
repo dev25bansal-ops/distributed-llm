@@ -7,12 +7,12 @@ enables monetizing spare CPU/edge capacity as a billable service tier.
 Usage::
 
     # Start a DaaS server
-    distllm daas serve --model SmolLM-135M --port 9000
+    distllm daas serve --model HuggingFaceTB/SmolLM-135M --port 9000
 
     # Use as draft model from coordinator
     draft = RemoteDraftModel(RemoteDraftConfig(
         endpoint_url="http://daas-node:9000/v1/completions",
-        model_name="SmolLM-135M",
+        model_name="HuggingFaceTB/SmolLM-135M",
     ))
 
 Features:
@@ -40,6 +40,14 @@ try:
     from fastapi.responses import JSONResponse
 except ImportError:
     pass  # FastAPI is optional for non-server usage
+
+
+def _is_valid_device(device: str) -> bool:
+    """Validate a --hardware value (cpu, cuda[:N], mps, or auto)."""
+
+    import re
+
+    return bool(re.fullmatch(r"cpu|cuda(:\d+)?|mps|auto", device or ""))
 
 
 @dataclass
@@ -111,6 +119,8 @@ class DaaSServer:
         self._lock = threading.Lock()
         self._shutdown_event = threading.Event()
         self._semaphore: Any = None  # Lazy-initialized in create_app
+        self._load_error: str = ""
+        self._uvicorn_server: Any = None  # Set by run(); /admin/shutdown needs it to exit
 
     def _load_model(self) -> None:
         """Load the draft model (lazy initialization)."""
@@ -123,18 +133,21 @@ class DaaSServer:
             logger.info(f"Loading draft model: {self._config.model_name}")
             partitioner = ModelPartitioner(
                 model_name=self._config.model_name,
+                device=self._config.hardware,
                 dtype=self._config.dtype,
             )
             partitioner.load_full_model()
             self._model = partitioner.full_model
             self._tokenizer = partitioner.tokenizer
+            self._load_error = ""
             logger.info(f"Draft model loaded: {self._config.model_name}")
-        except ImportError:
-            logger.warning(
-                "Model loading requires torch/transformers. "
-                "Running in mock mode for testing."
+        except ImportError as e:
+            self._load_error = f"model loading requires torch/transformers: {e}"
+            logger.error(
+                "Model loading requires torch/transformers; draft model unavailable."
             )
         except Exception as e:
+            self._load_error = str(e)
             logger.error(f"Failed to load draft model: {e}")
 
     def _check_rate_limit(self, api_key: str) -> bool:
@@ -184,23 +197,36 @@ class DaaSServer:
             self._load_model()
 
             if self._model is None:
-                # Mock mode for testing without a real model
-                result = self._mock_generate(max_tokens)
-                elapsed = time.monotonic() - start
-                with self._lock:
-                    self._metrics.total_requests += 1
-                    self._metrics.total_tokens_generated += len(result["choices"][0]["token_ids"])
-                    self._metrics.total_latency_s += elapsed
-                    self._metrics.active_requests -= 1
-                return result
+                # A serving process must never present fabricated tokens
+                # as a successful completion.
+                raise RuntimeError(
+                    f"draft model {self._config.model_name!r} is not loaded: "
+                    f"{self._load_error or 'model unavailable'}"
+                )
 
             import torch
 
+            # Place inputs on the device the model actually lives on; a
+            # device_map split can put the weights on an accelerator.
+            try:
+                device = self._model.get_input_embeddings().weight.device
+            except Exception:
+                device = next(self._model.parameters()).device
+
             # Encode prompt
             if isinstance(prompt, str):
-                input_ids = self._tokenizer.encode(prompt, return_tensors="pt")
+                input_ids = self._tokenizer.encode(prompt, return_tensors="pt").to(device)
             else:
-                input_ids = torch.tensor([prompt], dtype=torch.long)
+                input_ids = torch.tensor([prompt], dtype=torch.long, device=device)
+
+            # An empty prompt has no last position to condition on; seed
+            # generation with the tokenizer's BOS (or token 0) instead of
+            # crashing on an index error.
+            if input_ids.shape[1] == 0:
+                seed_id = getattr(self._tokenizer, "bos_token_id", None)
+                if seed_id is None:
+                    seed_id = 0
+                input_ids = torch.tensor([[seed_id]], dtype=torch.long, device=device)
 
             # Generate
             with torch.no_grad():
@@ -278,33 +304,11 @@ class DaaSServer:
                 self._metrics.active_requests -= 1
             raise
 
-    def _mock_generate(self, max_tokens: int) -> dict[str, Any]:
-        """Generate mock tokens for testing without a real model."""
-
-        import random as _random
-        token_ids = [_random.randint(0, 32000) for _ in range(max_tokens)]
-        return {
-            "id": f"daas-mock-{int(time.time() * 1000)}",
-            "object": "text_completion",
-            "model": self._config.model_name,
-            "choices": [{
-                "index": 0,
-                "token_ids": token_ids,
-                "logprobs": None,
-                "finish_reason": "stop",
-            }],
-            "usage": {
-                "prompt_tokens": 0,
-                "completion_tokens": len(token_ids),
-                "total_tokens": len(token_ids),
-            },
-        }
-
     def health_check(self) -> dict[str, Any]:
         """Health check endpoint response."""
 
         return {
-            "status": "healthy",
+            "status": "healthy" if self._model is not None else "unavailable",
             "model": self._config.model_name,
             "hardware": self._config.hardware,
             "active_requests": self._metrics.active_requests,
@@ -314,9 +318,8 @@ class DaaSServer:
     def ready_check(self) -> dict[str, Any]:
         """Readiness check endpoint response."""
 
-        ready = self._model is not None or True  # Mock mode is always ready
         return {
-            "ready": ready,
+            "ready": self._model is not None,
             "model": self._config.model_name,
         }
 
@@ -440,15 +443,37 @@ class DaaSServer:
 
         @app.post("/admin/shutdown", dependencies=[Depends(_require_admin_auth)])
         async def admin_shutdown() -> Any:
-            """Initiate graceful shutdown — rejects new requests, finishes in-flight."""
+            """Initiate graceful shutdown — rejects new requests, finishes in-flight,
+            then exits the process (uvicorn's should_exit drives the loop)."""
 
             self._shutdown_event.set()
+            server = self._uvicorn_server
+            if server is not None:
+                server.should_exit = True
             return {"status": "shutting_down", "active_requests": self._metrics.active_requests}
 
         return app
 
     def run(self) -> None:
-        """Start the DaaS server with uvicorn and graceful shutdown support."""
+        """Start the DaaS server with uvicorn and graceful shutdown support.
+
+        Fails fast (before binding the port) on an invalid ``--hardware``
+        value or an unloadable model: serving fabricated tokens under a
+        "healthy" banner would be a false success.
+        """
+
+        if not _is_valid_device(self._config.hardware):
+            raise SystemExit(
+                f"Invalid --hardware value: {self._config.hardware!r} "
+                "(expected cpu, cuda[:N], mps, or auto)"
+            )
+
+        self._load_model()
+        if self._model is None:
+            raise SystemExit(
+                f"Failed to load draft model {self._config.model_name!r}: "
+                f"{self._load_error or 'model unavailable'}"
+            )
 
         import uvicorn
 
@@ -467,6 +492,9 @@ class DaaSServer:
             timeout_graceful_shutdown=30,
         )
         server = uvicorn.Server(config)
+        # Hand the handle to the app so /admin/shutdown can actually stop the
+        # process instead of only 503-gating new requests.
+        self._uvicorn_server = server
         server.run()
 
 

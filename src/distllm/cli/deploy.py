@@ -1,17 +1,20 @@
 """Deploy command for DistLLM CLI.
 
-from loguru import logger
 Deploys a model to the distributed cluster with layer partitioning
 across nodes. Supports one-line HuggingFace deployment.
 """
 
 import time
+
+import httpx
+import typer
+from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
 
-import httpx
+from distllm.cli.http_client import auth_headers, make_console
 
-console = Console()
+console = make_console()
 
 
 def run_deploy(
@@ -31,7 +34,7 @@ def run_deploy(
     """Deploy a model to the distributed cluster.
 
     Supports one-line HuggingFace deployment:
-        distllm deploy --hf meta-llama/Llama-2-7b --nodes 2
+        distllm cluster deploy meta-llama/Llama-2-7b --nodes 2
 
     Args:
         model: Model name or HuggingFace model ID.
@@ -64,17 +67,30 @@ def run_deploy(
         console.print(f"  GPU type: {gpu_type}")
     console.print()
 
-    # Auto-estimate layers based on model name
+    # Geometry from the model's real config.json; None when it cannot be resolved.
     estimated_layers = _estimate_layers(model)
     estimated_params = _estimate_params(model)
 
-    if auto_partition:
-        layers_per_node = max(1, estimated_layers // nodes)
+    # Show deployment plan. Never present a guessed size as if it were measured.
+    if estimated_layers is not None and estimated_params is not None:
+        layers_per_node = max(1, estimated_layers // nodes) if auto_partition else max(1, 32 // nodes)
+        total_layers = estimated_layers
+        console.print(
+            f"[bold]Model geometry:[/bold] {estimated_params:.3g}B parameters, "
+            f"{estimated_layers} layers (from config.json)"
+        )
     else:
-        layers_per_node = max(1, 32 // nodes)
-
-    # Show deployment plan
-    console.print(f"[bold]Model estimate:[/bold] ~{estimated_params}B parameters, ~{estimated_layers} layers")
+        # Without a real layer count there is no honest range to print. Showing
+        # a placeholder "0-15 / 16-31" is exactly the invented plan this
+        # command used to emit for a 30-layer model.
+        layers_per_node = 0
+        total_layers = 0
+        console.print(
+            "[yellow]Model geometry unknown[/yellow] — the model's config.json was "
+            "not found in the local HuggingFace cache, so the layer split cannot be "
+            "computed. Cache the model (or pass a local path) for a real plan; the "
+            "server picks the actual split when the deployment runs."
+        )
     console.print()
 
     from rich.table import Table
@@ -85,17 +101,21 @@ def run_deploy(
     table.add_column("Layer Range", style="yellow")
     table.add_column("Est. VRAM", style="magenta")
 
-    vram_per_layer = _estimate_vram_per_layer(estimated_params, dtype, quantization)
+    vram_per_layer = (
+        _estimate_vram_per_layer(estimated_params, dtype, quantization, total_layers)
+        if estimated_params is not None and total_layers else 0.0
+    )
     for i in range(nodes):
         start_layer = i * layers_per_node
-        end_layer = min((i + 1) * layers_per_node, estimated_layers) - 1
+        end_layer = min((i + 1) * layers_per_node, total_layers) - 1
         vram_gb = layers_per_node * vram_per_layer
+        layer_range = f"{start_layer}-{end_layer}" if layers_per_node else "server-assigned"
         table.add_row(
             f"node_{i}",
             "localhost",
             str(50051 + i),
-            f"{start_layer}-{end_layer}",
-            f"~{vram_gb:.1f} GB",
+            layer_range,
+            f"~{vram_gb:.1f} GB" if vram_per_layer else "unknown",
         )
 
     console.print(table)
@@ -105,18 +125,20 @@ def run_deploy(
         console.print("[yellow]Dry run — no changes made.[/yellow]")
         return
 
-    # Build request headers
-    headers = {"Content-Type": "application/json"}
-    if hf_token:
-        headers["Authorization"] = f"Bearer {hf_token}"
+    # Build request headers. The HF token is not a DistLLM credential -- the
+    # API key comes from auth_headers(), or every deploy was a 401.
+    headers = {"Content-Type": "application/json", **auth_headers()}
 
     # Send deployment request to coordinator
     console.print("[bold]Sending deployment request...[/bold]")
     try:
         with httpx.Client(timeout=30.0, headers=headers) as client:
             response = client.post(
-                f"http://{host}:{port}/v1/models/{model}/load",
+                # /api/models/load, not /v1/models/{model}/load -- the latter
+                # is not a route the server has ever served.
+                f"http://{host}:{port}/api/models/load",
                 json={
+                    "model": model,
                     "dtype": dtype,
                     "quantization": quantization,
                     "num_nodes": nodes,
@@ -128,10 +150,14 @@ def run_deploy(
     except httpx.ConnectError:
         console.print(f"[yellow]Could not reach API at {host}:{port}. Starting local mode...[/yellow]")
         _deploy_local(model, dtype, quantization, nodes, console)
-        return
+        # The cluster deploy never happened. The guidance above is still
+        # useful, but a script chaining `cluster deploy ... && next-step`
+        # must not read exit 0 as "deployed". Distinct code 7 keeps this
+        # separable from a server-rejected deploy (1).
+        raise typer.Exit(7)
     except httpx.HTTPStatusError as e:
         console.print(f"[red]Deployment failed: {e.response.text}[/red]")
-        return
+        raise typer.Exit(1)
 
     if wait:
         console.print("[bold]Waiting for deployment to complete...[/bold]")
@@ -139,7 +165,7 @@ def run_deploy(
         start = time.time()
         while time.time() - start < max_wait:
             try:
-                with httpx.Client(timeout=10.0) as client:
+                with httpx.Client(timeout=10.0, headers=auth_headers()) as client:
                     resp = client.get(f"http://{host}:{port}/health")
                     resp.raise_for_status()
                     data = resp.json()
@@ -154,65 +180,53 @@ def run_deploy(
             time.sleep(5)
 
         console.print("[red]Deployment timed out after 5 minutes.[/red]")
+        # A deployment that never became ready is a failure; exiting 0 made
+        # `cluster deploy ... && next-step` continue as if it had.
+        raise typer.Exit(1)
     else:
         _print_usage_example(host, port, model)
 
 
-def _estimate_layers(model_name: str) -> int:
-    """Estimate number of transformer layers from model name."""
-    name = model_name.lower()
-    if "70b" in name or "65b" in name:
-        return 80
-    if "34b" in name:
-        return 64
-    if "13b" in name or "14b" in name:
-        return 40
-    if "7b" in name or "8b" in name:
-        return 32
-    if "3b" in name:
-        return 28
-    if "1b" in name or "1.5b" in name:
-        return 24
-    if "0.5b" in name or "350m" in name:
-        return 16
-    return 32  # Default
+def _estimate_layers(model_name: str) -> int | None:
+    """Real transformer layer count from the model's config.json.
+
+    Returns ``None`` when the geometry cannot be resolved. Name-pattern
+    guessing used to live here and produced "~32 layers, 16-31" for a
+    30-layer SmolLM-135M; callers must render "unknown" rather than a guess.
+    """
+    try:
+        from distllm.cli.tune import ModelGeometryError, resolve_model_geometry
+
+        return resolve_model_geometry(model_name).num_hidden_layers
+    except Exception:
+        # Deliberately broad: an unresolved model (offline, not cached, no
+        # config) is a normal "unknown", never a reason to abort a deploy.
+        return None
 
 
-def _estimate_params(model_name: str) -> float:
-    """Estimate parameter count in billions from model name."""
-    name = model_name.lower()
-    if "70b" in name:
-        return 70.0
-    if "65b" in name:
-        return 65.0
-    if "34b" in name:
-        return 34.0
-    if "13b" in name:
-        return 13.0
-    if "7b" in name or "8b" in name:
-        return 7.0
-    if "3b" in name:
-        return 3.0
-    if "1.5b" in name:
-        return 1.5
-    if "1b" in name:
-        return 1.0
-    if "0.5b" in name or "350m" in name:
-        return 0.5
-    return 7.0  # Default
+def _estimate_params(model_name: str) -> float | None:
+    """Real parameter count (billions) from the model's config.json.
+
+    Returns ``None`` when it cannot be resolved — see ``_estimate_layers``.
+    """
+    try:
+        from distllm.cli.tune import resolve_model_geometry
+
+        return resolve_model_geometry(model_name).num_params / 1e9
+    except Exception:
+        return None
 
 
-def _estimate_vram_per_layer(params_b: float, dtype: str, quantization: str) -> float:
-    """Estimate VRAM per layer in GB."""
-    # Rough estimate: params_b * 2 bytes (fp16) / num_layers
+def _estimate_vram_per_layer(params_b: float, dtype: str, quantization: str,
+                             layers: int | None = None) -> float:
+    """Estimate VRAM per layer in GB from a real parameter count and layer count."""
     bytes_per_param = 2 if dtype == "float16" else 4
     if "4bit" in quantization:
         bytes_per_param = 0.5
     elif "8bit" in quantization:
         bytes_per_param = 1
     total_bytes = params_b * 1e9 * bytes_per_param
-    layers = _estimate_layers(f"{params_b}b")
-    return (total_bytes / layers) / 1e9
+    return (total_bytes / max(layers or 1, 1)) / 1e9
 
 
 def _deploy_local(model: str, dtype: str, quantization: str, nodes: int, console: Console) -> None:
@@ -223,9 +237,9 @@ def _deploy_local(model: str, dtype: str, quantization: str, nodes: int, console
     command instead.
     """
     console.print("[bold]Local mode instructions:[/bold]")
-    console.print(f"  Run in another terminal:")
+    console.print("  Run in another terminal:")
     console.print(
-        f"    [cyan]distllm run --model {model} --local --dtype {dtype}"
+        f"    [cyan]distllm system run --model {model} --local --dtype {dtype}"
         f"{' --quantization ' + quantization if quantization != 'none' else ''}[/cyan]"
     )
     console.print("  The API server comes up on http://localhost:8000")

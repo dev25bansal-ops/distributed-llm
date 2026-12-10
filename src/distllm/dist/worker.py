@@ -6,8 +6,10 @@ all workers in pipeline order.
 """
 
 from __future__ import annotations
+
 import argparse
 import hashlib
+import os
 import sys
 from dataclasses import dataclass
 
@@ -91,6 +93,7 @@ class WorkerNode:
         expert_ids: list[int] | None = None,
         compression_config=None,
         privacy_config: PrivacySplitConfig | None = None,
+        vram_gb: float | None = None,
     ):
         self.node_id = node_id
         self.model_name = model_name
@@ -106,6 +109,8 @@ class WorkerNode:
         self.expert_ids = expert_ids or []
         self.compression_config = compression_config
         self.privacy_config = privacy_config or PrivacySplitConfig()
+        # Per-worker GPU memory cap (see _apply_vram_cap). None = unlimited.
+        self.vram_gb = vram_gb
 
         self.partitioner: ModelPartitioner | None = None
         self.is_first = (start_layer == 0)
@@ -129,6 +134,13 @@ class WorkerNode:
 
         _require_torch()
         target_device = self._get_device()
+
+        # Per-worker VRAM cap.  Two workers on one physical GPU (e.g. Windows
+        # and WSL Ubuntu sharing a single card) otherwise race for the whole
+        # card and the second OOMs.  torch's per-process memory fraction makes
+        # the allocator refuse allocations past the budget, so each worker
+        # stays inside its share.  Set via --vram-gb or DISTLLM_VRAM_GB.
+        self._apply_vram_cap(target_device)
 
         # Priority 1: Local model cache
         if model_cache_dir:
@@ -352,11 +364,63 @@ class WorkerNode:
         if self.partitioner is None:
             raise RuntimeError("Model not loaded. Call load_model() before starting the node.")
 
-        if input_ids is not None and self.partitioner.embed_input is not None:
+        # Entry-role input contract.  The entry node (layers starting at 0)
+        # owns the embedding layer and expects token IDs; every other node
+        # expects float hidden states.  Two failure modes are handled here:
+        #   1. Older coordinators serialized the entry hop's token IDs into
+        #      the `hidden_states` proto field.  Feeding those integer IDs
+        #      straight into layer 0 crashed with
+        #      "The size of tensor a (576) must match the size of tensor b
+        #      (4) at non-singleton dimension 1" (RMSNorm weight (hidden,)
+        #      vs IDs (1, seq_len)).  On a node with an embedding layer we
+        #      recover by treating integer input as token IDs.
+        #   2. Token IDs arriving at a node without an embedding layer can
+        #      never be processed; fail with a clear message instead of an
+        #      obscure tensor-shape error.
+        has_embedding = getattr(self.partitioner, "embed_tokens", None) is not None
+        if input_ids is not None and hidden_states is not None:
+            logger.warning(
+                f"[{self.node_id}] ForwardPass carried both input_ids and "
+                f"hidden_states — using input_ids and ignoring hidden_states"
+            )
+            hidden_states = None
+        if input_ids is None and hidden_states is not None \
+                and not hidden_states.is_floating_point():
+            if has_embedding:
+                logger.warning(
+                    f"[{self.node_id}] ForwardPass sent integer tensor via "
+                    f"hidden_states (legacy protocol) — treating it as input_ids"
+                )
+                input_ids = hidden_states.to(torch.long)
+                hidden_states = None
+            else:
+                raise RuntimeError(
+                    f"[{self.node_id}] ForwardPass sent token IDs to a node "
+                    f"without an embedding layer (layers {self.start_layer}-"
+                    f"{self.end_layer}), but received a "
+                    f"{hidden_states.dtype} tensor. The pipeline entry node "
+                    f"must embed; send float hidden states to this node."
+                )
+
+        if input_ids is not None:
+            if not has_embedding:
+                raise RuntimeError(
+                    f"[{self.node_id}] ForwardPass sent input_ids to a node "
+                    f"without an embedding layer (layers {self.start_layer}-"
+                    f"{self.end_layer}). The pipeline entry node "
+                    f"(layers starting at 0) must run the embedding."
+                )
+            if input_ids.dim() == 1:
+                input_ids = input_ids.unsqueeze(0)
             position_offset = 0
             if past_key_values and len(past_key_values) > 0:
                 position_offset = past_key_values[0][0].shape[-2]
             hidden_states = self.partitioner.embed_input(input_ids, position_offset=position_offset)
+        elif hidden_states is None:
+            raise RuntimeError(
+                f"[{self.node_id}] ForwardPass carried neither input_ids nor "
+                f"hidden_states — nothing to forward."
+            )
 
         result = self.partitioner.forward(
             hidden_states,
@@ -421,6 +485,26 @@ class WorkerNode:
 
         self._server.wait()
 
+    def _coordinator_auth_headers(self, cluster_key: str | None = None) -> dict[str, str]:
+        """Authorization headers for the coordinator's HTTP admin API.
+
+        Registration and the ready notification used to send
+        ``Bearer <cluster_key>`` (a gRPC cluster secret the API key store
+        does not accept) or nothing at all when no env var was set — so a
+        worker joining a default deployment (key only in the coordinator's
+        ``.distllm/api_key`` file) always 401'd and its ready signal never
+        landed. Resolve through the one shared precedence the CLI uses
+        (``API_KEY`` > ``DISTLLM_API_KEY`` > key file); the cluster key is
+        only a last-resort fallback for deployments that deliberately reuse
+        one secret for both.
+        """
+        from distllm.core.api_key_store import resolve_api_key
+
+        api_key = resolve_api_key() or cluster_key
+        if api_key:
+            return {"Authorization": f"Bearer {api_key}"}
+        return {}
+
     def _register_with_coordinator(self, cluster_key: str | None = None) -> None:
         """Register this worker with the coordinator's HTTP API.
 
@@ -445,14 +529,7 @@ class WorkerNode:
             "ready": self._ready,  # Reflects actual model-load state, not a hardcoded assumption
         }
         headers = {"Content-Type": "application/json"}
-        if cluster_key:
-            headers["Authorization"] = f"Bearer {cluster_key}"
-        else:
-            # Try environment variables for API key
-            import os
-            env_key = os.environ.get("API_KEY") or os.environ.get("DISTLLM_API_KEY")
-            if env_key:
-                headers["Authorization"] = f"Bearer {env_key}"
+        headers.update(self._coordinator_auth_headers(cluster_key))
 
         try:
             import httpx
@@ -482,12 +559,7 @@ class WorkerNode:
         )
         payload = {"ready": True}
         headers = {"Content-Type": "application/json"}
-        if cluster_key:
-            headers["Authorization"] = f"Bearer {cluster_key}"
-        else:
-            env_key = os.environ.get("API_KEY") or os.environ.get("DISTLLM_API_KEY")
-            if env_key:
-                headers["Authorization"] = f"Bearer {env_key}"
+        headers.update(self._coordinator_auth_headers(cluster_key))
 
         try:
             import httpx
@@ -503,13 +575,97 @@ class WorkerNode:
             logger.warning(f"[{self.node_id}] Could not send ready notification: {e}")
 
     def _get_host_ip(self) -> str:
-        """Get the host IP for worker registration."""
+        """Return the address the coordinator should dial to reach this worker.
+
+        ``gethostbyname(gethostname())`` is wrong on any host whose hostname
+        maps to loopback — WSL Ubuntu resolves it to ``127.0.1.1``, so an
+        Ubuntu worker registered itself under an address the Windows
+        coordinator can never reach and was judged unhealthy forever even
+        while serving. The reliable answer is the local address the OS picks
+        for a route to the coordinator: open a UDP socket toward it and read
+        the bound address. Fall back to the hostname resolution, then the
+        coordinator host.
+        """
+        import socket
+
+        def _is_bad(ip: str) -> bool:
+            # Loopback and link-local (169.254.x APIPA) addresses are not
+            # dialable from another host: advertising one makes the
+            # coordinator probe a dead address (a Windows laptop fell back to
+            # its 169.254 link-local address and the worker read unhealthy
+            # even though it served on 127.0.0.1).
+            return (not ip) or ip.startswith("127.") or ip.startswith("169.254.")
+
+        # When the coordinator is on this same machine (localhost/loopback),
+        # the worker should advertise loopback — that IS reachable to it — and
+        # must not leak a link-local address the route probe may pick.
+        coord_host = (self.coordinator_host or "").strip().lower()
+        if coord_host in ("localhost", "127.0.0.1", "::1", ""):
+            return "127.0.0.1"
+
+        # UDP connect() sends nothing; it only asks the routing table which
+        # source address would reach the coordinator.
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                probe.connect((self.coordinator_host, 9))
+                ip = probe.getsockname()[0]
+                if not _is_bad(ip):
+                    return ip
+            finally:
+                probe.close()
+        except OSError:
+            pass
 
         try:
-            import socket
-            return socket.gethostbyname(socket.gethostname())
-        except Exception:
-            return self.coordinator_host
+            ip = socket.gethostbyname(socket.gethostname())
+            if not _is_bad(ip):
+                return ip
+        except OSError:
+            pass
+        return self.coordinator_host
+
+    def _apply_vram_cap(self, target_device: str) -> None:
+        """Cap this process's share of GPU memory before loading weights.
+
+        Several workers can share one physical GPU (a Windows worker and a
+        WSL Ubuntu worker on a single laptop card). Without a cap each
+        allocator believes the whole card is free and the second worker OOMs.
+        ``torch.cuda.set_per_process_memory_fraction`` makes this process's
+        allocator refuse allocations past the budget, so workers coexist.
+
+        Budget comes from ``--vram-gb`` (``self.vram_gb``) or the
+        ``DISTLLM_VRAM_GB`` env var, expressed as a fraction of total GPU
+        memory. A ``none``/``0``/absent value leaves the default (unlimited)
+        behaviour untouched.
+        """
+        if not str(target_device).startswith("cuda"):
+            return
+        raw = getattr(self, "vram_gb", None)
+        if raw is None:
+            raw = os.environ.get("DISTLLM_VRAM_GB")
+        if raw in (None, "", "none", "None"):
+            return
+        try:
+            budget_gb = float(raw)
+        except (TypeError, ValueError):
+            logger.warning(f"[{self.node_id}] Ignoring invalid VRAM cap {raw!r}")
+            return
+        if budget_gb <= 0:
+            return
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                return
+            total = torch.cuda.get_device_properties(0).total_memory
+            fraction = min(1.0, budget_gb * (1024 ** 3) / total)
+            torch.cuda.set_per_process_memory_fraction(fraction, 0)
+            logger.info(
+                f"[{self.node_id}] VRAM cap: {budget_gb:.1f} GB "
+                f"({fraction:.0%} of {total / 1024**3:.1f} GB)"
+            )
+        except Exception as e:
+            logger.warning(f"[{self.node_id}] Could not set VRAM cap: {e}")
 
     def _get_gpu_name(self) -> str:
         """Get GPU name for registration."""
@@ -519,6 +675,7 @@ class WorkerNode:
             if torch.cuda.is_available():
                 return torch.cuda.get_device_name(0)
         except Exception:
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
             pass
         return "cpu"
 
@@ -549,6 +706,19 @@ def main():
     cluster_key = args.cluster_key
     model_cache_dir = args.model_cache_dir
     insecure = args.insecure
+    # Tri-state TLS intent (the contract of NodeServer.start): --insecure
+    # forces off, config tls.enabled forces on, otherwise None lets the
+    # server consult DISTLLM_TLS_ENABLED at start time (default: off).
+    # The old `use_tls = not insecure` made TLS ON for every worker whose
+    # operator had not passed --insecure; the O-04 fail-closed check then
+    # refused to start for lack of certs, so NO worker could ever join a
+    # cluster from a stock config.
+    tls_requested: bool | None = None
+    if insecure:
+        tls_requested = False
+    elif args.tls_cert and args.tls_key:
+        # Cert material on the command line is explicit intent.
+        tls_requested = True
 
     if settings is not None:
         if not args.model:
@@ -556,7 +726,7 @@ def main():
         if not args.dtype:
             dtype = settings.model.dtype
         if settings.tls.enabled:
-            insecure = False  # TLS required by settings
+            tls_requested = True
             if not args.tls_cert and settings.tls.cert_file:
                 tls_cert = str(settings.tls.cert_file)
             if not args.tls_key and settings.tls.key_file:
@@ -564,7 +734,18 @@ def main():
             if not args.tls_ca and settings.tls.ca_cert_file:
                 tls_ca = str(settings.tls.ca_cert_file)
         if not args.cluster_key:
-            cluster_key = settings.network.cluster_key or None
+            # NetworkSettings has no cluster_key field, so this attribute
+            # access raised AttributeError on every startup that loaded a
+            # config.yaml — the worker died before registering and `cluster
+            # join` then waited out its 60s poll and misreported success.
+            # Read it defensively and fall back to the env var the rest of
+            # the stack uses.
+            cluster_key = (
+                getattr(settings.network, "cluster_key", None)
+                or os.environ.get("DISTLLM_CLUSTER_KEY")
+                or os.environ.get("CLUSTER_KEY")
+                or None
+            )
         if not args.model_cache_dir:
             model_cache_dir = settings.model_hub.cache_dir or None
 
@@ -621,9 +802,9 @@ def main():
         expert_ids=args.expert_ids or None,
         compression_config=comp_config,
         privacy_config=privacy_config,
+        vram_gb=getattr(args, "vram_gb", None),
     )
 
-    use_tls = not insecure
     if insecure:
         logger.warning(
             "TLS DISABLED via --insecure flag. "
@@ -633,7 +814,7 @@ def main():
 
     try:
         node.start(
-            use_tls=use_tls,
+            use_tls=tls_requested,
             cert_file=tls_cert,
             key_file=tls_key,
             ca_cert=tls_ca,

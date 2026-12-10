@@ -15,6 +15,7 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -22,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
-
 
 # ── Configuration ───────────────────────────────────────────────────────────
 
@@ -194,6 +194,15 @@ class UsageMeter:
             self._conn.executescript(SQLITE_SCHEMA)
             self._conn.commit()
             self._load_from_sqlite()
+            # Reconcile tenant_usage with the usage_records ledger once per
+            # process start.  Databases written by pre-fix builds carry
+            # under-counted totals (absolute-value upserts from stale
+            # in-memory snapshots); this repairs them atomically so
+            # enforcement and `config quota list` agree with invoice/export.
+            try:
+                self._sqlite_heal_tenant_usage()
+            except Exception as e:
+                logger.warning(f"Failed to reconcile tenant usage from ledger: {e}")
             logger.info(f"UsageMeter initialized with SQLite (WAL): {db_path}")
         else:
             self._storage_path = Path(storage_path) if storage_path else Path(".usage_records.jsonl")
@@ -237,7 +246,12 @@ class UsageMeter:
         """
         with self._lock:
             self._record_counter += 1
-            record_id = f"usage-{int(time.time())}-{self._record_counter}"
+            # The counter alone is process-local: the live server and each
+            # short-lived CLI process would both mint "usage-<ts>-1" and the
+            # second INSERT would be silently dropped as a PRIMARY KEY
+            # conflict (the exception is logged and swallowed).  The uuid4
+            # suffix keeps record ids unique across processes.
+            record_id = f"usage-{int(time.time())}-{self._record_counter}-{uuid.uuid4().hex[:8]}"
 
             total_tokens = input_tokens + output_tokens
 
@@ -271,6 +285,10 @@ class UsageMeter:
             )
             self._in_memory_records.append(record)
 
+            # In-memory cache tracks ONLY this process's increments.  It is
+            # not used for enforcement reads (see check_quota) because other
+            # processes may hold increments this one has never seen.
+            date_key = datetime.fromtimestamp(record.timestamp).strftime("%Y-%m-%d")
             tenant = self._tenants.setdefault(tenant_id, TenantUsage(
                 tenant_id=tenant_id,
                 current_billing_period_start=self._billing_period_start(),
@@ -280,15 +298,29 @@ class UsageMeter:
             tenant.total_output_tokens += output_tokens
             tenant.total_requests += 1
             tenant.total_cost = round(tenant.total_cost + cost, 6)
-
-            day_key = datetime.now().strftime("%Y-%m-%d")
-            tenant.daily_tokens[day_key] = (
-                tenant.daily_tokens.get(day_key, 0) + total_tokens
+            tenant.daily_tokens[date_key] = (
+                tenant.daily_tokens.get(date_key, 0) + total_tokens
             )
 
             if self._use_sqlite:
-                self._sqlite_insert_record(record)
-                self._sqlite_upsert_tenant(tenant)
+                # The record row and the tenant aggregate are written in ONE
+                # transaction, and the aggregate is INCREMENTED in SQL
+                # (`col = col + ?`) instead of being overwritten with this
+                # process's in-memory snapshot.  Overwriting absolute totals
+                # let the live server and short-lived CLI processes erase
+                # each other's increments (lost updates: `config quota list`
+                # under-reported ~8.7% versus `config quota invoice`).
+                try:
+                    self._sqlite_insert_record(record)
+                    self._sqlite_increment_tenant(
+                        record, date_key,
+                        tenant.current_billing_period_start,
+                        tenant.current_billing_period_end,
+                    )
+                    self._conn.commit()
+                except Exception as e:
+                    self._conn.rollback()
+                    logger.warning(f"Failed to persist usage record: {e}")
             else:
                 self._append_record(record)
 
@@ -336,18 +368,29 @@ class UsageMeter:
             return False, f"per-request token limit {quota.max_tokens_per_request} exceeded"
 
         tenant = self._tenants.get(tenant_id)
-        if tenant is None:
-            return True, "no usage yet"
+        if self._use_sqlite:
+            # Enforcement must see increments written by OTHER processes
+            # (the live server vs CLI invocations).  The in-memory snapshot
+            # only ever holds this process's writes, so reading it let
+            # tenants exceed their daily-token cap / monthly budget.
+            totals = self._sqlite_usage_totals(tenant_id)
+            if totals is None:
+                return True, "no usage yet"
+            today_tokens, total_cost = totals
+        else:
+            if tenant is None:
+                return True, "no usage yet"
+            day_key = datetime.now().strftime("%Y-%m-%d")
+            today_tokens = tenant.daily_tokens.get(day_key, 0)
+            total_cost = tenant.total_cost
 
-        day_key = datetime.now().strftime("%Y-%m-%d")
-        today_tokens = tenant.daily_tokens.get(day_key, 0)
         if quota.max_tokens_per_day > 0 and today_tokens >= quota.max_tokens_per_day:
             if quota.overage_allowed:
                 return True, "overage allowed"
             return False, f"daily token limit {quota.max_tokens_per_day} exceeded"
 
         if quota.cost_budget_per_month > 0:
-            if tenant.total_cost >= quota.cost_budget_per_month:
+            if total_cost >= quota.cost_budget_per_month:
                 if quota.overage_allowed:
                     return True, "overage allowed"
                 return False, f"monthly budget {quota.cost_budget_per_month} exceeded"
@@ -406,12 +449,47 @@ class UsageMeter:
     # ── Queries ─────────────────────────────────────────────────────────
 
     def tenant_usage(self, tenant_id: str) -> TenantUsage | None:
+        """Return aggregated usage for *tenant_id*.
+
+        With SQLite storage the aggregate is computed from the
+        ``usage_records`` ledger (the same source :meth:`generate_invoice`,
+        :meth:`generate_report` and :meth:`export_csv` use), so the two can
+        never disagree.  The pre-fix code returned a process-local cache
+        that silently lost other processes' increments, making
+        ``config quota list`` under-report versus ``config quota invoice``.
+        """
+        if self._use_sqlite:
+            return self._sqlite_usage_summary(tenant_id)
         return self._tenants.get(tenant_id)
 
     def all_tenants(self) -> list[TenantUsage]:
+        """Return usage for every tenant, aggregated from the ledger."""
+        if self._use_sqlite:
+            return self._sqlite_all_usage_summaries()
         return list(self._tenants.values())
 
     def total_usage(self) -> dict[str, int | float]:
+        if self._use_sqlite:
+            row = self._conn.execute(
+                """SELECT COUNT(*) AS requests,
+                          COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                          COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                          COALESCE(SUM(cost), 0.0) AS cost
+                     FROM usage_records"""
+            ).fetchone()
+            total_input = int(row["input_tokens"])
+            total_output = int(row["output_tokens"])
+            return {
+                "total_requests": int(row["requests"]),
+                "total_input_tokens": total_input,
+                "total_output_tokens": total_output,
+                "total_tokens": total_input + total_output,
+                "total_cost": round(float(row["cost"]), 4),
+                "active_tenants": int(self._conn.execute(
+                    "SELECT COUNT(DISTINCT tenant_id) FROM usage_records"
+                ).fetchone()[0]),
+            }
+
         total_input = sum(r.input_tokens for r in self._in_memory_records)
         total_output = sum(r.output_tokens for r in self._in_memory_records)
         return {
@@ -444,20 +522,45 @@ class UsageMeter:
 
     # ── Billing ─────────────────────────────────────────────────────────
 
+    def _records_between(
+        self, tenant_id: str | None, start: float, end: float,
+    ) -> list[UsageRecord]:
+        """Return ledger records in ``[start, end]`` for one tenant or all.
+
+        Reads the ``usage_records`` table when SQLite is in use (records are
+        the authoritative ledger for invoice/report/export), falling back to
+        the in-memory list for the JSONL backend.
+        """
+        if self._use_sqlite:
+            parts = ["SELECT * FROM usage_records WHERE timestamp >= ? AND timestamp <= ?"]
+            params: list[Any] = [start, end]
+            if tenant_id is not None:
+                parts.append("AND tenant_id = ?")
+                params.append(tenant_id)
+            parts.append("ORDER BY timestamp ASC")
+            rows = self._conn.execute(" ".join(parts), params).fetchall()
+            return [self._row_to_record(row) for row in rows]
+
+        return [
+            r for r in self._in_memory_records
+            if (tenant_id is None or r.tenant_id == tenant_id)
+            and start <= r.timestamp <= end
+        ]
+
     def generate_invoice(
         self, tenant_id: str,
         period_start: float | None = None,
         period_end: float | None = None,
     ) -> dict[str, Any]:
         """Generate a billing invoice for a tenant's usage period."""
-        start = period_start or self._billing_period_start()
-        end = period_end or self._billing_period_end()
+        # NOTE: `period_start or ...` treats an explicit 0.0 ("all history")
+        # as unset and silently substitutes the current billing period,
+        # zeroing legacy invoices (measured: healed tenant total_requests=2
+        # but invoice total_requests=0). None means unset; 0.0 is a real bound.
+        start = period_start if period_start is not None else self._billing_period_start()
+        end = period_end if period_end is not None else self._billing_period_end()
 
-        records = [
-            r for r in self._in_memory_records
-            if r.tenant_id == tenant_id
-            and start <= r.timestamp <= end
-        ]
+        records = self._records_between(tenant_id, start, end)
 
         total_input = sum(r.input_tokens for r in records)
         total_output = sum(r.output_tokens for r in records)
@@ -491,14 +594,10 @@ class UsageMeter:
         period_end: float | None = None,
     ) -> dict[str, Any]:
         """Generate a detailed usage report with per-model breakdown."""
-        start = period_start or self._billing_period_start()
-        end = period_end or self._billing_period_end()
+        start = period_start if period_start is not None else self._billing_period_start()
+        end = period_end if period_end is not None else self._billing_period_end()
 
-        records = [
-            r for r in self._in_memory_records
-            if (tenant_id is None or r.tenant_id == tenant_id)
-            and start <= r.timestamp <= end
-        ]
+        records = self._records_between(tenant_id, start, end)
 
         models: dict[str, dict[str, int | float]] = {}
         for r in records:
@@ -539,11 +638,7 @@ class UsageMeter:
         start = period_start or self._billing_period_start()
         end = period_end or self._billing_period_end()
 
-        records = [
-            r for r in self._in_memory_records
-            if (tenant_id is None or r.tenant_id == tenant_id)
-            and start <= r.timestamp <= end
-        ]
+        records = self._records_between(tenant_id, start, end)
 
         output = io.StringIO()
         writer = csv.writer(output)
@@ -651,54 +746,216 @@ class UsageMeter:
     # ── SQLite persistence ──────────────────────────────────────────────
 
     def _sqlite_insert_record(self, record: UsageRecord) -> None:
-        try:
-            self._conn.execute(
-                """INSERT INTO usage_records
-                   (record_id, tenant_id, key_id, model_name,
-                    input_tokens, output_tokens, total_tokens,
-                    request_duration_ms, timestamp, cost, endpoint, status, labels,
-                    gpu_time_seconds, gpu_type, cost_usd, tokens_per_second, ttft_ms)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    record.record_id, record.tenant_id, record.key_id,
-                    record.model_name, record.input_tokens, record.output_tokens,
-                    record.total_tokens, record.request_duration_ms,
-                    record.timestamp, record.cost, record.endpoint,
-                    record.status.value, json.dumps(record.labels),
-                    record.gpu_time_seconds, record.gpu_type,
-                    record.cost_usd, record.tokens_per_second, record.ttft_ms,
-                ),
-            )
-            self._conn.commit()
-        except Exception as e:
-            logger.warning(f"Failed to insert usage record: {e}")
+        # No commit here: record_request wraps this INSERT and the tenant
+        # aggregate UPDATE in one transaction.  Exceptions propagate so the
+        # caller can roll both statements back together.
+        self._conn.execute(
+            """INSERT INTO usage_records
+               (record_id, tenant_id, key_id, model_name,
+                input_tokens, output_tokens, total_tokens,
+                request_duration_ms, timestamp, cost, endpoint, status, labels,
+                gpu_time_seconds, gpu_type, cost_usd, tokens_per_second, ttft_ms)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                record.record_id, record.tenant_id, record.key_id,
+                record.model_name, record.input_tokens, record.output_tokens,
+                record.total_tokens, record.request_duration_ms,
+                record.timestamp, record.cost, record.endpoint,
+                record.status.value, json.dumps(record.labels),
+                record.gpu_time_seconds, record.gpu_type,
+                record.cost_usd, record.tokens_per_second, record.ttft_ms,
+            ),
+        )
 
-    def _sqlite_upsert_tenant(self, tenant: TenantUsage) -> None:
+    def _sqlite_increment_tenant(
+        self,
+        record: UsageRecord,
+        date_key: str,
+        period_start: float,
+        period_end: float,
+    ) -> None:
+        """Increment the tenant aggregate atomically in SQL.
+
+        Every column is updated as ``col = col + delta`` where the delta is
+        *this record only* (never this process's in-memory snapshot) so
+        concurrent writers — the live server and short-lived CLI processes —
+        cannot erase or double-count each other's increments.
+        ``daily_tokens`` is merged through ``json_set`` for the same reason.
+        The statement is a single UPSERT, so it is atomic even across
+        processes (SQLite's single-writer model serializes it).
+
+        Does not commit: the caller commits the record INSERT together with
+        this statement in one transaction.
+        """
+        day_delta = record.total_tokens
+        self._conn.execute(
+            """INSERT INTO tenant_usage
+               (tenant_id, total_input_tokens, total_output_tokens,
+                total_requests, total_cost,
+                billing_period_start, billing_period_end, daily_tokens)
+               VALUES (?, ?, ?, 1, ?, ?, ?, json_object(?, ?))
+               ON CONFLICT(tenant_id) DO UPDATE SET
+               total_input_tokens = tenant_usage.total_input_tokens + excluded.total_input_tokens,
+               total_output_tokens = tenant_usage.total_output_tokens + excluded.total_output_tokens,
+               total_requests = tenant_usage.total_requests + excluded.total_requests,
+               total_cost = tenant_usage.total_cost + excluded.total_cost,
+               daily_tokens = json_set(
+                   CASE WHEN json_valid(tenant_usage.daily_tokens)
+                        THEN tenant_usage.daily_tokens ELSE '{}' END,
+                   '$."' || ? || '"',
+                   COALESCE(json_extract(
+                       CASE WHEN json_valid(tenant_usage.daily_tokens)
+                            THEN tenant_usage.daily_tokens ELSE '{}' END,
+                       '$."' || ? || '"'), 0) + ?
+               )""",
+            (
+                record.tenant_id,
+                record.input_tokens, record.output_tokens,
+                record.cost,
+                period_start, period_end,
+                date_key, day_delta,
+                date_key, date_key, day_delta,
+            ),
+        )
+
+    def _sqlite_heal_tenant_usage(self) -> None:
+        """Recompute ``tenant_usage`` totals from the ``usage_records`` ledger.
+
+        Pre-fix builds overwrote the cache with per-process absolute totals,
+        so historical rows under-count (that is the defect this module now
+        fixes).  This one-statement upsert reconciles every tenant against
+        the authoritative ledger; it is idempotent and atomic, so a
+        concurrent writer either commits before (and is included in the
+        aggregate) or increments after it.
+        """
+        start = self._billing_period_start()
+        end = self._billing_period_end()
+        self._conn.execute(
+            """INSERT INTO tenant_usage
+               (tenant_id, total_input_tokens, total_output_tokens,
+                total_requests, total_cost,
+                billing_period_start, billing_period_end, daily_tokens)
+               SELECT r.tenant_id,
+                      COALESCE(SUM(r.input_tokens), 0),
+                      COALESCE(SUM(r.output_tokens), 0),
+                      COUNT(*),
+                      COALESCE(SUM(r.cost), 0.0),
+                      ?, ?,
+                      COALESCE((
+                          SELECT json_group_object(day, tokens)
+                            FROM (SELECT strftime('%Y-%m-%d', u.timestamp,
+                                                  'unixepoch', 'localtime') AS day,
+                                         SUM(u.total_tokens) AS tokens
+                                    FROM usage_records u
+                                   WHERE u.tenant_id = r.tenant_id
+                                   GROUP BY day)
+                      ), '{}')
+                 FROM usage_records r
+                WHERE 1
+                GROUP BY r.tenant_id
+               ON CONFLICT(tenant_id) DO UPDATE SET
+               total_input_tokens = excluded.total_input_tokens,
+               total_output_tokens = excluded.total_output_tokens,
+               total_requests = excluded.total_requests,
+               total_cost = excluded.total_cost,
+               daily_tokens = excluded.daily_tokens""",
+            (start, end),
+        )
+        self._conn.commit()
+
+    def _sqlite_usage_summary(self, tenant_id: str) -> TenantUsage | None:
+        """Aggregate one tenant's usage directly from ``usage_records``."""
+        rows = self._conn.execute(
+            """SELECT strftime('%Y-%m-%d', timestamp, 'unixepoch', 'localtime') AS day,
+                      COUNT(*) AS requests,
+                      COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                      COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                      COALESCE(SUM(cost), 0.0) AS cost,
+                      COALESCE(SUM(total_tokens), 0) AS total_tokens
+                 FROM usage_records
+                WHERE tenant_id = ?
+                GROUP BY day""",
+            (tenant_id,),
+        ).fetchall()
+        if not rows:
+            return None
+        usage = TenantUsage(
+            tenant_id=tenant_id,
+            current_billing_period_start=self._billing_period_start(),
+            current_billing_period_end=self._billing_period_end(),
+        )
+        for row in rows:
+            usage.total_requests += row["requests"]
+            usage.total_input_tokens += row["input_tokens"]
+            usage.total_output_tokens += row["output_tokens"]
+            usage.total_cost = round(usage.total_cost + row["cost"], 6)
+            if row["day"]:
+                usage.daily_tokens[row["day"]] = row["total_tokens"]
+        return usage
+
+    def _sqlite_all_usage_summaries(self) -> list[TenantUsage]:
+        """Aggregate every tenant's usage directly from ``usage_records``."""
+        rows = self._conn.execute(
+            """SELECT tenant_id,
+                      strftime('%Y-%m-%d', timestamp, 'unixepoch', 'localtime') AS day,
+                      COUNT(*) AS requests,
+                      COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                      COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                      COALESCE(SUM(cost), 0.0) AS cost,
+                      COALESCE(SUM(total_tokens), 0) AS total_tokens
+                 FROM usage_records
+                GROUP BY tenant_id, day
+                ORDER BY tenant_id""",
+        ).fetchall()
+        start = self._billing_period_start()
+        end = self._billing_period_end()
+        summaries: dict[str, TenantUsage] = {}
+        for row in rows:
+            usage = summaries.get(row["tenant_id"])
+            if usage is None:
+                usage = summaries[row["tenant_id"]] = TenantUsage(
+                    tenant_id=row["tenant_id"],
+                    current_billing_period_start=start,
+                    current_billing_period_end=end,
+                )
+            usage.total_requests += row["requests"]
+            usage.total_input_tokens += row["input_tokens"]
+            usage.total_output_tokens += row["output_tokens"]
+            usage.total_cost = round(usage.total_cost + row["cost"], 6)
+            if row["day"]:
+                usage.daily_tokens[row["day"]] = row["total_tokens"]
+        return list(summaries.values())
+
+    def _sqlite_usage_totals(self, tenant_id: str) -> tuple[int, float] | None:
+        """Return ``(today_tokens, total_cost)`` for quota enforcement.
+
+        Reads the ``tenant_usage`` aggregate row.  That row is kept exact by
+        :meth:`_sqlite_increment_tenant` (atomic SQL increments from every
+        writer process) and reconciled from the ledger at startup by
+        :meth:`_sqlite_heal_tenant_usage`, so this is an O(1) read that
+        cannot miss another process's increments.  Returns ``None`` when the
+        tenant has no aggregate row yet.
+        """
+        row = self._conn.execute(
+            """SELECT daily_tokens, total_cost FROM tenant_usage
+                WHERE tenant_id = ?""",
+            (tenant_id,),
+        ).fetchone()
+        if row is None:
+            # No aggregate row (records written by an older build or raw
+            # SQL).  Fall back to the ledger so enforcement cannot treat a
+            # tenant with usage as having none.
+            summary = self._sqlite_usage_summary(tenant_id)
+            if summary is None:
+                return None
+            day_key = datetime.now().strftime("%Y-%m-%d")
+            return summary.daily_tokens.get(day_key, 0), summary.total_cost
+        day_key = datetime.now().strftime("%Y-%m-%d")
         try:
-            self._conn.execute(
-                """INSERT INTO tenant_usage
-                   (tenant_id, total_input_tokens, total_output_tokens,
-                    total_requests, total_cost,
-                    billing_period_start, billing_period_end, daily_tokens)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(tenant_id) DO UPDATE SET
-                   total_input_tokens = excluded.total_input_tokens,
-                   total_output_tokens = excluded.total_output_tokens,
-                   total_requests = excluded.total_requests,
-                   total_cost = excluded.total_cost,
-                   daily_tokens = excluded.daily_tokens""",
-                (
-                    tenant.tenant_id,
-                    tenant.total_input_tokens, tenant.total_output_tokens,
-                    tenant.total_requests, tenant.total_cost,
-                    tenant.current_billing_period_start,
-                    tenant.current_billing_period_end,
-                    json.dumps(tenant.daily_tokens),
-                ),
-            )
-            self._conn.commit()
-        except Exception as e:
-            logger.warning(f"Failed to upsert tenant usage: {e}")
+            daily = json.loads(row["daily_tokens"]) if row["daily_tokens"] else {}
+        except (ValueError, TypeError):
+            daily = {}
+        return int(daily.get(day_key, 0)), float(row["total_cost"] or 0.0)
 
     def _sqlite_upsert_quota(self, quota: QuotaLimit) -> None:
         try:
@@ -728,6 +985,33 @@ class UsageMeter:
         except Exception as e:
             logger.warning(f"Failed to upsert quota: {e}")
 
+    def _row_to_record(self, row: sqlite3.Row) -> UsageRecord:
+        """Map a ``usage_records`` row onto a :class:`UsageRecord`."""
+        try:
+            labels = json.loads(row["labels"]) if row["labels"] else {}
+        except (ValueError, TypeError):
+            labels = {}
+        return UsageRecord(
+            record_id=row["record_id"],
+            tenant_id=row["tenant_id"],
+            key_id=row["key_id"] or "",
+            model_name=row["model_name"] or "",
+            input_tokens=row["input_tokens"] or 0,
+            output_tokens=row["output_tokens"] or 0,
+            total_tokens=row["total_tokens"] or 0,
+            request_duration_ms=row["request_duration_ms"] or 0.0,
+            timestamp=row["timestamp"] or 0.0,
+            cost=row["cost"] or 0.0,
+            endpoint=row["endpoint"] or "",
+            status=UsageRecordStatus(row["status"]) if row["status"] else UsageRecordStatus.PENDING,
+            labels=labels,
+            gpu_time_seconds=row["gpu_time_seconds"] or 0.0,
+            gpu_type=row["gpu_type"] or "",
+            cost_usd=row["cost_usd"] or 0.0,
+            tokens_per_second=row["tokens_per_second"] or 0.0,
+            ttft_ms=row["ttft_ms"] or 0.0,
+        )
+
     def _sqlite_query_records(
         self, tenant_id: str | None = None,
         key_id: str | None = None,
@@ -754,24 +1038,7 @@ class UsageMeter:
 
         try:
             rows = self._conn.execute(" ".join(parts), params).fetchall()
-            return [
-                UsageRecord(
-                    record_id=row["record_id"],
-                    tenant_id=row["tenant_id"],
-                    key_id=row["key_id"] or "",
-                    model_name=row["model_name"] or "",
-                    input_tokens=row["input_tokens"] or 0,
-                    output_tokens=row["output_tokens"] or 0,
-                    total_tokens=row["total_tokens"] or 0,
-                    request_duration_ms=row["request_duration_ms"] or 0.0,
-                    timestamp=row["timestamp"] or 0.0,
-                    cost=row["cost"] or 0.0,
-                    endpoint=row["endpoint"] or "",
-                    status=UsageRecordStatus(row["status"]) if row["status"] else UsageRecordStatus.PENDING,
-                    labels=json.loads(row["labels"]) if row["labels"] else {},
-                )
-                for row in rows
-            ]
+            return [self._row_to_record(row) for row in rows]
         except Exception as e:
             logger.warning(f"Failed to query usage records: {e}")
             return []
@@ -819,26 +1086,7 @@ class UsageMeter:
                 "SELECT * FROM usage_records ORDER BY timestamp ASC"
             ).fetchall()
             for row in rows:
-                self._in_memory_records.append(UsageRecord(
-                    record_id=row["record_id"],
-                    tenant_id=row["tenant_id"],
-                    key_id=row["key_id"] or "",
-                    model_name=row["model_name"] or "",
-                    input_tokens=row["input_tokens"] or 0,
-                    output_tokens=row["output_tokens"] or 0,
-                    total_tokens=row["total_tokens"] or 0,
-                    request_duration_ms=row["request_duration_ms"] or 0.0,
-                    timestamp=row["timestamp"] or 0.0,
-                    cost=row["cost"] or 0.0,
-                    endpoint=row["endpoint"] or "",
-                    status=UsageRecordStatus(row["status"]) if row["status"] else UsageRecordStatus.PENDING,
-                    labels=json.loads(row["labels"]) if row["labels"] else {},
-                    gpu_time_seconds=row["gpu_time_seconds"] or 0.0,
-                    gpu_type=row["gpu_type"] or "",
-                    cost_usd=row["cost_usd"] or 0.0,
-                    tokens_per_second=row["tokens_per_second"] or 0.0,
-                    ttft_ms=row["ttft_ms"] or 0.0,
-                ))
+                self._in_memory_records.append(self._row_to_record(row))
         except Exception as e:
             logger.warning(f"Failed to load usage records from SQLite: {e}")
 

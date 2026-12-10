@@ -8,18 +8,24 @@ hidden states, token IDs), and compares them.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any
 
-import torch
+from distllm._optional_deps import optional_import
+
+torch = optional_import("torch")
 from loguru import logger
+
+if TYPE_CHECKING:
+    from distllm.dist.node_service import NodeServer
 
 from distllm.config.settings import DistLLMSettings
 from distllm.core.inference_engine import InferenceEngine
 from distllm.core.token_generator import TokenGenerator
 from distllm.dist.pipeline import PipelineOrchestrator
-from distllm.models.partitioner import ModelPartitioner, get_model_info
 from distllm.dist.worker import WorkerNode
+from distllm.models.partitioner import ModelPartitioner, get_model_info
 from distllm.verification.comparator import (
     OutputComparison,
     compare_hidden_states,
@@ -163,6 +169,11 @@ class AccuracyVerifier:
                 per_prompt_data=[
                     {
                         "prompt": r["prompt"],
+                        # VerificationReport.summary()/to_json() index every
+                        # per-prompt entry by "comparison"; omitting it made
+                        # `benchmark verify run` die with KeyError('comparison')
+                        # after a successful verification.
+                        "comparison": r["comparison"],
                         "reference": r["reference"],
                         "candidate": r["candidate"],
                     }
@@ -181,11 +192,13 @@ class AccuracyVerifier:
                 try:
                     s.stop(grace=1.0)
                 except Exception:
+                    # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
                     pass
             for w in workers:
                 try:
                     w.stop()
                 except Exception:
+                    # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
                     pass
             del ref_partitioner
             if torch.cuda.is_available():
@@ -315,10 +328,13 @@ class AccuracyVerifier:
                 dtype=self.dtype,
             )
             worker.load_model()
-            # Start gRPC server directly (without block via wait())
+            # Start gRPC server directly (without block via wait()).
+            # Loopback-only throwaway verification workers: explicit
+            # plaintext opt-out (C5 secure-by-default would fail closed
+            # without certs; the client below pairs with use_tls=False).
             from distllm.dist.node_service import NodeServer
             server = NodeServer(worker, port=port, max_workers=1)
-            server.start()
+            server.start(use_tls=False)
             workers.append(worker)
             servers.append(server)
 
@@ -410,7 +426,7 @@ class AccuracyVerifier:
         """
         from distllm.dist import node_pb2
         from distllm.dist.node_client import create_node_client
-        from distllm.dist.node_service import tensor_to_proto, tensor_from_proto
+        from distllm.dist.node_service import tensor_from_proto, tensor_to_proto
 
         generated = input_ids.clone()
         step_logits: list[torch.Tensor] = []
@@ -425,6 +441,9 @@ class AccuracyVerifier:
                 for i, worker in enumerate(workers):
                     client = create_node_client(
                         "localhost", worker.port, timeout_s=10.0,
+                        # Pairs with the loopback server started with
+                        # use_tls=False above (C5 opt-out).
+                        use_tls=False,
                     )
                     try:
                         is_last = (i == len(workers) - 1)
@@ -569,68 +588,68 @@ class AccuracyVerifier:
         mimicking the gRPC-based pipeline without network overhead.
         Includes optional INT8 quantization between stages to match
         real distributed behavior.
+
+        Each step re-runs the whole generated sequence through the
+        pipeline (the same thing :meth:`_run_reference` does) so the two
+        paths differ only in layer placement and inter-stage quantization.
+        An incremental KV-cache version used to feed only the newest token
+        to the first node while the last node offset positions from a cache
+        the earlier nodes never saw, which silently dropped all prior
+        context after the first step.
         """
         generated = input_ids.clone()
         step_logits: list[torch.Tensor] = []
         step_hidden: list[torch.Tensor] | None = (
             [] if collect_hidden_states else None
         )
-        is_first = True
-        kv_cache: list[tuple[torch.Tensor, torch.Tensor]] | None = None
 
         with torch.no_grad():
             for _ in range(self.max_new_tokens):
-                current = generated if is_first else generated[:, -1:]
+                current = generated
 
                 # Pass through each partitioner in order
                 for i, partitioner in enumerate(partitioners):
                     if partitioner is None:
                         continue
 
-                    if i == 0 and is_first:
-                        # First node: embed input
+                    if i == 0:
+                        # First node owns the embedding layer.
                         hidden = partitioner.embed_input(current)
-                    elif i == 0:
-                        hidden = current
-                    else:
-                        hidden = current
+                    # Downstream nodes consume `hidden` -- the previous
+                    # node's output -- as-is. This loop used to reassign
+                    # `hidden = current` here, replacing the forwarded
+                    # hidden state with raw token ids so every node after
+                    # the first ran on (batch, seq) integer tensors.
 
                     # Simulate INT8 quantize/dequantize between stages
                     # (matches pipeline.py _tensor_quantize behavior)
                     if i > 0:
+                        orig_dtype = hidden.dtype
                         scale = hidden.abs().max().clamp(min=1e-5) / 127.0
                         hidden = (
                             (hidden / scale).round().clamp(-128, 127).to(torch.int8)
                         )
-                        hidden = (hidden.to(hidden.dtype) * scale).to(hidden.dtype)
+                        # `hidden` is int8 now; dequantize back to the dtype
+                        # the activations arrived in. Using hidden.dtype here
+                        # made this a no-op and shipped int8 into the layer.
+                        hidden = (hidden.to(orig_dtype) * scale).to(orig_dtype)
 
-                    if i < len(partitioners) - 1:
-                        # Middle node: forward, pass hidden to next
-                        hidden, _ = partitioner.forward(
-                            hidden, past_key_values=None,
-                        )
-                    else:
-                        # Last node: forward with optional KV cache
-                        hidden, new_kv = partitioner.forward(
-                            hidden, past_key_values=kv_cache,
-                        )
-                        if kv_cache is None:
-                            kv_cache = new_kv
-                        else:
-                            kv_cache = [
-                                (torch.cat([k, nk], dim=-2), torch.cat([v, nv], dim=-2))
-                                for (k, v), (nk, nv) in zip(kv_cache, new_kv)
-                            ]
+                    hidden, _ = partitioner.forward(hidden, past_key_values=None)
 
-                # Last partitioner output: get logits
+                # Last partitioner output: get logits. Keep the same 2-D
+                # (batch, vocab) shape the reference path stores
+                # (_run_reference slices logits[:, -1, :]); compare_logits
+                # requires matching shapes.
                 logits = partitioners[-1].get_logits(hidden)
+                if logits.dim() > 2:
+                    logits = logits[:, -1, :]
                 step_logits.append(logits.clone())
 
                 if collect_hidden_states and step_hidden is not None:
                     step_hidden.append(hidden.clone())
 
                 next_token = self._token_gen.sample(
-                    logits[:, -1, :] if logits.dim() > 2 else logits,
+                    logits,
                     temperature=self.temperature,
                     top_p=1.0,
                     top_k=0,
@@ -640,7 +659,6 @@ class AccuracyVerifier:
                 if next_token.dim() == 1:
                     next_token = next_token.unsqueeze(-1)
                 generated = torch.cat([generated, next_token], dim=-1)
-                is_first = False
                 if next_token.item() == tokenizer.eos_token_id:
                     break
 
@@ -657,6 +675,36 @@ class AccuracyVerifier:
             prompt=tokenizer.decode(input_ids[0], skip_special_tokens=False),
         )
 
+    def _reference_total_layers(self, ref_partitioner: ModelPartitioner) -> int:
+        """How many transformer layers the loaded reference model has.
+
+        ``ModelPartitioner`` never stores ``total_layers`` as an attribute --
+        it tracks the layers it *holds* (``self.layers`` /
+        ``self.assigned_layers``), and ``total_layers`` only exists as a
+        ``load_layer_subset()`` parameter. Reading ``ref_partitioner.
+        total_layers`` therefore raised AttributeError for every model after
+        the reference load finished. After ``load_full_model()`` the
+        partitioner holds every layer, so its assigned list is the count;
+        fall back to the model config, then to the Hub metadata.
+        """
+        assigned = getattr(ref_partitioner, "assigned_layers", None)
+        if assigned:
+            return len(assigned)
+        layers = getattr(ref_partitioner, "layers", None)
+        if layers is not None and len(layers) > 0:
+            return len(layers)
+        config = getattr(ref_partitioner, "config", None)
+        if config is not None and getattr(config, "num_hidden_layers", 0):
+            return int(config.num_hidden_layers)
+        info = get_model_info(self.model_name, self.trust_remote_code)
+        total = int(info.get("num_layers") or 0)
+        if total <= 0:
+            raise RuntimeError(
+                f"Could not determine the transformer layer count for "
+                f"{self.model_name}; distributed verification cannot split it."
+            )
+        return total
+
     def _load_distributed(
         self, ref_partitioner: ModelPartitioner
     ) -> list[ModelPartitioner | None]:
@@ -666,22 +714,50 @@ class AccuracyVerifier:
         each loading only its assigned layers. This mirrors what happens on
         real cluster nodes.
         """
-        total = ref_partitioner.total_layers
+        total = self._reference_total_layers(ref_partitioner)
         layers_per_node = (total + self.num_nodes - 1) // self.num_nodes
+
+        # ModelPartitioner("auto") is fine when it loads a full model, but
+        # load_layer_subset() hands the device string straight to
+        # torch.device(), which rejects "auto". Pin the device the reference
+        # model already landed on.
+        device = self.device if self.device not in ("", "auto") else "cpu"
+        try:
+            ref_device = next(ref_partitioner.full_model.parameters()).device
+            if ref_device.type in ("cuda", "mps", "xpu"):
+                device = str(ref_device)
+        except (AttributeError, StopIteration):
+            # No full_model / no parameters: the caller's value stands.
+            pass
 
         partitioners: list[ModelPartitioner | None] = []
         for i in range(self.num_nodes):
             start = i * layers_per_node
-            end = min((i + 1) * layers_per_node, total)
+            end = min((i + 1) * layers_per_node - 1, total - 1)
             if start >= total:
                 partitioners.append(None)
                 continue
             p = ModelPartitioner(
                 model_name=self.model_name,
+                device=device,
                 dtype=self.dtype,
                 trust_remote_code=self.trust_remote_code,
             )
             p.load_layer_subset(start, end, total)
+            # Models whose layers take a required `position_embeddings`
+            # argument (Llama/Qwen/SmolLM-style RoPE) fail in forward() with
+            # "cannot unpack non-iterable NoneType object" when the
+            # partitioner has no rotary_emb: ModelPartitioner.forward only
+            # passes position_embeddings when self.rotary_emb is set, and the
+            # subset load path never assigns it. The reference partitioner
+            # loaded the full model, so it has one -- share it.
+            if getattr(p, "rotary_emb", None) is None and getattr(
+                ref_partitioner, "rotary_emb", None
+            ) is not None:
+                try:
+                    p.rotary_emb = ref_partitioner.rotary_emb.to(device)
+                except (AttributeError, RuntimeError):
+                    p.rotary_emb = ref_partitioner.rotary_emb
             partitioners.append(p)
         return partitioners
 
@@ -774,8 +850,8 @@ def run_verification_cli(
     )
 
     from rich.console import Console
-    from rich.table import Table
     from rich.panel import Panel
+    from rich.table import Table
 
     console = Console()
     console.print(

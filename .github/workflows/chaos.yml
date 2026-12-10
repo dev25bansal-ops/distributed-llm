@@ -1,6 +1,10 @@
 name: Chaos Engineering
 
 on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
   schedule:
     # Run weekly on Sunday at 2 AM UTC
     - cron: '0 2 * * 0'
@@ -41,13 +45,14 @@ jobs:
 
       - name: Run chaos scenarios
         id: chaos
+        # Blocking gate (E1): no continue-on-error — a failing chaos run
+        # must fail the job on push/PR, not pass silently.
         run: |
           python tests/chaos/run_all.py \
             --duration ${{ github.event.inputs.duration || '3600' }} \
             --scenarios ${{ github.event.inputs.scenarios || 'all' }} \
             --output chaos-report.json \
             --junit chaos-results.xml
-        continue-on-error: true
 
       - name: Generate report
         if: always()

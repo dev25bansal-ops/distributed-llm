@@ -172,11 +172,13 @@ def test_check_passes_when_flaky_equal_or_lower(tmp_path):
 _flaky_attempts = {"n": 0}
 
 
+@pytest.mark.flaky(reruns=3, reruns_delay=0)
 def test_flaky_rerun_succeeds_after_retries():
     """Demonstrates the rerun mechanism: fails first attempt, passes next.
 
-    This proves pytest-rerunfailures is active under .venv311 and that a flaky
-    test does not destabilise the suite. It is intentionally isolated.
+    This proves pytest-rerunfailures is active and that a flaky test does
+    not destabilise the suite. It is intentionally isolated; the flaky
+    marker is the explicit rerun policy (there is no global rerun config).
     """
     _flaky_attempts["n"] += 1
     if _flaky_attempts["n"] < 2:

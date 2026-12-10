@@ -38,6 +38,8 @@ from distllm.dist.p2p.router import FederationRouter
 from distllm.dist.p2p.load_balancer import FederationLoadBalancer
 from distllm.dist.cross_cluster import CrossClusterForwarder
 from distllm.dist.cache_digest import ContentRouter, CacheDigestExchange, KVCacheDigest
+from distllm.observability.tracing import inject_trace_context
+from distllm.security.edge_attestation import EdgeAttestationPolicy
 
 # Default timeout for internal federation HTTP calls (heartbeat, gossip).
 # Separate from the per-request timeout in forward_request / streaming.
@@ -280,6 +282,8 @@ class FederationCoordinator:
         self._cache_digest_timestamps: dict[str, float] = {}
         self._local_cache_digest: dict[str, Any] | None = None
         self._svid_pem: str | None = None
+        # N9: edge-peer attestation policy (mTLS + device attestation).
+        self._edge_policy = EdgeAttestationPolicy()
 
         # Gossip state
         self._gossip_thread: threading.Thread | None = None
@@ -297,13 +301,17 @@ class FederationCoordinator:
         }
         self._metrics_lock = threading.Lock()
 
-        # Determine whether to use HTTPS based on coordinator's TLS config
-        self._use_tls = False
+        # Secure-by-default (C5): federation uses HTTPS unless explicitly
+        # opted out via DISTLLM_TLS_ENABLED=0/false/no/off. The coordinator's
+        # tls.enabled can only enable (never disable) — previously _use_tls
+        # defaulted False and env default "false", so federation heartbeats
+        # carrying the cluster key went over plaintext HTTP by default.
+        tls_env = os.environ.get("DISTLLM_TLS_ENABLED", "").strip().lower()
+        self._use_tls = tls_env not in ("0", "false", "no", "off")
         if coordinator_ref is not None and hasattr(coordinator_ref, 'config'):
-            tls_enabled = os.environ.get("DISTLLM_TLS_ENABLED", "false").lower() == "true"
             if hasattr(coordinator_ref.config, 'tls'):
-                tls_enabled = tls_enabled or getattr(coordinator_ref.config.tls, 'enabled', False)
-            self._use_tls = tls_enabled
+                if getattr(coordinator_ref.config.tls, 'enabled', False):
+                    self._use_tls = True
 
         # Persistent HTTP clients for connection pooling
         self._http_client = httpx.Client(timeout=_FEDERATION_HTTP_TIMEOUT)
@@ -311,6 +319,83 @@ class FederationCoordinator:
 
     def _scheme(self) -> str:
         return "https" if self._use_tls else "http"
+
+    # ── N6: W3C trace-context propagation ───────────────────────────────
+
+    def _trace_metadata(self) -> dict:
+        """Outgoing metadata with the current span injected (N6).
+
+        Returns an empty dict when no recording span is active (the
+        propagator injects nothing for a non-recording context).
+        """
+        return inject_trace_context({})
+
+    @staticmethod
+    def extract_incoming_trace_context(headers) -> None:
+        """Receive-side trace-context extraction; never raises (N6).
+
+        Accepts ``None``, a dict, or a list of ``(name, value)`` tuples.
+        """
+        try:
+            from distllm.observability.tracing import extract_trace_context
+
+            if headers is None:
+                return
+            if isinstance(headers, dict):
+                extract_trace_context(headers)
+            else:
+                extract_trace_context(dict(headers))
+        except Exception:
+            return
+
+    # ── N9: edge-peer attestation ───────────────────────────────────────
+
+    def _build_edge_mtls_context(self):
+        """Best-effort mTLS context for edge peers (N9).
+
+        Returns ``None`` when no dev-CA client cert can be built; the edge
+        policy then denies (fail closed) when mTLS is required.
+        """
+        try:
+            from distllm.security.spiffe import _ensure_dev_ca
+            from distllm.security.quantum_safe_tls import build_tls_context
+            import tempfile
+
+            ca_cert_pem, ca_key_pem = _ensure_dev_ca()
+            with tempfile.NamedTemporaryFile(
+                "wb", suffix=".pem", delete=False
+            ) as cf:
+                cf.write(ca_cert_pem if isinstance(ca_cert_pem, bytes) else ca_cert_pem.encode("latin1"))
+                certfile = cf.name
+            with tempfile.NamedTemporaryFile(
+                "wb", suffix=".pem", delete=False
+            ) as kf:
+                kf.write(ca_key_pem if isinstance(ca_key_pem, bytes) else ca_key_pem.encode("latin1"))
+                keyfile = kf.name
+            return build_tls_context(
+                certfile=certfile, keyfile=keyfile, use_kyber=False,
+                require_client_cert=True, ca_certfile=certfile, server_side=False,
+            )
+        except Exception as exc:
+            logger.debug(f"edge mTLS context unavailable: {exc}")
+            return None
+
+    def _edge_attestation_headers(self, peer) -> dict:
+        """Attestation headers for an edge peer; ``{}`` for non-edge peers."""
+        if not getattr(peer, "is_edge", False):
+            return {}
+        profile = getattr(peer, "_edge_attestation", None)
+        if profile is None:
+            return {}
+        return {
+            "X-Edge-Attestation": getattr(profile, "attestation_token", "") or "",
+            "X-Edge-Device-Id": getattr(profile, "device_id", "") or "",
+            "X-Edge-Device-Kind": (
+                profile.device_kind.value
+                if hasattr(profile, "device_kind") and hasattr(profile.device_kind, "value")
+                else str(getattr(profile, "device_kind", ""))
+            ),
+        }
 
     def start(self) -> None:
         """Start federation discovery and heartbeat."""
@@ -402,9 +487,25 @@ class FederationCoordinator:
             logger.debug(f"Peer discovery failed: {e}")
 
     def _exchange_heartbeats(self) -> None:
-        """Send heartbeat to all known peers with local load and cache digest."""
+        """Send heartbeat to all known peers with local load and cache digest.
+
+        Runs inside a ``federation.heartbeat`` span (N6) so every heartbeat
+        carries a W3C ``traceparent`` even without an outer caller span;
+        nested under a caller's span it joins that trace instead.
+        """
+        from opentelemetry import trace as _otel_trace
+
+        tracer = _otel_trace.get_tracer("distllm.dist.federation")
+        with tracer.start_as_current_span("federation.heartbeat"):
+            self._exchange_heartbeats_inner()
+
+    def _exchange_heartbeats_inner(self) -> None:
         headers = {}
-        if self._coordinator is not None:
+        # A4 zero-trust: the legacy shared X-Cluster-Key is attached ONLY
+        # when legacy_cluster_key_enabled() (migration fallback, default
+        # OFF). The default auth is the per-peer SVID attached below.
+        from distllm.security.spiffe import legacy_cluster_key_enabled
+        if self._coordinator is not None and legacy_cluster_key_enabled():
             cluster_key = getattr(self._coordinator.config, 'cluster_key', None)
             if cluster_key:
                 headers["X-Cluster-Key"] = cluster_key
@@ -426,6 +527,27 @@ class FederationCoordinator:
         for peer_id, peer in list(self._peers.items()):
             if peer_id == self.config.cluster_id:
                 continue
+
+            # N9: edge peers must pass the attestation policy before any
+            # heartbeat is sent (fail closed: no POST for unattested peers).
+            peer_headers = dict(headers)
+            if getattr(peer, "is_edge", False):
+                decision = self._edge_policy.authorize_edge_peer(
+                    peer,
+                    getattr(peer, "_edge_attestation", None),
+                    mtls_context=self._build_edge_mtls_context(),
+                    require_mtls=True,
+                )
+                if not decision.allow:
+                    logger.warning(
+                        f"edge peer {peer_id} denied by attestation policy: {decision.reason}"
+                    )
+                    continue
+                peer_headers.update(self._edge_attestation_headers(peer))
+
+            # N6: inject the current span's W3C trace context per-peer.
+            peer_headers.update(self._trace_metadata())
+
             try:
                 local_load = self._get_local_load()
 
@@ -436,7 +558,7 @@ class FederationCoordinator:
                 resp = self._http_client.post(
                     f"{self._scheme()}://{peer.host}:{peer.port}/v1/federation/heartbeat",
                     json=local_load,
-                    headers=headers or None,
+                    headers=peer_headers or None,
                     timeout=_FEDERATION_HTTP_TIMEOUT,
                 )
                 if resp.status_code == 200:
@@ -530,6 +652,7 @@ class FederationCoordinator:
             if "memory_percent" in gpu_info:
                 gpu_mem_pct = float(gpu_info["memory_percent"])
         except Exception:
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
             pass
 
         active = 0
@@ -540,6 +663,7 @@ class FederationCoordinator:
                 active = stats.get("active_requests", 0)
                 pending = stats.get("pending_requests", 0)
         except Exception:
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
             pass
 
         cpu_pct = psutil.cpu_percent(interval=0.1)
@@ -741,6 +865,7 @@ class FederationCoordinator:
             try:
                 return await self.check_peer_health(pid)
             except Exception as e:
+                # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
                 return {"_peer_id": pid, "_reachable": False, "_error": str(e)}
 
         tasks = [probe(pid) for pid in self._peers if pid != self.config.cluster_id]
@@ -780,14 +905,19 @@ class FederationCoordinator:
         if fed_api_key:
             headers["Authorization"] = f"Bearer {fed_api_key}"
         if self._coordinator is not None:
-            cluster_key = getattr(self._coordinator.config, 'cluster_key', None)
-            if cluster_key:
-                headers["X-Cluster-Key"] = cluster_key
-                if not self._use_tls:
-                    logger.warning(
-                        "SECURITY: Sending X-Cluster-Key over HTTP (plaintext). "
-                        "Enable TLS for production federation links."
-                    )
+            # A4 zero-trust: legacy shared key only when the migration
+            # fallback is explicitly enabled (default OFF); the SVID is
+            # the default auth (see _exchange_heartbeats_inner).
+            from distllm.security.spiffe import legacy_cluster_key_enabled
+            if legacy_cluster_key_enabled():
+                cluster_key = getattr(self._coordinator.config, 'cluster_key', None)
+                if cluster_key:
+                    headers["X-Cluster-Key"] = cluster_key
+                    if not self._use_tls:
+                        logger.warning(
+                            "SECURITY: Sending X-Cluster-Key over HTTP (plaintext). "
+                            "Enable TLS for production federation links."
+                        )
         return headers
 
     # ── SLA-aware federation ─────────────────────────────────────────

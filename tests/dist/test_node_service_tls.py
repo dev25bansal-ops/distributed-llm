@@ -1,11 +1,12 @@
 """Tests for gRPC TLS env-var support in ``NodeServer.start()``.
 
-The default behavior must be TLS-OFF (insecure) — TLS is opt-in.  When
-``DISTLLM_TLS_ENABLED`` is set to a truthy value (``1``, ``true``,
-``yes``, ``on``), the server starts in TLS mode and binds a *secure*
-port.  When TLS is requested but cert/key files are missing, the server
-REFUSES to start (fail closed) — it must never silently downgrade an
-explicit TLS request to plaintext.
+Secure-by-default (C5): the default behavior is TLS-ON — ``start()``
+defaults ``use_tls=True`` and refuses (fail closed) without cert
+material. Plaintext requires an explicit opt-out: ``use_tls=False`` or
+``DISTLLM_TLS_ENABLED=0/false/no/off`` when ``use_tls=None``. When TLS
+is requested but cert/key files are missing, the server REFUSES to
+start (fail closed) — it must never silently downgrade an explicit
+TLS request to plaintext.
 
 These tests focus on the env-var contract and the secure-vs-insecure
 port binding; they don't exercise the full handshake.
@@ -52,17 +53,21 @@ def _build_server():
     return NodeServer(worker, port=port)
 
 
-class TestTLSDefaultsToOff:
-    """Without DISTLLM_TLS_ENABLED, gRPC binds an insecure port."""
+class TestTLSDefaultsToOn:
+    """Without DISTLLM_TLS_ENABLED, TLS is on: start() fails closed
+    without cert material instead of binding an insecure port (C5)."""
 
-    def test_default_is_insecure(self, mock_grpc_server, monkeypatch):
+    def test_default_fails_closed_without_certs(self, mock_grpc_server, monkeypatch):
         mock, patcher = mock_grpc_server
         patcher.start()
         try:
             monkeypatch.delenv("DISTLLM_TLS_ENABLED", raising=False)
             server = _build_server()
-            server.start()
-            mock.add_insecure_port.assert_called_once()
+            from distllm.errors import ConfigError
+
+            with pytest.raises(ConfigError, match="TLS requested but"):
+                server.start()
+            mock.add_insecure_port.assert_not_called()
             mock.add_secure_port.assert_not_called()
         finally:
             patcher.stop()
@@ -90,9 +95,9 @@ class TestTLSEnvVarTrue:
 
 
 class TestTLSEnvVarFalse:
-    """Truthy-looking but disabling values should keep TLS off."""
+    """Explicit opt-out values disable TLS (use_tls=None + env)."""
 
-    @pytest.mark.parametrize("value", ["0", "false", "no", "off", "", "random"])
+    @pytest.mark.parametrize("value", ["0", "false", "no", "off", "FALSE", "Off"])
     def test_falsy_values_disable_tls(self, mock_grpc_server, monkeypatch, value, tmp_path):
         mock, patcher = mock_grpc_server
         patcher.start()
@@ -103,9 +108,28 @@ class TestTLSEnvVarFalse:
             cert_file.write_text("dummy")
             key_file.write_text("dummy")
             server = _build_server()
-            server.start(cert_file=str(cert_file), key_file=str(key_file))
+            server.start(use_tls=None, cert_file=str(cert_file), key_file=str(key_file))
             mock.add_insecure_port.assert_called_once()
             mock.add_secure_port.assert_not_called()
+        finally:
+            patcher.stop()
+
+    @pytest.mark.parametrize("value", ["", "random"])
+    def test_unrecognized_values_keep_tls_on(self, mock_grpc_server, monkeypatch, value, tmp_path):
+        # Fail-closed: anything that is not an explicit opt-out keeps TLS
+        # on — an unrecognized env value must not silently open plaintext.
+        mock, patcher = mock_grpc_server
+        patcher.start()
+        try:
+            monkeypatch.setenv("DISTLLM_TLS_ENABLED", value)
+            cert_file = tmp_path / "cert.pem"
+            key_file = tmp_path / "key.pem"
+            cert_file.write_text("dummy")
+            key_file.write_text("dummy")
+            server = _build_server()
+            server.start(use_tls=None, cert_file=str(cert_file), key_file=str(key_file))
+            mock.add_secure_port.assert_called_once()
+            mock.add_insecure_port.assert_not_called()
         finally:
             patcher.stop()
 
@@ -282,6 +306,7 @@ class TestTLSRealBindInsecure:
     """The default insecure path also actually binds."""
 
     def test_real_bind_insecure(self, monkeypatch):
+        # Explicit plaintext opt-out (C5): use_tls=False binds insecure.
         monkeypatch.delenv("DISTLLM_TLS_ENABLED", raising=False)
         from distllm.dist.node_service import NodeServer
 
@@ -290,7 +315,7 @@ class TestTLSRealBindInsecure:
         port = _free_port()
         server = NodeServer(worker, port=port)
         try:
-            server.start()
+            server.start(use_tls=False)
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.settimeout(5.0)
                 assert sock.connect_ex(("127.0.0.1", port)) == 0

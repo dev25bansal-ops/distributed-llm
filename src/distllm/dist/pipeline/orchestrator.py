@@ -70,6 +70,10 @@ class PipelineNode:
     # Injected transport doubles (tests) or cached node clients.
     client: Any = None
     async_client: Any = None
+    # Shared cluster key sent on health probes.  The worker servicer's
+    # _check_auth fails closed on a missing key, so a probe built without it
+    # was rejected on every live worker and the node was judged dead.
+    cluster_key: str | None = None
     kv_cache: Any = None  # replicated KV state (set on standby promotion)
     # Populated by the most recent health_check() call.
     gpu_memory_free: int = 0
@@ -100,6 +104,7 @@ class PipelineNode:
             self.last_health_time = time.time()
             self.last_heartbeat = self.last_health_time
         except Exception:
+            # CQ-08: intentional fail-open: fallback default assigned on failure.
             self.is_healthy = False
             self.last_health_time = time.time()
         return self.is_healthy
@@ -107,7 +112,12 @@ class PipelineNode:
     def _build_health_request(self) -> Any:
         """Build the HealthCheckRequest proto (node_pb2)."""
         from distllm.dist import node_pb2
-        return node_pb2.HealthCheckRequest()
+        req = node_pb2.HealthCheckRequest()
+        # The servicer fails closed without a matching key; a keyless probe
+        # authenticated nothing and every live worker read as dead.
+        if self.cluster_key:
+            req.cluster_key = self.cluster_key
+        return req
 
 
 class PipelineError(RuntimeError):
@@ -234,6 +244,17 @@ class PipelineOrchestrator:
         with self._lock:
             return self._nodes
 
+    def snapshot_nodes(self) -> dict[str, Any]:
+        """A point-in-time copy of the node mapping.
+
+        The health-probe loop iterates this while registration/drain/removal
+        can run concurrently; iterating the live mapping raised "dictionary
+        changed size during iteration" and — because the loop's caller logs
+        and continues — silently skipped probing for that cycle.
+        """
+        with self._lock:
+            return dict(self._nodes)
+
     @nodes.setter
     def nodes(self, value: dict[str, Any]) -> None:
         """Replace the registered node set (full node mapping)."""
@@ -271,6 +292,7 @@ class PipelineOrchestrator:
                 start_layer=start_layer,
                 end_layer=end_layer,
                 total_layers=total_layers,
+                cluster_key=kwargs.get("cluster_key"),
             )
             # Maintain sorted order by start_layer
             self._node_order = sorted(
@@ -417,16 +439,55 @@ class PipelineOrchestrator:
         start_time = time.time()
         self._stats["pipeline_runs"] += 1
 
-        with self._lock:
-            ordered_nodes = [
-                self._nodes[nid] for nid in self._node_order
-                if nid in self._nodes and self._nodes[nid].is_healthy
-            ]
+        # Redundancy engages here: with redundancy > 1 the same stage is
+        # fanned out to the peers covering its layer range and the first
+        # successful response wins.  Before this wiring existed, the
+        # ``redundancy`` config knob (coordinator --redundancy) reached no
+        # code path and every stage ran exactly once.
+        if self._redundancy > 1:
+            from distllm.dist.redundant import RedundantExecutor
+
+            try:
+                result = RedundantExecutor(
+                    self,
+                    redundancy=self._redundancy,
+                    timeout_s=self._timeout,
+                ).run_pipeline(input_ids, node_kv_caches, request_id)
+            except Exception:
+                self._stats["errors"] += 1
+                raise
+            self._stats["total_latency_ms"] += (time.time() - start_time) * 1000
+            return result
+
+        # A draining node keeps finishing in-flight requests but must not
+        # receive NEW work. The serving path used to filter on is_healthy
+        # only, so `admin drain` marked the node in the ResourceManager and
+        # nothing consulted it — drained nodes kept taking fresh requests
+        # and drain could never actually quiesce a node for removal.
+        ordered_nodes = [
+            node for node in (
+                self._nodes.get(nid) for nid in self.serving_node_ids()
+            ) if node is not None
+        ]
 
         if not ordered_nodes:
             raise RuntimeError("No healthy nodes in pipeline")
 
+        # The entry node owns the embedding layer.  Its hop carries token
+        # IDs in the `input_ids` field; every later hop carries float
+        # hidden states.  Packing IDs into `hidden_states` (the old
+        # behaviour) made the entry worker skip embedding and feed raw IDs
+        # into layer 0 — RMSNorm weight (hidden,) vs IDs (1, seq_len).
+        if ordered_nodes[0].start_layer != 0:
+            raise RuntimeError(
+                f"Pipeline entry node (layers starting at 0) is not serving; "
+                f"first serving node {ordered_nodes[0].node_id} starts at "
+                f"layer {ordered_nodes[0].start_layer} and cannot embed "
+                f"input_ids"
+            )
+
         current_tensor = input_ids
+        entry_stage = True
 
         for node in ordered_nodes:
             node_start = time.time()
@@ -450,13 +511,16 @@ class PipelineOrchestrator:
                     current_tensor = forward_request(
                         host=node.host,
                         port=node.port,
-                        hidden_states=current_tensor,
+                        hidden_states=None if entry_stage else current_tensor,
+                        input_ids=current_tensor if entry_stage else None,
                         kv_cache=kv_cache,
                         request_id=request_id,
                         cluster_key=self._cluster_key,
                         use_tls=self._use_tls,
                         ca_cert=self._ca_cert,
                     )
+                entry_stage = False
+
                 if current_tensor is None:
                     raise RuntimeError(f"Node {node.node_id} returned None")
 
@@ -533,14 +597,29 @@ class PipelineOrchestrator:
         if micro_batch_size is None:
             micro_batch_size = self._default_micro_batch_size
 
-        with self._lock:
-            ordered_nodes = [
-                self._nodes[nid] for nid in self._node_order
-                if nid in self._nodes and self._nodes[nid].is_healthy
-            ]
+        # Same serving filter as the sequential path (``run_pipeline``):
+        # healthy AND not draining. The overlap/micro-batched path is what
+        # request_pipeline actually calls when overlap or 1F1B is enabled,
+        # so without this a drained node kept receiving NEW micro-batches
+        # even though `admin drain` and the sequential path honoured it.
+        ordered_nodes = [
+            node for node in (
+                self._nodes.get(nid) for nid in self.serving_node_ids()
+            ) if node is not None
+        ]
 
         if not ordered_nodes:
             raise RuntimeError("No healthy nodes in pipeline")
+
+        # The entry stage owns the embedding layer: its hop sends token
+        # IDs (see run_pipeline) and every later hop sends hidden states.
+        if ordered_nodes[0].start_layer != 0:
+            raise RuntimeError(
+                f"Pipeline entry node (layers starting at 0) is not serving; "
+                f"first serving node {ordered_nodes[0].node_id} starts at "
+                f"layer {ordered_nodes[0].start_layer} and cannot embed "
+                f"input_ids"
+            )
 
         num_stages = len(ordered_nodes)
 
@@ -709,7 +788,8 @@ class PipelineOrchestrator:
                     result = await forward_request_async(
                         host=node.host,
                         port=node.port,
-                        hidden_states=input_tensor,
+                        hidden_states=None if stage_idx == 0 else input_tensor,
+                        input_ids=input_tensor if stage_idx == 0 else None,
                         kv_cache=kv_cache,
                         request_id=f"{request_id}-s{stage_idx}b{batch_idx}",
                         cluster_key=self._cluster_key,
@@ -858,6 +938,38 @@ class PipelineOrchestrator:
         """Return list of healthy node IDs."""
         with self._lock:
             return [nid for nid, n in self._nodes.items() if n.is_healthy]
+
+    def _draining_node_ids(self) -> set[str]:
+        """Node IDs the ResourceManager has marked draining.
+
+        Every serving path filters these out of its node set (in-flight
+        requests still complete on the node they started on, because the
+        node list is snapshotted per request). Missing/degraded resource
+        managers yield an empty set — draining is operator intent and must
+        never crash a request path.
+        """
+        if self._resource_mgr is None or not hasattr(self._resource_mgr, "get_draining_nodes"):
+            return set()
+        try:
+            return set(self._resource_mgr.get_draining_nodes())
+        except Exception:
+            return set()
+
+    def serving_node_ids(self) -> list[str]:
+        """Node IDs eligible for NEW work: healthy and not draining.
+
+        The single source of truth for the serving filter, shared by the
+        sequential and the overlapped/micro-batched paths so `admin drain`
+        means the same thing on both.
+        """
+        draining = self._draining_node_ids()
+        with self._lock:
+            return [
+                nid for nid in self._node_order
+                if nid in self._nodes
+                and self._nodes[nid].is_healthy
+                and nid not in draining
+            ]
 
     def mark_node_healthy(self, node_id: str) -> None:
         with self._lock:

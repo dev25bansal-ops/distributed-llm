@@ -18,7 +18,9 @@ from distllm.core.notification_manager import (
 )
 
 notify_app = typer.Typer(help="Notifications and alerts")
-console = Console()
+from distllm.cli.http_client import make_console
+
+console = make_console()
 
 
 @notify_app.command("send")
@@ -35,12 +37,20 @@ def notify_send(
     try:
         sev = NotificationSeverity(severity)
     except ValueError:
-        sev = NotificationSeverity.INFO
+        valid = ", ".join(s.value for s in NotificationSeverity)
+        raise typer.BadParameter(
+            f"{severity!r} is not a valid NotificationSeverity (choose from: {valid})",
+            param_hint="--severity",
+        )
 
     try:
         ch = NotificationChannel(channel)
     except ValueError:
-        ch = NotificationChannel.CONSOLE
+        valid = ", ".join(c.value for c in NotificationChannel)
+        raise typer.BadParameter(
+            f"{channel!r} is not a valid NotificationChannel (choose from: {valid})",
+            param_hint="--channel",
+        )
 
     if ch == NotificationChannel.SLACK and webhook_url:
         nm.configure_slack(webhook_url)
@@ -49,10 +59,21 @@ def notify_send(
     elif ch == NotificationChannel.HTTP and webhook_url:
         nm.configure_http(webhook_url)
 
-    ok = nm.send(Notification(
-        title=title, message=message, severity=sev, channel=ch,
-    ))
+    # NotificationManager.send() appends to the history file *before*
+    # dispatching; a failed delivery must not be recorded as if it was
+    # sent, so hold the persist back and only write it on success.
+    buffered: list[Notification] = []
+    persist = nm._persist
+    setattr(nm, "_persist", buffered.append)
+    try:
+        ok = nm.send(Notification(
+            title=title, message=message, severity=sev, channel=ch,
+        ))
+    finally:
+        setattr(nm, "_persist", persist)
     if ok:
+        for notification in buffered:
+            persist(notification)
         console.print(f"[green]Notification sent via {ch.value}[/]")
     else:
         console.print(f"[red]Failed to send notification via {ch.value}[/]")
@@ -65,6 +86,8 @@ def notify_history(
     severity: str = typer.Option("", "--severity", "-s", help="Filter by severity"),
 ) -> None:
     """Show recent notification history."""
+    if limit < 0:
+        raise typer.BadParameter(f"--limit must be >= 0 (got {limit})")
     nm = NotificationManager()
     sev = NotificationSeverity(severity) if severity else None
     recent = nm.recent(limit=limit, severity=sev)

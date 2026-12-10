@@ -505,29 +505,38 @@ class ModelPool:
     ) -> str:
         """Load a model and return a unique *model_id*.
 
-        If *model_factory* is provided it is called with
-        ``(model_name, config)`` to produce the model object.  Otherwise a
-        stub is created for testing.
+        ``model_factory`` is required and is called with
+        ``(model_name, config)`` to produce the real model object.  The pool
+        never invents a substitute model when no factory is supplied.
 
         Args:
             model_name: Canonical model name (e.g. ``"meta-llama/Llama-3-8B"``).
             config: Optional configuration dictionary passed to the factory.
-            model_factory: Optional callable that returns a loaded model.
+            model_factory: Required callable that returns a loaded model.
             memory_bytes: Estimated memory consumption of this model.
             tokenizer_name: Tokenizer identifier for prefix-sharing eligibility.
 
         Returns:
             A unique ``model_id`` string.
+
+        Raises:
+            ValueError: If ``model_factory`` is not callable.
         """
+        if not callable(model_factory):
+            raise ValueError(
+                "ModelPool.load requires a callable model_factory; "
+                "refusing to load a substitute model"
+            )
         model_id = str(uuid.uuid4())
         effective_config = config or {}
         tokenizer = tokenizer_name or model_name
 
         # --- Build model object ---
-        if model_factory is not None:
-            model_obj = model_factory(model_name, effective_config)
-        else:
-            model_obj = _StubModel(model_name, effective_config)
+        model_obj = model_factory(model_name, effective_config)
+        if model_obj is None:
+            raise ValueError(
+                f"model_factory returned None for model {model_name!r}"
+            )
 
         handle = ModelHandle(
             model_id=model_id,
@@ -662,6 +671,7 @@ class ModelPool:
             if device is not None and str(device).startswith("cuda"):
                 torch.cuda.empty_cache()
         except Exception:
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
             pass
 
 
@@ -763,7 +773,7 @@ class Cortex:
         2. Looks up a shared prefix from the prefix engine (if any model
            with the same tokenizer has a cached KV cache).
         3. Optionally schedules experts for MoE models.
-        4. Delegates to a response provider (or returns a stub response).
+        4. Delegates to the loaded model's real ``generate`` method.
 
         Args:
             model_name: The model name passed to :meth:`load` (e.g.
@@ -862,23 +872,22 @@ class Cortex:
 
     @staticmethod
     def _generate(model: Any, request: str, **kwargs: Any) -> str:
-        """Generate a response.
+        """Generate a response using the loaded model's real ``generate``.
 
-        If the model has a ``generate`` method, delegate to it.  Otherwise
-        return a stub response (useful during testing without real model
-        weights).
+        Raises:
+            TypeError: If the loaded model does not expose a callable
+                ``generate`` method.
         """
         gen = getattr(model, "generate", None)
-        if gen is not None:
-            try:
-                result = gen(request, **kwargs)
-                if isinstance(result, str):
-                    return result
-                return str(result)
-            except Exception as exc:
-                logger.warning("Model.generate() failed: {}", exc)
-                return _stub_response(request)
-        return _stub_response(request)
+        if not callable(gen):
+            raise TypeError(
+                "loaded model does not expose a callable generate() method; "
+                "refusing to fabricate a response"
+            )
+        result = gen(request, **kwargs)
+        if isinstance(result, str):
+            return result
+        return str(result)
 
     @staticmethod
     def _detect_gpu_count() -> int:
@@ -891,30 +900,6 @@ class Cortex:
 # ---------------------------------------------------------------------------
 # Internal utilities
 # ---------------------------------------------------------------------------
-
-
-class _StubModel:
-    """Minimal model stub used when no factory is supplied."""
-
-    def __init__(self, name: str, config: dict[str, Any]) -> None:
-        self.name = name
-        self.config = _StubConfig(name)
-
-    def generate(self, request: str, **kwargs: Any) -> str:
-        return _stub_response(request)
-
-    def __repr__(self) -> str:
-        return f"_StubModel({self.name})"
-
-
-@dataclass
-class _StubConfig:
-    model_type: str = ""
-
-
-def _stub_response(prompt: str) -> str:
-    """Return a placeholder response for a prompt."""
-    return f"[stub response to {prompt!r}]"
 
 
 def _estimate_memory(model_name: str) -> int:

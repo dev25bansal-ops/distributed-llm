@@ -22,9 +22,15 @@ import threading
 import requests
 from pathlib import Path
 
+import pytest
 
-def test_coordinator_init():
-    """Test 1: Coordinator initializes correctly."""
+# Loads real model weights and starts a live API server on :8000; keep it out of
+# the default suite that CI runs as `pytest -m "not e2e and not slow and not chaos"`.
+pytestmark = [pytest.mark.e2e, pytest.mark.slow]
+
+
+def _init_coordinator():
+    """Test 1 helper: Coordinator initializes correctly."""
     print("\n[TEST 1] Coordinator initialization...")
     from distllm.core.coordinator import Coordinator, CoordinatorConfig
 
@@ -37,8 +43,8 @@ def test_coordinator_init():
     return coord
 
 
-def test_model_loading(coord):
-    """Test 2: Model loads correctly."""
+def _load_model(coord):
+    """Test 2 helper: Model loads correctly."""
     print("\n[TEST 2] Model loading...")
     coord.load_local_model()
 
@@ -49,11 +55,37 @@ def test_model_loading(coord):
     return coord
 
 
-def test_local_inference(coord):
+# Pytest wiring: this file was originally script-style (tests chained by
+# return values: `coord = test_coordinator_init(); test_model_loading(coord)`),
+# which pytest reads as a missing `coord` fixture. The helpers above stay
+# for script mode (`python tests/e2e/test_product_e2e.py`); under pytest the
+# fixtures below provide the same objects, module-scoped so the model loads
+# once for tests 2-3.
+@pytest.fixture(scope="module")
+def coord():
+    return _init_coordinator()
+
+
+@pytest.fixture(scope="module")
+def loaded_coord(coord):
+    return _load_model(coord)
+
+
+def test_coordinator_init(coord):
+    """Test 1: Coordinator initializes correctly."""
+    assert coord is not None
+
+
+def test_model_loading(loaded_coord):
+    """Test 2: Model loads correctly (assertions in the helper)."""
+    assert loaded_coord.tokenizer is not None
+
+
+def test_local_inference(loaded_coord):
     """Test 3: Local inference works."""
     print("\n[TEST 3] Local inference...")
 
-    result = coord.generate(
+    result = loaded_coord.generate(
         prompt="Hello, how are you?",
         max_new_tokens=20,
         temperature=0.7,
@@ -62,7 +94,6 @@ def test_local_inference(coord):
     assert isinstance(result, str)
     assert len(result) > 0
     print(f"  [OK] Generated: {result[:100]}...")
-    return result
 
 
 def test_api_server():
@@ -71,7 +102,10 @@ def test_api_server():
     from distllm.api.server import app
 
     assert app.title == "Distributed LLM API"
-    assert app.version == "0.4.0"
+    # Version tracks the package version (was a stale hardcoded "0.4.0").
+    import distllm
+
+    assert app.version == distllm.__version__
     assert len(app.routes) > 0
     print(f"  [OK] API server: {app.title} v{app.version}")
     print(f"  [OK] Routes: {len(app.routes)}")
@@ -272,7 +306,7 @@ def main():
 
     # Tests that don't need a running server
     try:
-        coord = test_coordinator_init()
+        coord = _init_coordinator()
         results["coordinator_init"] = "PASS"
     except Exception as e:
         print(f"  [FAIL] Failed: {e}")
@@ -281,7 +315,7 @@ def main():
 
     try:
         if coord:
-            coord = test_model_loading(coord)
+            coord = _load_model(coord)
             results["model_loading"] = "PASS"
     except Exception as e:
         print(f"  [FAIL] Failed: {e}")

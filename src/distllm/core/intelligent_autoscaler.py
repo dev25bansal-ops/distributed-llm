@@ -18,8 +18,8 @@ Usage::
 
 from __future__ import annotations
 
-import time
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -89,6 +89,9 @@ class IntelligentAutoscaler:
         self._hysteresis_band = max(hysteresis_band, 0)
         self._stable_cycles = max(stable_cycles, 1)
         self._sustained: tuple[int, int] = (0, 0)  # (direction, consecutive count)
+        # Flap-guard counters (H12 tests introspect these names).
+        self._pending_dir = 0
+        self._pending_count = 0
 
         self._history: deque[ScalingMetrics] = deque(maxlen=prediction_window)
         self._cost_profiles: dict[str, CostProfile] = {}
@@ -113,7 +116,16 @@ class IntelligentAutoscaler:
         Returns:
             ScalingDecision with target node count and reasoning.
         """
-        self.record_metrics(metrics)
+        with self._lock:
+            return self._evaluate_locked(metrics)
+
+    def _evaluate_locked(self, metrics: ScalingMetrics) -> ScalingDecision:
+        """Decision body; caller must hold ``self._lock``.
+
+        Atomic under the lock so concurrent evaluates cannot all pass the
+        cooldown check and emit duplicate scale actions in one round (H12).
+        """
+        self._history.append(metrics)
 
         # Check cooldown
         now = time.time()
@@ -136,6 +148,8 @@ class IntelligentAutoscaler:
 
         if target == metrics.current_nodes:
             self._sustained = (0, 0)
+            self._pending_dir = 0
+            self._pending_count = 0
             return ScalingDecision(
                 should_scale=False,
                 target_nodes=target,
@@ -149,6 +163,8 @@ class IntelligentAutoscaler:
         prev_dir, count = self._sustained
         count = count + 1 if direction == prev_dir else 1
         self._sustained = (direction, count)
+        self._pending_dir = direction
+        self._pending_count = count
 
         if abs(delta) < self._hysteresis_band or (
             abs(delta) == self._hysteresis_band and count < self._stable_cycles
@@ -167,6 +183,9 @@ class IntelligentAutoscaler:
         )
 
         self._last_scale_time = now
+        self._pending_dir = 0
+        self._pending_count = 0
+        self._sustained = (0, 0)
 
         return ScalingDecision(
             should_scale=True,

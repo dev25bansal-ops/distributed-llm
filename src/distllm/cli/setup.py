@@ -1,7 +1,8 @@
 """Interactive setup wizard for DistLLM."""
 
-import yaml
 from pathlib import Path
+
+import yaml
 from rich.console import Console
 
 
@@ -102,4 +103,4 @@ def run_setup(config_path: str, console: Console):
         yaml.dump(config, f, default_flow_style=False, sort_keys=False)
 
     console.print(f"\n[green]✓[/green] Config written to {config_path}")
-    console.print(f"\nTo start: [bold]distllm run --model {model} {'--local' if is_local else ''}[/bold]")
+    console.print(f"\nTo start: [bold]distllm system run --model {model} {'--local' if is_local else ''}[/bold]")

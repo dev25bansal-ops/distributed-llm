@@ -30,7 +30,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -127,10 +128,52 @@ class OTelTraceContextFilter(logging.Filter):
 
 # ── Testable import helpers (so tests can simulate SDK / exporter presence) ──
 def _import_sdk_logs():
-    """Import and return the OTel SDK logs primitives, or raise ImportError."""
-    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+    """Import and return the OTel SDK logs primitives, or raise ImportError.
+
+    SDK 1.46 moved the logs API from ``opentelemetry.sdk._logs`` to
+    ``opentelemetry.sdk.logs`` (the old path is a deprecated alias) and
+    dropped the SDK-side ``LoggingHandler`` stdlib bridge class entirely.
+    ``sdk_available`` therefore means "the SDK logs primitives needed for
+    export (LoggerProvider + BatchLogRecordProcessor + Resource) import";
+    ``LoggingHandler`` is returned as ``None`` when the installed SDK has
+    no such class (handler attach is then reported honestly as
+    unavailable instead of pretending the SDK is missing).
+    """
+    import importlib
+
+    LoggerProvider = None
+    LoggingHandler = None
+    for mod_name in ("opentelemetry.sdk.logs", "opentelemetry.sdk._logs"):
+        try:
+            mod = importlib.import_module(mod_name)
+        except Exception:
+            continue
+        LoggerProvider = getattr(mod, "LoggerProvider", None)
+        LoggingHandler = getattr(mod, "LoggingHandler", None)
+        if LoggerProvider is not None:
+            break
+
+    BatchLogRecordProcessor = None
+    for mod_name in (
+        "opentelemetry.sdk.logs.export",
+        "opentelemetry.sdk._logs.export",
+    ):
+        try:
+            mod = importlib.import_module(mod_name)
+        except Exception:
+            continue
+        BatchLogRecordProcessor = getattr(mod, "BatchLogRecordProcessor", None)
+        if BatchLogRecordProcessor is not None:
+            break
+
     from opentelemetry.sdk.resources import Resource
+
+    if LoggerProvider is None or BatchLogRecordProcessor is None:
+        raise ImportError(
+            "opentelemetry-sdk logs primitives unavailable "
+            f"(LoggerProvider={LoggerProvider!r}, "
+            f"BatchLogRecordProcessor={BatchLogRecordProcessor!r})"
+        )
 
     return {
         "LoggerProvider": LoggerProvider,
@@ -178,7 +221,9 @@ def setup_otel_logging(
             }
 
         The ``status`` field is one of ``"ok"``, ``"disabled"``,
-        ``"otel_api_missing"``, ``"sdk_missing"`` or ``"otlp_exporter_missing"``.
+        ``"otel_api_missing"``, ``"sdk_missing"``,
+        ``"otlp_exporter_missing"`` or ``"logging_handler_unavailable"``
+        (SDK 1.46+ removed the SDK-side ``LoggingHandler`` class).
     """
     with _STATE_LOCK:
         if not enable:
@@ -238,6 +283,16 @@ def setup_otel_logging(
                 logger.debug(
                     "OTLP log exporter not available -- skipping OTLP log "
                     "handler. Install opentelemetry-exporter-otlp-proto-http."
+                )
+            elif sdk["LoggingHandler"] is None:
+                # SDK 1.46+ removed the SDK-side LoggingHandler bridge
+                # class; without it there is no way to attach stdlib logs
+                # to a LoggerProvider. Report honestly rather than
+                # claiming the SDK is missing.
+                status = "logging_handler_unavailable"
+                logger.debug(
+                    "Installed OTel SDK has no LoggingHandler class -- "
+                    "skipping OTLP log handler attach."
                 )
             else:
                 try:

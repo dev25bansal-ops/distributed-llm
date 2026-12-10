@@ -8,8 +8,8 @@ Integrates:
 """
 
 import os
-import time
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
 from typing import Any
@@ -51,8 +51,13 @@ class HealthManager:
         redistribute_callback: Callable[[str, Any], None] | None = None,
         recover_sequences_callback: Callable[[str, list[str]], list] | None = None,
         mark_dead_callback: Callable[[str], None] | None = None,
+        cluster_key: str | None = None,
     ):
         self._pipeline = pipeline
+        # Shared secret for rebuilding node clients (probe reconnect); the
+        # worker servicer fail-closes without it, so a keyless probe would
+        # mark every healthy node unhealthy.
+        self._cluster_key = cluster_key
         self._resource_mgr = resource_mgr
         self._reputation = reputation
         self._recovery_manager = recovery_manager or NodeRecoveryManager()
@@ -112,6 +117,7 @@ class HealthManager:
         try:
             self._executor.shutdown(wait=False)
         except Exception:
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
             pass
 
     @property
@@ -262,6 +268,49 @@ class HealthManager:
 
     # --- Per-node health probe (runs in thread pool) ---
 
+    def _try_attach_client(self, node_id: str, node) -> None:
+        """Attach a gRPC client to a node that has none, or mark it unhealthy.
+
+        Nodes registered via ``/admin/v1/nodes/register`` (every
+        ``distllm cluster join``) have no client until something connects.
+        Without this, ``_health_probe_loop`` skipped them: a worker that
+        crashed was never probed, kept ``is_healthy=True``, and the pipeline
+        kept routing layers to a dead port.  A failed attach is health
+        information — record it as such so failover can act.
+        """
+        host = getattr(node, "host", None)
+        port = getattr(node, "port", None)
+        if not host or not port:
+            node.is_healthy = False
+            return
+        try:
+            from distllm.dist.node_client import create_node_client
+            client = create_node_client(
+                host, int(port),
+                timeout_s=self._health_check_timeout_s,
+                cluster_key=getattr(self, "_cluster_key", None),
+                # Pipeline peers frequently run plaintext gRPC inside the
+                # cluster; secure-by-default would make every probe fail.
+                # Callers that know the peer is TLS can pass it via the
+                # node record's tls flag if ever needed — default here is the
+                # deliberate intra-cluster opt-out (C5).
+                use_tls=getattr(node, "tls", False),
+            )
+        except Exception as exc:
+            # Unreachable right now (worker still loading, or dead). Mark
+            # unhealthy; the next cycle retries the attach, so a slow starter
+            # recovers automatically once its port opens.
+            if getattr(node, "is_healthy", False):
+                logger.info(
+                    f"Health: node {node_id} at {host}:{port} has no client "
+                    f"and is not reachable ({exc}) — marked unhealthy until "
+                    f"it connects"
+                )
+            node.is_healthy = False
+            return
+        node.client = client
+        logger.info(f"Health: connected probe client to node {node_id} at {host}:{port}")
+
     def _probe_single_node(self, node_id: str, node) -> None:
         """Probe one node and update health store.  Runs in executor thread."""
         try:
@@ -304,7 +353,18 @@ class HealthManager:
 
                 futures = {}
                 for node_id, node in nodes_snapshot.items():
-                    if node is None or node.client is None:
+                    if node is None:
+                        continue
+                    if node.client is None:
+                        # A node registered over the REST API (cluster join)
+                        # starts with no client and never got one afterwards —
+                        # this loop skipped it, so a worker that later died
+                        # stayed healthy=True forever and kept receiving
+                        # routed work.  Try to attach a client; on success the
+                        # node is probed like any other, on failure it is
+                        # marked unhealthy here rather than skipped.
+                        self._try_attach_client(node_id, node)
+                    if node.client is None:
                         continue
                     future = self._executor.submit(
                         self._probe_single_node, node_id, node
@@ -353,5 +413,6 @@ class HealthManager:
                     "gpu_memory_free": getattr(node, "gpu_memory_free", 0),
                 }
             except Exception:
+                # CQ-08: failure is recorded in the output value (visible to the caller); not propagated.
                 nodes_status[node_id] = {"healthy": False, "state": "unknown"}
         return nodes_status

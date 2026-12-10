@@ -90,7 +90,7 @@ class P2PModelDistributor:
             True if the chunk is valid, False otherwise.
         """
         if self._merkle is None:
-            return True
+            return False
         # Fail-closed: reject out-of-range indices
         if chunk_index < 0 or chunk_index >= self._merkle.leaf_count:
             return False
@@ -158,8 +158,16 @@ class P2PModelDistributor:
         return results
 
     def advertise_chunks(self, available_chunks: list[int]) -> None:
-        """Advertise which chunks this node has to peers."""
-        pass  # Placeholder for gossip-based chunk advertisement
+        """Advertise which chunks this node has to peers.
+
+        Raises:
+            NotImplementedError: No gossip advertisement transport is wired
+                into this distributor.  The method fails closed instead of
+                pretending peers were notified.
+        """
+        raise NotImplementedError(
+            "P2P chunk advertisement transport is not configured"
+        )
 
     def stats(self) -> dict[str, Any]:
         return {

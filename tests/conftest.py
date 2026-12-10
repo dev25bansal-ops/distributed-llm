@@ -37,6 +37,11 @@ try:
 except Exception:  # pragma: no cover - API stack unavailable
     _api_middleware = None
 
+try:
+    from distllm.api.circuit_breaker_middleware import _breaker as _circuit_breaker
+except Exception:  # pragma: no cover - API stack unavailable
+    _circuit_breaker = None
+
 
 @pytest.fixture(autouse=True)
 def _reset_api_rate_limiters():
@@ -45,14 +50,23 @@ def _reset_api_rate_limiters():
     Every TestClient request shares one client IP; without a reset the
     auth-attempt limiter (30/60s) and request limiter (1000/60s) trip
     mid-suite and unrelated tests receive 429s.
+
+    Also resets the circuit-breaker singleton: API tests deliberately drive
+    5xx responses through the real app, which trips the breaker open; without
+    a reset, later suites (e2e) get 503 "circuit breaker open" on every
+    request until the cooldown elapses.
     """
     if _api_middleware is not None:
         _api_middleware._rate_limiter.reset()
         _api_middleware._request_rate_limiter.reset()
+    if _circuit_breaker is not None:
+        _circuit_breaker.reset()
     yield
     if _api_middleware is not None:
         _api_middleware._rate_limiter.reset()
         _api_middleware._request_rate_limiter.reset()
+    if _circuit_breaker is not None:
+        _circuit_breaker.reset()
 
 
 def pytest_configure(config):
@@ -74,6 +88,25 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "plugins: marks tests for plugin modules")
     config.addinivalue_line("markers", "observability: marks tests for observability modules")
     config.addinivalue_line("markers", "fuzz: marks fuzz tests")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip @pytest.mark.gpu tests when CUDA is unavailable.
+
+    The marker was registered but nothing acted on it -- it was a label, not a
+    gate. Every GitHub runner has CPU-only torch, so GPU tests hardcoding
+    device="cuda" failed on all four matrix jobs: 3 in test_defrag_integration,
+    4 in test_backends, plus the CUDA path in the defrag stress suite. A test
+    that needs hardware the machine does not have should skip, not fail; a red
+    there hides the real failures beside it.
+    """
+    if torch is not None and torch.cuda.is_available():
+        return
+    skip = pytest.mark.skip(reason="requires CUDA; no GPU available on this runner")
+    for item in items:
+        if "gpu" in item.keywords:
+            item.add_marker(skip)
+
 
 import pytest
 
@@ -147,11 +180,14 @@ def mock_coordinator(mock_tokenizer, monkeypatch):
         coord.model_info = {"num_layers": 12, "hidden_size": 768, "num_attention_heads": 12}
         coord.total_layers = 12
 
-        # Mock local partitioner
-        coord.local_partitioner = MagicMock()
+        # Mock local partitioner. Coordinator.local_partitioner is a
+        # read-only property delegating to the inference engine, so set it
+        # on the engine (the property's backing store).
+        mock_partitioner = MagicMock()
         mock_model = MagicMock()
         mock_model.parameters.side_effect = lambda: iter([torch.randn(10, 10)])
-        coord.local_partitioner.full_model = mock_model
+        mock_partitioner.full_model = mock_model
+        coord._inference_engine.local_partitioner = mock_partitioner
 
         return coord
     finally:
@@ -179,10 +215,11 @@ def mock_coordinator_with_scheduler(mock_tokenizer, monkeypatch):
         coord.model_info = {"num_layers": 12, "hidden_size": 768, "num_attention_heads": 12}
         coord.total_layers = 12
 
-        coord.local_partitioner = MagicMock()
+        mock_partitioner = MagicMock()
         mock_model = MagicMock()
         mock_model.parameters.side_effect = lambda: iter([torch.randn(10, 10)])
-        coord.local_partitioner.full_model = mock_model
+        mock_partitioner.full_model = mock_model
+        coord._inference_engine.local_partitioner = mock_partitioner
 
         return coord
     finally:
@@ -498,10 +535,11 @@ def coordinator_with_speculative(mock_tokenizer):
         coord.tokenizer = mock_tokenizer
         coord.num_assistant_tokens = 3
 
-        coord.local_partitioner = MagicMock()
+        mock_partitioner = MagicMock()
         mock_model = MagicMock()
         mock_model.parameters.side_effect = lambda: iter([torch.randn(10, 10)])
-        coord.local_partitioner.full_model = mock_model
+        mock_partitioner.full_model = mock_model
+        coord._inference_engine.local_partitioner = mock_partitioner
 
         # Mock draft model
         coord.draft_model = MagicMock()

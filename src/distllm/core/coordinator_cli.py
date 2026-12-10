@@ -110,7 +110,13 @@ def main():
                 result = coordinator.generate(prompt, max_new_tokens=128)
                 logger.info(f"Result: {result}")
         else:
-            coordinator.start()
+            # Serve in the foreground AND open the NodeService gRPC listener
+            # on the coordinator port.  A bare coordinator.start() returned
+            # immediately (the blocking wait was on an already-set event), so
+            # `cluster start`'s coordinator exited and the advertised gRPC
+            # port never accepted a worker.
+            from distllm.cli.coordinator_serve import serve_coordinator
+            raise SystemExit(serve_coordinator(coordinator))
     else:
         if args.nodes:
             for i, node_str in enumerate(args.nodes):
@@ -123,7 +129,8 @@ def main():
                     end_layer=int(parts[3]),
                     total_layers=args.total_layers,
                 )
-        coordinator.start()
+        from distllm.cli.coordinator_serve import serve_coordinator
+        raise SystemExit(serve_coordinator(coordinator))
 
 
 if __name__ == "__main__":

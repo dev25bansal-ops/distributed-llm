@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 
-
 # Allowed base directories for adapter storage (can be extended via config)
 ALLOWED_ADAPTER_BASES = [
     Path("/app/adapters"),
@@ -31,8 +30,12 @@ def validate_adapter_path(raw_path: str) -> Path:
     if not raw_path or not raw_path.strip():
         raise ValueError("Adapter path cannot be empty")
 
-    # Check for traversal in the raw input before any resolution
-    if ".." in Path(raw_path).parts:
+    # Check for traversal in the raw input before any resolution.
+    # Path.parts is OS-separator aware: on POSIX a Windows-style "..\\windows"
+    # is one literal filename, not a parent hop, so a backslash check must
+    # run explicitly or the validator is OS-dependent (measured remotely:
+    # rejected on Windows, accepted as a plain name on Linux).
+    if ".." in Path(raw_path).parts or ".." in raw_path.replace("\\", "/").split("/"):
         raise ValueError("Adapter path cannot contain parent directory traversal (..)")
 
     # Resolve symlinks and relative paths to get the real filesystem path

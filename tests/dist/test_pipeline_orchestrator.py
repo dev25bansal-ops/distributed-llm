@@ -46,11 +46,16 @@ def _sync_echo(
     host: str = "",
     port: int = 0,
     hidden_states: torch.Tensor | None = None,
+    input_ids: torch.Tensor | None = None,
     **kwargs: object,
 ) -> torch.Tensor:
-    """Return a clone of the input (sync gRPC mock helper)."""
-    if hidden_states is not None:
-        return hidden_states.clone()
+    """Return a clone of the input (sync gRPC mock helper).
+
+    The entry hop carries ``input_ids``; later hops carry ``hidden_states``.
+    """
+    payload = hidden_states if hidden_states is not None else input_ids
+    if payload is not None:
+        return payload.clone()
     return torch.tensor([[0]])
 
 
@@ -58,11 +63,13 @@ async def _async_echo(
     host: str = "",
     port: int = 0,
     hidden_states: torch.Tensor | None = None,
+    input_ids: torch.Tensor | None = None,
     **kwargs: object,
 ) -> torch.Tensor:
     """Return a clone of the input (async gRPC mock helper)."""
-    if hidden_states is not None:
-        return hidden_states.clone()
+    payload = hidden_states if hidden_states is not None else input_ids
+    if payload is not None:
+        return payload.clone()
     return torch.tensor([[0]])
 
 
@@ -454,9 +461,15 @@ class TestSequentialPipeline:
         # check correct routing
         c0 = fwd.call_args_list[0][1]
         assert c0["host"] == "10.0.0.1"
+        # Entry hop: token IDs in `input_ids`, no hidden states.  Packing
+        # IDs into hidden_states made the entry worker skip embedding and
+        # crash in layer 0 ("576 must match 4").
+        assert c0["input_ids"] is sample_tensor
+        assert c0["hidden_states"] is None
         c1 = fwd.call_args_list[1][1]
         assert c1["host"] == "10.0.0.2"
         assert c1["hidden_states"] is mid
+        assert c1["input_ids"] is None
         torch.testing.assert_close(result, final)
 
     def test_success_resource_mgr_called(
@@ -486,11 +499,30 @@ class TestSequentialPipeline:
         with patch(
             "distllm.dist.node_client.forward_request", side_effect=_sync_echo
         ) as fwd:
+            # node-0 owns the embedding layer.  With it unhealthy the
+            # pipeline has no entry stage: token IDs cannot be embedded by
+            # node-1 (layers 16-31), so serving fails fast with a named
+            # cause instead of dispatching an RPC that crashes in layer 0.
+            with pytest.raises(RuntimeError, match="entry node.*not serving"):
+                orch.run_pipeline(
+                    sample_tensor, {"node-0": None, "node-1": None}, "r1"
+                )
+        assert fwd.call_count == 0, "no hop may be dispatched without an entry stage"
+
+    def test_skips_unhealthy_tail_node(
+        self, orch: PipelineOrchestrator, sample_tensor: torch.Tensor
+    ) -> None:
+        """The health filter still skips a non-entry unhealthy node."""
+        register_two_nodes(orch)
+        orch.mark_node_unhealthy("node-1")
+        with patch(
+            "distllm.dist.node_client.forward_request", side_effect=_sync_echo
+        ) as fwd:
             result = orch.run_pipeline(
                 sample_tensor, {"node-0": None, "node-1": None}, "r1"
             )
         assert fwd.call_count == 1
-        assert fwd.call_args[1]["host"] == "10.0.0.2"
+        assert fwd.call_args[1]["host"] == "10.0.0.1"
         assert result is not None
 
     def test_updates_latency(
@@ -511,6 +543,81 @@ class TestSequentialPipeline:
             result = orch.run_pipeline(inp, {"only": None}, "r1")
         assert fwd.call_count == 1
         torch.testing.assert_close(result, inp)
+
+
+class TestRedundancyWiring:
+    """The ``redundancy`` constructor knob must reach a code path.
+
+    Regression: coordinator wires config.redundancy into
+    PipelineOrchestrator._redundancy, but nothing read it, so redundancy=2
+    behaved identically to redundancy=1 (every stage ran exactly once).
+    """
+
+    def test_redundancy_one_runs_each_node_once(self) -> None:
+        orch = PipelineOrchestrator(redundancy=1)
+        orch.register_node(*NODE_0_ARGS)
+        orch.register_node(*NODE_1_ARGS)
+        with patch(
+            "distllm.dist.node_client.forward_request", side_effect=_sync_echo
+        ) as fwd:
+            orch.run_pipeline(
+                torch.tensor([[1, 2]], dtype=torch.long),
+                {"node-0": None, "node-1": None},
+                "r1",
+            )
+        assert fwd.call_count == 2
+
+    def test_redundancy_two_fans_out_same_range_replicas(self) -> None:
+        """Two replicas covering one range: both are asked, the layers are
+        applied once, and the output is not double-applied."""
+        orch = PipelineOrchestrator(redundancy=2)
+        orch.register_node("replica-a", "10.0.0.1", 50051, 0, 15)
+        orch.register_node("replica-b", "10.0.0.2", 50051, 0, 15)
+        hosts: list[str] = []
+
+        def forward(host: str, port: int, hidden_states, **_kw):
+            hosts.append(host)
+            return hidden_states + 1
+
+        with patch("distllm.dist.node_client.forward_request", side_effect=forward):
+            out = orch.run_pipeline(
+                torch.zeros((1, 4), dtype=torch.long),
+                {"replica-a": None, "replica-b": None},
+                "r1",
+            )
+        assert sorted(hosts) == ["10.0.0.1", "10.0.0.2"]
+        assert out[0, 0].item() == 1.0  # one pass, not two
+
+    def test_redundancy_two_failover_to_backup(self) -> None:
+        """A dead primary no longer fails the request while its redundant
+        peer is healthy."""
+        orch = PipelineOrchestrator(redundancy=2)
+        orch.register_node("primary", "10.0.0.1", 50051, 0, 15)
+        orch.register_node("backup", "10.0.0.2", 50051, 0, 15)
+
+        def forward(host: str, port: int, hidden_states, **_kw):
+            if host == "10.0.0.1":
+                raise ConnectionRefusedError("down")
+            return hidden_states + 1
+
+        with patch("distllm.dist.node_client.forward_request", side_effect=forward):
+            out = orch.run_pipeline(
+                torch.zeros((1, 4), dtype=torch.long),
+                {"primary": None, "backup": None},
+                "r1",
+            )
+        assert out[0, 0].item() == 1.0
+
+    def test_redundancy_stats_recorded(self) -> None:
+        orch = PipelineOrchestrator(redundancy=2)
+        orch.register_node("node-0", "10.0.0.1", 50051, 0, 15)
+        with patch(
+            "distllm.dist.node_client.forward_request", side_effect=_sync_echo
+        ):
+            orch.run_pipeline(torch.tensor([[1, 2]]), {"node-0": None}, "r1")
+        assert orch.stats()["pipeline_runs"] == 1
+        assert orch.stats()["errors"] == 0
+        assert orch.stats()["total_latency_ms"] > 0.0
 
 
 class TestMicrobatchedPipeline:

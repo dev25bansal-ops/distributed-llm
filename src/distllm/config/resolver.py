@@ -2,7 +2,7 @@
 
 Loads ``DistLLMSettings`` with full precedence:
 
-    CLI overrides > env vars (``DISTLLM__*``) > YAML > defaults
+    CLI overrides > env vars (``DISTLLM_*``) > YAML > defaults
 
 All three entry points (coordinator, API server, worker) use this resolver
 instead of duplicating config logic.
@@ -40,6 +40,9 @@ class ConfigResolver:
 
     COMMON_CONFIG_CANDIDATES = [
         "config.yaml",
+        # `distllm onboard` writes here and tells the user to edit it, so the
+        # resolver must look here or the wizard's deliverable is inert.
+        "~/.distllm/config.yaml",
         "~/.config/distllm/config.yaml",
         "/etc/distllm/config.yaml",
     ]
@@ -99,6 +102,8 @@ class ConfigResolver:
         {"name": "--cluster-key", "type": str, "default": None},
         {"name": "--model-cache-dir", "type": str, "default": None},
         {"name": "--max-workers", "type": int, "default": 4},
+        {"name": "--vram-gb", "type": float, "default": None,
+         "help": "Cap this worker's GPU memory in GB (lets multiple workers share one GPU)"},
         {"name": "--weight-source", "type": str, "default": None, "help": "host:port for P2P weight pull"},
         {"name": "--privacy-split", "action": "store_true"},
         {"name": "--privacy-prefix-layers", "type": int, "default": 0},
@@ -136,7 +141,7 @@ class ConfigResolver:
         self._cli_overrides = cli_overrides or {}
 
     @classmethod
-    def from_cli(cls, entry_point: str, argv: list[str] | None = None) -> "ConfigResolver":
+    def from_cli(cls, entry_point: str, argv: list[str] | None = None) -> ConfigResolver:
         """Parse CLI args for *entry_point* and return a resolver.
 
         Args:

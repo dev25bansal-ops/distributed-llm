@@ -1,7 +1,7 @@
 """``distllm-cli doctor`` — environment health check.
 
-Companion to the richer ``distllm doctor`` (which focuses on a running
-cluster); ``distllm-cli doctor`` focuses on **the local environment**
+Companion to the richer ``distllm system doctor`` (which focuses on a
+running cluster); ``distllm-cli doctor`` focuses on **the local environment**
 that the CLI itself runs in. Run it before any first install, before
 opening an issue, or after upgrading torch / transformers.
 
@@ -35,12 +35,22 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Optional
 
 from rich.console import Console
 from rich.table import Table
 
+from distllm.cli._doctor_probes import (
+    free_disk_gb,
+    installed_version,
+    max_free_gpu_memory_gb,
+    port_is_listening,
+    torch_cuda_available,
+    try_import_torch,
+    version_at_least,
+)
 
 # Minimum supported versions (kept in sync with pyproject.toml)
 MIN_PYTHON = (3, 10)
@@ -76,21 +86,17 @@ def _check_python() -> CheckResult:
 
 
 def _check_pytorch() -> CheckResult:
-    try:
-        import torch  # noqa: F401
-    except ImportError:
+    torch = try_import_torch()
+    if torch is None:
         return CheckResult("PyTorch", "warn", "not installed (pip install 'distllm[cuda]')")
-    import torch
-
     return CheckResult("PyTorch", "ok", torch.__version__)
 
 
 def _check_cuda() -> CheckResult:
-    try:
-        import torch
-    except ImportError:
+    torch = try_import_torch()
+    if torch is None:
         return CheckResult("CUDA", "warn", "skipped — PyTorch not installed")
-    if not torch.cuda.is_available():
+    if not torch_cuda_available(torch):
         return CheckResult(
             "CUDA",
             "warn",
@@ -100,42 +106,40 @@ def _check_cuda() -> CheckResult:
     return CheckResult("CUDA", "ok", f"available — {n} device(s)")
 
 
+def _installed_version(pkg: str) -> str | None:
+    """Compatibility wrapper around the shared distribution-metadata probe."""
+    return installed_version(pkg)
+
+
 def _check_bitsandbytes() -> CheckResult:
-    try:
-        import bitsandbytes  # noqa: F401
-    except ImportError:
+    installed = _installed_version("bitsandbytes")
+    if installed is None:
         return CheckResult(
             "bitsandbytes",
             "warn",
             "not installed (pip install 'distllm[gpu]' for 4-bit / 8-bit quant)",
         )
-    import bitsandbytes
-
-    return CheckResult("bitsandbytes", "ok", bitsandbytes.__version__)
+    return CheckResult("bitsandbytes", "ok", installed)
 
 
 def _check_transformers() -> CheckResult:
-    try:
-        import transformers  # noqa: F401
-    except ImportError:
+    installed = _installed_version("transformers")
+    if installed is None:
         return CheckResult(
             "transformers",
             "fail",
             "not installed (pip install 'distllm[cuda]' or 'distllm[gpu]')",
         )
-    import transformers
-    from packaging.version import InvalidVersion, Version
-
-    try:
-        if Version(transformers.__version__) >= Version(MIN_TRANSFORMERS):
-            return CheckResult("transformers", "ok", transformers.__version__)
+    at_least = version_at_least(installed, MIN_TRANSFORMERS)
+    if at_least is True:
+        return CheckResult("transformers", "ok", installed)
+    if at_least is False:
         return CheckResult(
             "transformers",
             "warn",
-            f"{transformers.__version__} (recommend ≥ {MIN_TRANSFORMERS})",
+            f"{installed} (recommend ≥ {MIN_TRANSFORMERS})",
         )
-    except InvalidVersion:
-        return CheckResult("transformers", "warn", transformers.__version__)
+    return CheckResult("transformers", "warn", installed)
 
 
 def _check_hf_reachable() -> CheckResult:
@@ -158,15 +162,7 @@ def _check_hf_reachable() -> CheckResult:
 
 
 def _check_ports(ports: tuple[int, ...] = DEFAULT_PORTS) -> CheckResult:
-    busy: list[int] = []
-    for port in ports:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(0.5)
-        try:
-            if s.connect_ex(("127.0.0.1", port)) == 0:
-                busy.append(port)
-        finally:
-            s.close()
+    busy = [port for port in ports if port_is_listening(port, timeout=0.5)]
     if not busy:
         return CheckResult("Ports free", "ok", ", ".join(map(str, ports)) or "(none)")
     return CheckResult(
@@ -177,8 +173,7 @@ def _check_ports(ports: tuple[int, ...] = DEFAULT_PORTS) -> CheckResult:
 
 
 def _check_disk() -> CheckResult:
-    usage = shutil.disk_usage(".")
-    free_gb = usage.free / 1e9
+    free_gb = free_disk_gb(".")
     if free_gb >= MIN_DISK_GB:
         return CheckResult("Disk space", "ok", f"{free_gb:.1f} GB free")
     return CheckResult(
@@ -189,16 +184,12 @@ def _check_disk() -> CheckResult:
 
 
 def _check_gpu_mem() -> CheckResult:
-    try:
-        import torch
-    except ImportError:
+    torch = try_import_torch()
+    if torch is None:
         return CheckResult("GPU memory", "warn", "skipped — PyTorch not installed")
-    if not torch.cuda.is_available():
+    if not torch_cuda_available(torch):
         return CheckResult("GPU memory", "warn", "skipped — no CUDA")
-    free_gb = 0.0
-    for i in range(torch.cuda.device_count()):
-        free, _total = torch.cuda.mem_get_info(i)
-        free_gb = max(free_gb, free / 1e9)
+    free_gb = max_free_gpu_memory_gb(torch)
     if free_gb >= MIN_GPU_MEM_GB:
         return CheckResult("GPU memory", "ok", f"{free_gb:.1f} GB free")
     return CheckResult(
@@ -276,6 +267,7 @@ def _pip_install(pkg: str) -> tuple[bool, str]:
     except subprocess.TimeoutExpired:
         return False, "pip install timed out (300s)"
     except Exception as e:
+        # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
         return False, f"pip install error: {e}"
 
 
@@ -299,6 +291,7 @@ def _clean_hf_cache() -> tuple[bool, str]:
         shutil.rmtree(path, ignore_errors=True)
         return True, f"freed {total / 1e9:.1f} GB by cleaning {path}"
     except Exception as e:
+        # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
         return False, f"clean error: {e}"
 
 
@@ -353,7 +346,7 @@ def attempt_fixes(results: list[CheckResult], console: Console) -> list[CheckRes
 # ── CLI entry point ────────────────────────────────────────────────────────
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="distllm-cli doctor",
         description="Check the local environment for DistLLM.",
@@ -368,8 +361,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    console = Console()
-    results = [fn() for _name, fn in CHECKS]
+    from distllm.cli.http_client import make_console
+
+    console = make_console()
+    # Announce each check on stderr before it runs, so a slow check (CUDA
+    # init, a busy machine) can never leave the user staring at silence
+    # for the whole run. stdout stays reserved for the table / JSON.
+    from rich.console import Console as _RichConsole
+    progress = _RichConsole(stderr=True)
+    results: list[CheckResult] = []
+    for i, (_name, fn) in enumerate(CHECKS, 1):
+        progress.print(f"[dim]({i}/{len(CHECKS)}) {_name}...[/dim]")
+        results.append(fn())
 
     if args.fix:
         results = attempt_fixes(results, console)

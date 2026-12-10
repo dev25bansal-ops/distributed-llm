@@ -138,14 +138,22 @@ def test_03_otel_logging_handler_attaches_when_sdk_present():
     """
     # The SDK itself must be present to reach the handler-attach branch.
     try:
-        otel_logging._import_sdk_logs()
+        sdk = otel_logging._import_sdk_logs()
         sdk_present = True
     except Exception:
         sdk_present = False
     if not sdk_present:
         pytest.skip("opentelemetry-sdk not installed; cannot exercise handler path")
 
-    from opentelemetry.sdk._logs import LoggingHandler as SDKLoggingHandler
+    # SDK 1.46+ removed the SDK-side LoggingHandler class; without it the
+    # handler-attach path cannot be exercised on this host. Skip honestly
+    # rather than importing a name that no longer exists.
+    SDKLoggingHandler = sdk.get("LoggingHandler")
+    if SDKLoggingHandler is None:
+        pytest.skip(
+            "installed OTel SDK has no LoggingHandler class (removed in "
+            "1.46); handler-attach path not exerciseable here"
+        )
 
     constructed: dict[str, Any] = {}
 

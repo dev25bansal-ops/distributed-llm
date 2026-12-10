@@ -30,9 +30,13 @@ from __future__ import annotations
 import math
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-import torch
+from distllm._optional_deps import optional_import
+from distllm.core.federated_incentives import CreditLedger
+
+torch = optional_import("torch")
 from loguru import logger
 
 
@@ -57,6 +61,7 @@ def _load_rdp_accounting() -> Any | None:
 
         return RDPAccounting()
     except Exception:
+        # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
         pass
     try:
         import importlib.util
@@ -76,6 +81,7 @@ def _load_rdp_accounting() -> Any | None:
         cls = getattr(mod, "RDPAccounting", None)
         return cls() if cls is not None else None
     except Exception:
+        # CQ-08: intentional fail-open: return None on failure; callers treat None as 'unavailable'.
         return None
 
 
@@ -135,8 +141,11 @@ class FederatedFineTuner:
         algorithm: str = "fedavg",
         fedprox_mu: float = 0.0,
         global_model_params: list[torch.Tensor] | None = None,
+        credit_ledger: CreditLedger | None = None,
     ):
         self._node_id = node_id
+        # Federated incentive ledger (M14): credited per successful round.
+        self._ledger = credit_ledger if credit_ledger is not None else CreditLedger()
         self._lora_adapter = lora_adapter
         self._apply_gradients = apply_gradients
         self._broadcast = gossip_broadcast
@@ -418,6 +427,7 @@ class FederatedFineTuner:
                             f"round {msg_round} != current round {self._round}"
                         )
             except Exception:
+                # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
                 pass
 
         # Step 4: Average gradients
@@ -429,6 +439,14 @@ class FederatedFineTuner:
 
         self._stats["rounds_completed"] = self._round
 
+        # M14: credit this node for a completed round (weight = local steps).
+        if self._ledger is not None:
+            self._ledger.record_contribution(
+                f"round-{self._round}", self._node_id,
+                weight_metric=float(self._local_steps),
+            )
+            self._ledger.apply_reputation(self._node_id, success=True)
+
         elapsed = time.time() - round_start
         return {
             "round": self._round,
@@ -437,6 +455,11 @@ class FederatedFineTuner:
             "gradients_received": len(self._received_grads),
             "elapsed_s": round(elapsed, 2),
         }
+
+    def mark_round_failure(self, node_id: str) -> None:
+        """Record a failed/abandoned round for *node_id* (M14 reputation)."""
+        if self._ledger is not None:
+            self._ledger.apply_reputation(node_id, success=False)
 
     def _average_gradients(self, local_grads: list[torch.Tensor]) -> list[torch.Tensor]:
         """Average local gradients with all received peer gradients.
