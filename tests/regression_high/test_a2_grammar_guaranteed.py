@@ -50,9 +50,12 @@ def test_outlines_availability_flag_is_bool():
 
 
 def test_module_imports_without_outlines(monkeypatch):
-    # The module must not hard-depend on outlines at import time.
-    # (outlines IS installed here, but the flag is the contract.)
-    assert gc.OUTLINES_AVAILABLE is True
+    # The module must not hard-depend on outlines at import time: importing it
+    # (done at module level above) and reading the flag must succeed whether
+    # or not the optional dependency is installed. The flag value itself is
+    # environment-dependent — asserting True here failed on every machine
+    # without outlines, which is exactly the environment this test is about.
+    assert isinstance(gc.OUTLINES_AVAILABLE, bool)
 
 
 # ── 2. FORMAL GUARANTEE (model-free) — only when outlines present ────────

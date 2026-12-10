@@ -318,13 +318,31 @@ class PluginSystem:
     def dispatch_on_request(
         self, context: dict[str, Any],
     ) -> dict[str, Any]:
-        """Dispatch ``on_request`` hook, allowing plugins to modify context."""
+        """Dispatch ``on_request`` hook, allowing plugins to modify context.
+
+        When the system was constructed with an ``isolation_config``, each
+        hook runs through :func:`distllm.core.plugin_sandbox.run_isolated`
+        under that config — stamped with the plugin's real identity — so
+        configured isolation is actually enforced at dispatch time rather
+        than only available to callers who wrap hooks themselves. Without
+        a config (the default) dispatch is a direct passthrough, unchanged.
+        """
         result = context.copy()
+        isolation_config = self._config.get("isolation_config")
         for inst in self._started_plugins():
             if inst.instance is None:
                 continue
+            plugin_name = getattr(inst.metadata, "name", None) or type(inst.instance).__name__
             try:
-                modified = inst.instance.on_request(result)
+                if isolation_config is not None:
+                    from dataclasses import replace as _dc_replace
+
+                    from distllm.core.plugin_sandbox import run_isolated
+
+                    cfg = _dc_replace(isolation_config, plugin_name=plugin_name)
+                    modified = run_isolated(inst.instance.on_request, result, config=cfg)
+                else:
+                    modified = inst.instance.on_request(result)
                 if modified is not None:
                     result.update(modified)
             except Exception as e:

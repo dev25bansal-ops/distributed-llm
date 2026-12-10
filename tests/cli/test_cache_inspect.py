@@ -210,12 +210,20 @@ class TestCacheCliCommand:
         assert data["entry"] is None
 
     def test_cache_inspect_accepts_host_port_options(self):
-        result = runner.invoke(
-            app, ["cache", "inspect", "--help"],
-        )
-        assert result.exit_code == 0
-        assert "--host" in result.output
-        assert "--port" in result.output
+        # Inspected from the command parameters, not --help output: Rich
+        # wraps long option declarations at narrow terminal widths (CI
+        # runners), which breaks substring checks on rendered help.
+        from typer.main import get_command
+
+        cmd = get_command(app).commands["cache"].commands["inspect"]
+        flags = {
+            opt
+            for param in cmd.params
+            for opt in param.opts
+            if opt.startswith("--")
+        }
+        assert "--host" in flags
+        assert "--port" in flags
 
 
 class TestServerFirstLookup:

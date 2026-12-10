@@ -91,20 +91,39 @@ class TestF07VerboseEnvSurvives:
         assert os.environ.get("DISTLLM_CLI_VERBOSE") == "1"
 
 
+def _option_flags(*path: str) -> set[str]:
+    """Long flags registered on a command in the Typer tree.
+
+    Inspected from the command's parameters rather than scraped from
+    ``--help`` output: Rich's help formatter wraps long option declarations
+    across lines at narrow terminal widths (CI runners), which breaks
+    substring assertions without the flag being missing.
+    """
+    from typer.main import get_command
+
+    cmd = get_command(app)
+    for part in path:
+        cmd = cmd.commands[part]
+    return {
+        opt
+        for param in cmd.params
+        for opt in param.opts
+        if opt.startswith("--")
+    }
+
+
 class TestF08DoctorOptionsAccepted:
     def test_doctor_declares_its_options(self):
-        result = runner.invoke(app, ["system", "doctor", "--help"])
-        assert result.exit_code == 0
+        flags = _option_flags("system", "doctor")
         for flag in ("--verbose", "--gpu", "--network", "--model", "--json", "--terse"):
-            assert flag in result.output, f"{flag} missing from system doctor"
+            assert flag in flags, f"{flag} missing from system doctor"
 
 
 class TestF09AutopsyFlags:
     def test_documented_flags_are_surfaced(self):
-        result = runner.invoke(app, ["cluster", "autopsy", "--help"])
-        assert result.exit_code == 0
-        assert "--quick" in result.output
-        assert "--nodes" in result.output
+        flags = _option_flags("cluster", "autopsy")
+        assert "--quick" in flags
+        assert "--nodes" in flags
 
     def test_since_accepts_duration_strings(self):
         from distllm.cli.autopsy import _parse_duration
@@ -114,9 +133,8 @@ class TestF09AutopsyFlags:
         assert _parse_duration("2d") == 2880
 
     def test_since_is_a_string_option(self):
-        result = runner.invoke(app, ["cluster", "autopsy", "--help"])
         # The option must accept "1h", not only an int.
-        assert "--since" in result.output
+        assert "--since" in _option_flags("cluster", "autopsy")
 
 
 class TestF10GuidancePointsAtRealCommands:

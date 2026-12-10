@@ -194,9 +194,19 @@ class TestF03ClusterJoinApiPort:
     """cluster join must be able to target a non-default REST port."""
 
     def test_join_exposes_api_port_flag(self):
-        result = runner.invoke(app, ["cluster", "join", "--help"])
-        assert result.exit_code == 0
-        assert "--api-port" in result.output
+        # Inspected from the command parameters, not --help output: Rich
+        # wraps long option declarations at narrow terminal widths (CI
+        # runners), which breaks substring checks on rendered help.
+        from typer.main import get_command
+
+        cmd = get_command(app).commands["cluster"].commands["join"]
+        flags = {
+            opt
+            for param in cmd.params
+            for opt in param.opts
+            if opt.startswith("--")
+        }
+        assert "--api-port" in flags
 
     def test_cluster_join_accepts_api_port(self):
         from distllm.cli.cluster import _cluster_join

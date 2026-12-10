@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev,testing,cli]"
+      - run: pip install -e ".[dev,testing,cli,observability]"
       # Whole-tree pytest collection imports tests/sdk/test_stream_parity_f036.py,
       # which needs distllm_sdk from the separate sdk/ package.
       - run: pip install -e sdk/
@@ -62,7 +62,16 @@ jobs:
           for g in $(ls -d tests/*/ | sort); do
             [ -d "$g" ] || continue
             echo "=== $g ==="
-            run_chunk "$g"
+            if [ "$g" = "tests/regression_high/" ]; then
+              # 70 files / ~520 tests in one coverage-traced process OOM-kills
+              # the 7 GB runner (release run 48528625328, CI leg alike). Split
+              # it so no single process holds the whole directory.
+              for f in tests/regression_high/test_*.py; do
+                run_chunk "$f"
+              done
+            else
+              run_chunk "$g"
+            fi
           done
           run_chunk tests/*.py
           coverage xml || true

@@ -484,6 +484,10 @@ class TestMetricsExporterLabels:
         return coord
 
     def _real_exporter(self):
+        pytest.importorskip(
+            "prometheus_client",
+            reason="prometheus_client not installed (observability extra)",
+        )
         from distllm.observability.exporter import DistLLMPrometheusExporter
 
         return DistLLMPrometheusExporter()
