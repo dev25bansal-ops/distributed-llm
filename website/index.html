@@ -84,7 +84,7 @@ img{max-width:100%;height:auto;display:block}
 /* ── Masthead: wordmark, a few links, one action ─────────────────── */
 .hero{background:var(--ink)}
 .hero__top{display:flex;align-items:center;gap:28px;padding:22px 0}
-.hero__logo{font-size:1.1875rem;font-weight:600;letter-spacing:-.01em;margin-right:auto}
+.hero__logo{display:inline-flex;align-items:center;min-height:44px;font-size:1.1875rem;font-weight:600;letter-spacing:-.01em;margin-right:auto}
 /* Links sit between the wordmark and the one action. The markup puts the
    action span and the mobile toggle before the nav, so pull the nav back into
    the middle and push the actions to the end. */
@@ -390,9 +390,10 @@ table.vs .no{color:var(--dim)}
 @media(max-width:760px){.footer__inner{grid-template-columns:1fr 1fr}}
 .footer__inner b{display:block;color:var(--text);font-size:var(--step-small);font-weight:600;margin-bottom:10px}
 .footer__inner ul{list-style:none}
-.footer__inner a{display:block;padding:4px 0;color:var(--dim)}
+.footer__inner a{display:block;padding:10px 0;color:var(--dim)}
 .footer__inner a:hover{color:var(--text)}
 .footer__legal{margin-top:36px;padding-top:20px;border-top:1px solid var(--rule);color:var(--dim);font-size:12px}
+.footer__legal a{display:inline-block;padding:16px 8px}
 
 /* Motion: one reveal, respecting reduced motion */
 @media(prefers-reduced-motion:no-preference){
@@ -462,7 +463,7 @@ table.vs .no{color:var(--dim)}
           <span class="assign__poolhead" id="assignPoolHead">VRAM on each device</span>
           <div class="assign__pool" id="assignPool" role="group" aria-labelledby="assignPoolHead"></div>
         </div>
-        <div class="assign__verdict" id="assignVerdict"></div>
+        <div class="assign__verdict" id="assignVerdict" role="status"></div>
         <div class="assign__bar" id="assignBar" role="img" aria-label="Automatic layer split"></div>
         <div class="assign__devices" id="assignDevices"></div>
         <p class="assign__note" id="assignNote"></p>
@@ -678,21 +679,22 @@ table.vs .no{color:var(--dim)}
 <section class="wrap howto" id="how">
   <h2 class="section__title reveal">How device pooling works</h2>
   <p class="section__lead reveal">Automatic pipeline parallelism distributes model layers across your devices with zero configuration.</p>
-  <div class="steps reveal">
-    <div class="step"><div><h3>Discover</h3><p>DistLLM finds every GPU on your network and measures free VRAM and bandwidth.</p></div></div>
-    <div class="step"><div><h3>Partition</h3><p>Layers are split across devices so the whole model fits the total VRAM you already own.</p></div></div>
-    <div class="step"><div><h3>Infer</h3><p>Activations flow pipeline-style between workers, served through an OpenAI-compatible API.</p></div></div>
-  </div>
+  <ol class="steps reveal">
+    <li class="step"><div><h3>Discover</h3><p>DistLLM finds every GPU on your network and measures free VRAM and bandwidth.</p></div></li>
+    <li class="step"><div><h3>Partition</h3><p>Layers are split across devices so the whole model fits the total VRAM you already own.</p></div></li>
+    <li class="step"><div><h3>Infer</h3><p>Activations flow pipeline-style between workers, served through an OpenAI-compatible API.</p></div></li>
+  </ol>
 
   <div class="reveal" style="margin-top:clamp(36px,5vw,56px)">
     <div class="tabs" role="tablist" aria-label="Install method">
-      <button type="button" role="tab" aria-selected="true" data-tab="pip" id="tab-pip" aria-controls="installCmd">pip</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="docker" id="tab-docker" aria-controls="installCmd">Docker</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="brew" id="tab-brew" aria-controls="installCmd">Homebrew</button>
+      <button type="button" role="tab" aria-selected="true" data-tab="pip" id="tab-pip" tabindex="0" aria-controls="installCmd">pip</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="docker" id="tab-docker" tabindex="-1" aria-controls="installCmd">Docker</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="brew" id="tab-brew" tabindex="-1" aria-controls="installCmd">Homebrew</button>
     </div>
     <div class="install-row">
-      <code id="installCmd" role="tabpanel" aria-labelledby="tab-pip" aria-live="polite">pip install distributed-llm &amp;&amp; distllm run llama-3-70b --pool --auto</code>
+      <code id="installCmd" role="tabpanel" tabindex="0" aria-labelledby="tab-pip">pip install distributed-llm &amp;&amp; distllm run llama-3-70b --pool --auto</code>
       <button type="button" id="copyBtn" class="btn btn--ghost" aria-label="Copy install command">Copy</button>
+      <span class="sr-only" id="copyStatus" role="status"></span>
     </div>
     <div class="terminal" aria-hidden="true" style="margin-top:14px">
       <div class="terminal__bar"><i></i><i></i><i></i></div>
@@ -819,21 +821,29 @@ document.documentElement.classList.add('js');
     brew:"brew install distllm/distllm/distllm && distllm run llama-3-70b --pool --auto"
   };
   var code=document.getElementById('installCmd');
-  document.querySelectorAll('.tabs button[data-tab]').forEach(function(b){
-    function select(){
-      document.querySelectorAll('.tabs button[data-tab]').forEach(function(o){o.setAttribute('aria-selected','false');});
-      b.setAttribute('aria-selected','true');
-      if(code){ code.textContent=CMDS[b.getAttribute('data-tab')]||CMDS.pip; code.setAttribute('aria-labelledby',b.id); }
-    }
-    b.addEventListener('click',select);
-    // Arrow keys move between tabs (WAI-ARIA tab pattern).
+  var tabBtns=Array.prototype.slice.call(document.querySelectorAll('.tabs button[data-tab]'));
+  function selectTab(btn){
+    tabBtns.forEach(function(o){
+      var on = o===btn;
+      o.setAttribute('aria-selected', on?'true':'false');
+      o.tabIndex = on?0:-1;
+    });
+    if(code){ code.textContent=CMDS[btn.getAttribute('data-tab')]||CMDS.pip; code.setAttribute('aria-labelledby',btn.id); }
+  }
+  tabBtns.forEach(function(b,idx){
+    b.addEventListener('click',function(){ selectTab(b); });
+    // Arrow keys move focus and selection together (WAI-ARIA tabs, automatic
+    // activation); Home/End jump to the ends. Roving tabindex: only the
+    // selected tab stays in the tab order.
     b.addEventListener('keydown',function(e){
-      if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft') return;
+      var i=tabBtns.indexOf(b), n=tabBtns.length, next=null;
+      if(e.key==='ArrowRight') next=tabBtns[(i+1)%n];
+      else if(e.key==='ArrowLeft') next=tabBtns[(i-1+n)%n];
+      else if(e.key==='Home') next=tabBtns[0];
+      else if(e.key==='End') next=tabBtns[n-1];
+      if(!next) return;
       e.preventDefault();
-      var tabs=Array.prototype.slice.call(document.querySelectorAll('.tabs button[data-tab]'));
-      var i=tabs.indexOf(b), n=tabs.length;
-      var next=tabs[(i+(e.key==='ArrowRight'?1:-1)+n)%n];
-      next.focus(); select.call(next);
+      selectTab(next); next.focus();
     });
   });
 
@@ -841,7 +851,7 @@ document.documentElement.classList.add('js');
   var copy=document.getElementById('copyBtn');
   if(copy){ copy.addEventListener('click',function(){
     var t=(code?code.textContent:'').trim();
-    function done(){ copy.textContent='Copied'; setTimeout(function(){copy.textContent='Copy';},1600); }
+    function done(){ copy.textContent='Copied'; var cs=document.getElementById('copyStatus'); if(cs) cs.textContent='Install command copied.'; setTimeout(function(){copy.textContent='Copy';},1600); }
     if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done,done); }
     else{ var ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta);
       ta.select(); try{document.execCommand('copy');}catch(e){} ta.remove(); done(); }
