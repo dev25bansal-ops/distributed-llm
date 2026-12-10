@@ -176,3 +176,20 @@ def test_plugin_dispatch_under_rlimit_isolation_runs():
     assert last_audit() is not None
     assert last_audit().plugin_name == "dummy-e4"
     assert last_audit().level == "rlimit"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="rlimits are POSIX-only")
+def test_run_isolated_restores_rlimits_after_return():
+    """run_isolated lowers RLIMIT_AS in-process; it must restore the previous
+    limits when func returns. Leaving the lowered cap in place poisons the
+    host process (coverage.py's save raised MemoryError in CI chunks whose
+    tests had all passed, because the cap outlived the plugin call)."""
+    import resource
+
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    result = run_isolated(
+        _dummy_plugin, 21,
+        config=IsolationConfig(level=IsolationLevel.RLIMIT, plugin_name="dummy-e4"),
+    )
+    assert result == 43
+    assert resource.getrlimit(resource.RLIMIT_AS) == before
