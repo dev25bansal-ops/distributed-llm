@@ -190,6 +190,16 @@ def _generate_grafana_datasources(loki_url: str, prometheus_url: str) -> dict:
     }
 
 
+def _safe_print(console: Console, *args, **kwargs) -> None:
+    """Print cosmetically: a console that cannot encode the glyphs (cp1252
+    Windows without ``main.py``'s ``_force_utf8_output()``) must degrade to
+    silence, never crash a command that already did its real work."""
+    try:
+        console.print(*args, **kwargs)
+    except Exception:
+        pass
+
+
 def run_observe(
     coordinator_url: str = "http://localhost:8000",
     metrics_port: int = 9090,
@@ -220,8 +230,8 @@ def run_observe(
     """
     if console is None:
         console = make_console()
-    console.print("\n[bold cyan]DistLLM Observability Stack[/bold cyan]")
-    console.print("=" * 50)
+    _safe_print(console, "\n[bold cyan]DistLLM Observability Stack[/bold cyan]")
+    _safe_print(console, "=" * 50)
 
     # 1. Start metrics endpoint.  Bind first — only claim success once the
     # socket is actually listening, otherwise the command used to print ✓
@@ -237,16 +247,21 @@ def run_observe(
             "Pick a different --metrics-port.[/red]"
         )
         return 1
-    console.print(f"\n[green]✓[/green] Metrics endpoint: http://localhost:{metrics_port}/metrics")
+    # Cosmetic prints after a successful bind must never tear the live
+    # server down (_safe_print): on a cp1252 console the ✓ glyph crashes
+    # Rich's legacy Windows renderer when this module is used without
+    # main.py's _force_utf8_output() having run (tests, library use), and
+    # that crash used to shut the just-bound endpoint down in the finally.
+    _safe_print(console, f"\n[green]✓[/green] Metrics endpoint: http://localhost:{metrics_port}/metrics")
 
     try:
         if metrics_only:
-            console.print("\n[dim]Metrics-only mode. Use --dashboard-port to enable Grafana.[/dim]")
-            console.print("\n[bold]Prometheus scrape config:[/bold]")
-            console.print("  scrape_configs:")
-            console.print("    - job_name: 'distllm'")
-            console.print("      static_configs:")
-            console.print(f"        - targets: ['localhost:{metrics_port}']")
+            _safe_print(console, "\n[dim]Metrics-only mode. Use --dashboard-port to enable Grafana.[/dim]")
+            _safe_print(console, "\n[bold]Prometheus scrape config:[/bold]")
+            _safe_print(console, "  scrape_configs:")
+            _safe_print(console, "    - job_name: 'distllm'")
+            _safe_print(console, "      static_configs:")
+            _safe_print(console, f"        - targets: ['localhost:{metrics_port}']")
         else:
             _provision_grafana(
                 console=console,
@@ -256,7 +271,7 @@ def run_observe(
                 prometheus_url=prometheus_url,
             )
 
-        console.print("\n[dim]Press Ctrl+C to stop the metrics server.[/dim]")
+        _safe_print(console, "\n[dim]Press Ctrl+C to stop the metrics server.[/dim]")
         _serve_until_stopped(stop_event)
     finally:
         # _start_metrics_server may return None (the port was busy, or a test
@@ -267,7 +282,7 @@ def run_observe(
             metrics_server.shutdown()
             metrics_server.server_close()
 
-    console.print("\n[yellow]Observability stack stopped.[/yellow]")
+    _safe_print(console, "\n[yellow]Observability stack stopped.[/yellow]")
     return 0
 
 
@@ -394,35 +409,60 @@ def _start_metrics_server(coordinator_url: str, port: int):
     return server
 
 
+# ── metrics collection cache ────────────────────────────────────────────────
+# A scrape must answer instantly even when the coordinator is unreachable:
+# the upstream probe costs seconds per address family on Windows, so the
+# handler serves the last probed metrics dict while it is younger than
+# the TTL. The uptime line is always rendered fresh (see _render_metrics),
+# so a cache hit still reports a current distllm_uptime_seconds.
+_METRICS_CACHE_TTL = 5.0
+_METRICS_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _render_metrics(metrics: dict, started_at: float | None) -> str:
+    """Render one metrics payload as Prometheus text exposition format."""
+    lines: list[str] = []
+    for key, value in metrics.items():
+        if isinstance(value, (int, float)):
+            metric_name = f"distllm_{key}"
+            lines.append(f"# TYPE {metric_name} gauge")
+            lines.append(f"{metric_name} {value}")
+    lines.append("# TYPE distllm_up gauge")
+    lines.append("distllm_up 1")
+    lines.append("# TYPE distllm_uptime_seconds gauge")
+    uptime = time.monotonic() - started_at if started_at is not None else 0.0
+    lines.append(f"distllm_uptime_seconds {uptime:.3f}")
+    return "\n".join(lines) + "\n"
+
+
 def _collect_metrics(coordinator_url: str, started_at: float | None = None) -> str:
     """Collect metrics from the coordinator and format as Prometheus text.
 
     ``started_at`` is a :func:`time.monotonic` timestamp marking when the
     metrics endpoint began serving; ``distllm_uptime_seconds`` is the time
     elapsed since then (not the wall clock).
+
+    Scrapes must never block on the upstream probe: httpx against a dead
+    coordinator costs a full connect timeout per address family (seconds
+    on Windows), which blows past typical scraper deadlines. Cache the
+    last body for a few seconds and refresh inline only when stale; the
+    very first scrape after a start may still pay one probe.
     """
     import httpx
 
-    lines = []
+    now = time.monotonic()
+    cache = _METRICS_CACHE.get(coordinator_url)
+    if cache is not None and now - cache[0] < _METRICS_CACHE_TTL:
+        return _render_metrics(cache[1], started_at)
 
+    metrics: dict = {}
     try:
         resp = httpx.get(f"{coordinator_url}/v1/pipeline/metrics", timeout=2.0)
         if resp.status_code == 200:
             metrics = resp.json()
-            for key, value in metrics.items():
-                if isinstance(value, (int, float)):
-                    metric_name = f"distllm_{key}"
-                    lines.append(f"# TYPE {metric_name} gauge")
-                    lines.append(f"{metric_name} {value}")
     except Exception:
-        # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
+        # best-effort: failure is non-fatal (coordinator may be down).
         pass
 
-    # Add default metrics
-    lines.append("# TYPE distllm_up gauge")
-    lines.append("distllm_up 1")
-    lines.append("# TYPE distllm_uptime_seconds gauge")
-    uptime = time.monotonic() - started_at if started_at is not None else 0.0
-    lines.append(f"distllm_uptime_seconds {uptime:.3f}")
-
-    return "\n".join(lines) + "\n"
+    _METRICS_CACHE[coordinator_url] = (now, metrics)
+    return _render_metrics(metrics, started_at)

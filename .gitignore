@@ -121,3 +121,22 @@ node_pb2_grpc.py
 *_pb2.py
 *_pb2_grpc.py
 .model_versions.json
+
+# agent scratch / fleet residue (audit runs, probes, interim outputs) — never commit
+.tmp-*
+.tmp2-*
+.tmp3-*
+tmp-*
+tmp_*
+.tmp-divisions/
+.tmp-helmbin/
+.tmp-fc/
+.tmp-cache-audit/
+.tmp-deck/
+.tmp-factcheck/
+.tmp-helm.zip
+.fc/
+.fc-tmp/
+tmp_horde/
+distllm-autopsy-*.zip
+sdk/js/*.tgz
