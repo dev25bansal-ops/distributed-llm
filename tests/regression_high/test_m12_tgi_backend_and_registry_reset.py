@@ -8,8 +8,8 @@ B5 — TGI backend never registered
     not selectable by name via the registry. Its adapter interface is safe to
     import: ``is_available()`` returns ``False`` when the optional
     ``text_generation`` client is missing, so registration could never crash.
-    The tests below pin the current behaviour and flag the open gap
-    (see TODO in ``test_tgi_not_in_builtin_registration``).
+    The tests below pin the registered behaviour (B5 landed: "tgi" is in
+    the builtin registry and selectable by name).
 
 B6 — BackendRegistry singleton blocked test isolation
     ``BackendRegistry`` was a hard module-level singleton, so any backend a
@@ -49,18 +49,15 @@ def test_tgi_backend_adapter_import_safe():
     assert isinstance(TGIBackendAdapter.priority_for("cuda"), int)
 
 
-def test_tgi_not_in_builtin_registration():
-    # TODO(M12-registration): TGIBackendAdapter is still NOT in
-    # ``src/distllm/backends/__init__.py::_BACKEND_MODULES``, so it is not
-    # selectable by name. If the intended B5 behaviour (named registration
-    # under "tgi") is wired up, revert this to:
-    #   assert "tgi" in {p.name for p in list_backends()}
-    #   assert issubclass(get_backend("tgi"), BackendAdapter)
-    names = {p.name for p in list_backends()}
-    assert "tgi" not in names
-    from distllm.backends import get_backend
+def test_tgi_in_builtin_registration():
+    # M12-registration is wired (B5 behaviour): TGIBackendAdapter is registered
+    # under "tgi" and selectable by name. This test previously pinned its
+    # *absence* while registration was still TODO.
+    from distllm.backends.registry import get_backend
 
-    assert get_backend("tgi") is None
+    names = {p.name for p in list_backends()}
+    assert "tgi" in names
+    assert issubclass(get_backend("tgi"), BackendAdapter)
 
 
 # ── B6: registry reset / isolation ──────────────────────────────────

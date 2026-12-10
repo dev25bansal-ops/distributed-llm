@@ -959,31 +959,29 @@ class TestConstrainedConstraint:
         assert constraint.is_complete()
 
     def test_get_logits_mask_timing(self, token_index, json_fsm):
-        """Constrained get_logits_mask should not be excessively slow."""
+        """Constrained get_logits_mask stays within an absolute budget.
+
+        The previous formulation raced the FSM call against a near-zero
+        ``torch.zeros`` baseline with a 100x ratio cap — under CI runner load
+        a single scheduler hiccup produced 254x/309x readings, so it measured
+        the machine, not the code. An absolute budget (generous enough for a
+        loaded runner, tight enough to catch a pathological regression) is
+        the honest form of this assertion.
+        """
         constraint = ConstrainedConstraint(json_fsm, token_index)
-        # Warm up both paths (first-call imports/lazy init must not count).
+        # Warm up (first-call imports/lazy init must not count).
         for _ in range(5):
-            _ = torch.zeros(256, dtype=torch.bool)
             _ = constraint.get_logits_mask(256)
 
-        def _timed(fn) -> float:
-            # Best of three: a single measurement on a loaded CI runner is
-            # scheduler noise (the ratio hit 254x once from one hiccup).
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                for _ in range(50):
-                    fn()
-                best = min(best, time.perf_counter() - start)
-            return best
+        start = time.perf_counter()
+        for _ in range(50):
+            _ = constraint.get_logits_mask(256)
+        elapsed = time.perf_counter() - start
 
-        baseline_elapsed = _timed(lambda: torch.zeros(256, dtype=torch.bool))
-        constrained_elapsed = _timed(lambda: constraint.get_logits_mask(256))
-
-        # Constrained should not be more than 100x slower than baseline
-        # (accounts for FSM traversal + token index lookups)
-        ratio = constrained_elapsed / max(baseline_elapsed, 1e-9)
-        assert ratio < 100, f"get_logits_mask {ratio:.1f}x slower than baseline"
+        # 50 calls must complete well within 1s even on a loaded runner
+        # (locally ~10ms); a regression to e.g. per-token Python loops over
+        # the full vocab would blow past this by orders of magnitude.
+        assert elapsed < 1.0, f"50x get_logits_mask took {elapsed:.3f}s (budget 1.0s)"
 
 
 # ===========================================================================
