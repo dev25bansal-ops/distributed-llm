@@ -51,6 +51,7 @@ EXCLUDE_PARTS = (
     "CHANGELOG.md",
     "TASKS.md",
     "TASKS-",
+    "CLI-ANALYSIS.md",
 )
 
 
