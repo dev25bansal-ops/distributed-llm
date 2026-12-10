@@ -773,7 +773,7 @@ class Cortex:
         2. Looks up a shared prefix from the prefix engine (if any model
            with the same tokenizer has a cached KV cache).
         3. Optionally schedules experts for MoE models.
-        4. Delegates to a response provider (or returns a stub response).
+        4. Delegates to the loaded model's real ``generate`` method.
 
         Args:
             model_name: The model name passed to :meth:`load` (e.g.

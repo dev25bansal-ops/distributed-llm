@@ -27,7 +27,6 @@ from pydantic import BaseModel, Field
 from ..api_state import g
 from ..auth_deps import require_coordinator
 from ..persistent_store import get_store
-from ..validation import validate_adapter_path
 
 router = APIRouter(
     prefix="/v1/fine_tuning",
@@ -147,9 +146,10 @@ def _worker_loop() -> None:
 def _process_job(job: dict) -> None:
     """Process a single fine-tuning job by delegating to the coordinator.
 
-    The actual training is a no-op stub until the coordinator exposes a
-    ``fine_tune()`` method.  The flow here models the expected integration:
-    validate files → start training → save adapter → mark complete.
+    The coordinator does not expose a ``fine_tune()`` method yet, so jobs
+    fail with a clear error instead of being reported as trained.  When
+    the coordinator gains a real training entry point, call it here and
+    only mark the job succeeded once the adapter actually exists.
     """
     job_id = job["id"]
     store = get_store()
@@ -166,44 +166,20 @@ def _process_job(job: dict) -> None:
         if coord is None:
             raise RuntimeError("Coordinator not available")
 
-        # Locate the training file on disk
+        # Training file must exist before we attempt anything.
         file_meta = store.get_file(job.get("training_file", ""))
         if file_meta is None:
             raise RuntimeError(f"Training file '{job.get('training_file')}' not found")
 
-        # Prepare adapter name
-        base_name = job.get("model", "model").replace("/", "-")
-        suffix = job.get("suffix", "") or f"ft-{job_id[:8]}"
-        adapter_name = job.get("adapter_prefix") or f"{base_name}-{suffix}"
+        _add_event(job_id, "info", "Preparing fine-tuning job")
 
-        _add_event(job_id, "info", f"Starting training for adapter '{adapter_name}'")
-
-        # TODO: Replace with actual coord.fine_tune() call once available.
-        # For now this is a stub that simulates training by sleeping briefly
-        # and then saving a placeholder adapter path.
-        time.sleep(0.5)  # simulate setup time
-
-        # Resolve a safe output path for the adapter weights
-        adapter_dir = f"./adapters/{adapter_name}"
-        try:
-            validated = validate_adapter_path(adapter_dir)
-            adapter_path = str(validated)
-        except ValueError:
-            adapter_path = f"./adapters/{adapter_name}"
-
-        result_files = []
-        fine_tuned_model = adapter_name
-
-        _add_event(job_id, "info", f"Training complete. Adapter saved to '{adapter_path}'")
-
-        store.update_fine_tuning_job(job_id, {
-            "status": "succeeded",
-            "finished_at": time.time(),
-            "fine_tuned_model": fine_tuned_model,
-            "result_files": result_files,
-            "adapter_path": adapter_path,
-        })
-        _add_event(job_id, "info", "Fine-tuning job completed successfully")
+        # No coordinator training entry point exists yet.  Fail honestly
+        # instead of simulating training and reporting a fabricated
+        # adapter as a successful fine-tune.
+        raise RuntimeError(
+            "fine-tuning is not available: the coordinator does not expose "
+            "a training entry point (fine_tune) yet"
+        )
 
     except Exception as e:
         logger.error(f"Fine-tuning job {job_id} failed: {e}")
