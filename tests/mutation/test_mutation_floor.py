@@ -150,6 +150,7 @@ def _run_ast_harness(module: dict) -> dict | None:
     }
 
 
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize("module", CRITICAL_MODULES, ids=lambda m: m["name"])
 def test_mutation_floor(module):
     """Assert the observed mutation score for a critical module meets FLOOR.
@@ -170,6 +171,7 @@ def test_mutation_floor(module):
                  "--floor", str(FLOOR), "--max-mutations", str(MAX_MUTATIONS),
                  "--json", "--quiet"],
                 cwd=str(PROJECT_ROOT), capture_output=True, text=True,
+                timeout=540,
             )
             for line in proc.stdout.splitlines():
                 if line.strip().startswith("{"):
