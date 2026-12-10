@@ -466,12 +466,6 @@ ignore_errors = true
 [tool.coverage.run]
 source = ["src"]
 omit = ["tests/*", "build/*", "proto/*", "benchmarks/*", "examples/*"]
-# The suite traces programs that spawn threads (metrics pollers, compression
-# workers, server threads). Without concurrency=thread, coverage.py's
-# collector mishandles non-main-thread arcs and can balloon until flush_data
-# raises MemoryError at save time in specific chunks (release runs
-# 48554623559 / 48565231187, after all tests in the chunk passed).
-concurrency = ["thread", "multiprocessing"]
 
 [tool.coverage.report]
 exclude_lines = [

@@ -346,25 +346,36 @@ class IsolationAudit:
         }
 
 
-def _apply_rlimits(cfg: IsolationConfig, audit: IsolationAudit) -> None:
+def _apply_rlimits(cfg: IsolationConfig, audit: IsolationAudit) -> dict[int, tuple[int, int]]:
     """Apply POSIX resource limits that are available on this platform.
 
     Linux supports all four.  Windows has no ``resource`` module, so this is a
     no-op that records the skip in the audit log (rather than raising), keeping
     the Windows test path green.
+
+    Returns the previous ``(soft, hard)`` limits for every resource actually
+    changed, so :func:`run_isolated` can restore them afterwards. Restoring
+    matters: this wrapper runs in-process by design, and a lowered
+    ``RLIMIT_AS`` left in place poisons every later allocation in the host
+    process (e.g. coverage.py's save raised MemoryError long after the
+    plugin returned, in CI chunks whose tests had all passed).
     """
     if _resource is None:
         audit.note_skipped(
             "rlimit",
             "resource module unavailable on this platform; rlimits not enforced",
         )
-        return
+        return {}
+
+    previous: dict[int, tuple[int, int]] = {}
 
     def _set(which: int, limit: int, label: str) -> None:
         try:
+            previous[which] = _resource.getrlimit(which)
             _resource.setrlimit(which, (limit, limit))
             audit.note_applied(label, f"setrlimit {label}={limit}")
         except (ValueError, OSError) as exc:  # pragma: no cover - defensive
+            previous.pop(which, None)
             audit.note_skipped(label, f"setrlimit {label} failed: {exc}")
 
     if cfg.max_address_mb > 0:
@@ -379,6 +390,18 @@ def _apply_rlimits(cfg: IsolationConfig, audit: IsolationAudit) -> None:
             cfg.max_file_size_mb * 1024 * 1024,
             "rlimit_fsize",
         )
+    return previous
+
+
+def _restore_rlimits(previous: dict[int, tuple[int, int]]) -> None:
+    """Restore resource limits saved by :func:`_apply_rlimits` (best-effort)."""
+    if _resource is None:
+        return
+    for which, limits in previous.items():
+        try:
+            _resource.setrlimit(which, limits)
+        except (ValueError, OSError):  # pragma: no cover - defensive
+            pass
 
 
 def _apply_netns_unshare(audit: IsolationAudit) -> None:
@@ -516,7 +539,9 @@ def run_isolated(
         return func(*args, **kwargs)
 
     # (a) resource limits — cross-platform best-effort (no-op on Windows).
-    _apply_rlimits(cfg, rec)
+    # Saved so they can be restored after func returns: the wrapper runs
+    # in-process, and limits left lowered would poison the host process.
+    previous_limits = _apply_rlimits(cfg, rec)
 
     if cfg.level in (IsolationLevel.FULL, IsolationLevel.NETNS):
         # (b) network namespace isolation.
@@ -531,7 +556,10 @@ def run_isolated(
         cfg.plugin_name, cfg.level.value, rec.applied, rec.skipped,
     )
     _last_isolation_audit = rec
-    return func(*args, **kwargs)
+    try:
+        return func(*args, **kwargs)
+    finally:
+        _restore_rlimits(previous_limits)
 
 
 _last_isolation_audit: IsolationAudit | None = None
