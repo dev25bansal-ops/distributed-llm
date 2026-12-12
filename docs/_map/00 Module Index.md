@@ -64,6 +64,8 @@ All entries `src/distllm/<pkg>`. Full per-file maps live in the linked MOC.
 | `.github/` | 33 | 25 CI workflows + reusable | [[09 Infrastructure]] |
 | `docs/` | 99 files (98 .md) | **this vault** + reference docs | [[_Project Overview]] [[09 Infrastructure]] |
 
+> **Latest comprehensive analysis:** [[Comprehensive Analysis 2026-12-12]] — full-tree refresh of the August registers (9 failed release runs, opt-in security defaults SEC-1..3, BUG-1 grpc proto, §2 issue catalog with REL/SEC/BUG/PERF/CQ/ARCH IDs). August files below are the historical snapshot; this report supersedes their open-item state.
+
 <!-- recounted 2026-11-06 by hygiene pass -->
 
 ## 3 · Deliberately excluded folders (not project source)
