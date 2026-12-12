@@ -241,7 +241,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install cyclonedx-bom
-      - run: cyclonedx-py -e . -o sbom.json --format json
+      - run: cyclonedx-py environment --pyproject pyproject.toml -o sbom.json --of JSON --output-reproducible
       - name: Upload SBOM
         uses: actions/upload-artifact@v4
         with:

@@ -1,11 +1,11 @@
 {
   "name": "distllm",
   "displayName": "DistLLM",
-  "description": "Distributed LLM inference — cluster health in the status bar, right-click 'Send to DistLLM' for quick inference from the editor.",
+  "description": "Distributed LLM inference \u2014 cluster health in the status bar, right-click 'Send to DistLLM' for quick inference from the editor.",
   "version": "0.4.0",
   "publisher": "distributed-llm",
   "license": "Apache-2.0",
-  "icon": "media/icon.svg",
+  "icon": "media/icon.png",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dev25bansal-ops/distributed-llm.git"
@@ -101,7 +101,7 @@
   },
   "homepage": "https://github.com/dev25bansal-ops/distributed-llm#readme",
   "devDependencies": {
-    "@types/vscode": "^1.120.0",
+    "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^4.1.0",
     "typescript": "^6.0.3"
   }
