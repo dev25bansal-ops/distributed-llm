@@ -69,7 +69,7 @@ def _pull_model(
     dest = download_dir or kwargs.get("cache_dir", "(default HuggingFace cache)")
     console.print(f"Downloading [cyan]{model_id}[/cyan] to {dest} ...")
     try:
-        path = snapshot_download(**kwargs)
+        path = snapshot_download(**kwargs)  # nosec B615 - kwargs built only from typed repo_id/revision/local_dir params above; no user-controlled keys reach the call
     except Exception as exc:
         # Offline / gated repo / typo all land here; name the model so the
         # message is actionable rather than a bare hub traceback.

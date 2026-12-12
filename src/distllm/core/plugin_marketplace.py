@@ -95,7 +95,7 @@ class IpfsBackend(PluginDistributionBackend):
 
     def fetch(self, identifier: str) -> str:
         url = self.gateway.rstrip("/") + "/" + identifier.lstrip("/")
-        with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310 - operator-configured gateway
+        with urllib.request.urlopen(url, timeout=30) as resp:  # nosec B310 - gateway is operator-configured (DISTLLM_IPFS_GATEWAY or constructor arg), HTTPS by default; CID is a content hash, not a URL
             data = resp.read()
         if self.cache_dir is None:
             import tempfile
