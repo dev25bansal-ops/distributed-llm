@@ -26,7 +26,6 @@ verify the manifest signature + capabilities before trusting the plugin.
 
 from __future__ import annotations
 
-import contextlib
 import ctypes
 import hashlib
 import json
@@ -354,12 +353,19 @@ def _apply_rlimits(cfg: IsolationConfig, audit: IsolationAudit) -> dict[int, tup
     no-op that records the skip in the audit log (rather than raising), keeping
     the Windows test path green.
 
+    Only the **soft** limit is lowered; the hard limit is left untouched.
+    Lowering the hard limit would be irreversible for an unprivileged
+    process (the kernel refuses to raise it again), which made the restore
+    in :func:`_restore_rlimits` silently fail and left the host process
+    permanently capped (release runs 48554623559 et seq.: coverage.py
+    raised MemoryError at save time in chunks whose tests had passed).
+    With only the soft limit lowered, restore is always legal.
+
     Returns the previous ``(soft, hard)`` limits for every resource actually
     changed, so :func:`run_isolated` can restore them afterwards. Restoring
     matters: this wrapper runs in-process by design, and a lowered
     ``RLIMIT_AS`` left in place poisons every later allocation in the host
-    process (e.g. coverage.py's save raised MemoryError long after the
-    plugin returned, in CI chunks whose tests had all passed).
+    process.
     """
     if _resource is None:
         audit.note_skipped(
@@ -372,9 +378,11 @@ def _apply_rlimits(cfg: IsolationConfig, audit: IsolationAudit) -> dict[int, tup
 
     def _set(which: int, limit: int, label: str) -> None:
         try:
-            previous[which] = _resource.getrlimit(which)
-            _resource.setrlimit(which, (limit, limit))
-            audit.note_applied(label, f"setrlimit {label}={limit}")
+            prev_soft, prev_hard = _resource.getrlimit(which)
+            new_soft = min(limit, prev_soft) if prev_soft != _resource.RLIM_INFINITY else limit
+            _resource.setrlimit(which, (new_soft, prev_hard))
+            previous[which] = (prev_soft, prev_hard)
+            audit.note_applied(label, f"setrlimit {label}={new_soft} (soft; hard={prev_hard})")
         except (ValueError, OSError) as exc:  # pragma: no cover - defensive
             previous.pop(which, None)
             audit.note_skipped(label, f"setrlimit {label} failed: {exc}")
@@ -395,12 +403,24 @@ def _apply_rlimits(cfg: IsolationConfig, audit: IsolationAudit) -> dict[int, tup
 
 
 def _restore_rlimits(previous: dict[int, tuple[int, int]]) -> None:
-    """Restore resource limits saved by :func:`_apply_rlimits` (best-effort)."""
+    """Restore resource limits saved by :func:`_apply_rlimits`.
+
+    Failures are logged at ERROR, never suppressed silently: a failed
+    restore leaves the host process capped, which is exactly the failure
+    mode that broke CI coverage saves (release runs 6–10). Only soft
+    limits were lowered (see :func:`_apply_rlimits`), so restoring the
+    soft limit is always legal for an unprivileged process.
+    """
     if _resource is None:
         return
-    for which, limits in previous.items():
-        with contextlib.suppress(ValueError, OSError):
-            _resource.setrlimit(which, limits)
+    for which, (prev_soft, prev_hard) in previous.items():
+        try:
+            _resource.setrlimit(which, (prev_soft, prev_hard))
+        except (ValueError, OSError) as exc:  # pragma: no cover - defensive
+            logger.error(
+                "plugin_sandbox: failed to restore rlimit %s to %r: %s",
+                which, (prev_soft, prev_hard), exc,
+            )
 
 
 def _apply_netns_unshare(audit: IsolationAudit) -> None:
@@ -540,22 +560,24 @@ def run_isolated(
     # (a) resource limits — cross-platform best-effort (no-op on Windows).
     # Saved so they can be restored after func returns: the wrapper runs
     # in-process, and limits left lowered would poison the host process.
+    # Everything after _apply_rlimits runs inside try/finally: if applying
+    # netns/seccomp or the debug logging below raises, the limits must
+    # still be restored — otherwise the host process stays capped.
     previous_limits = _apply_rlimits(cfg, rec)
-
-    if cfg.level in (IsolationLevel.FULL, IsolationLevel.NETNS):
-        # (b) network namespace isolation.
-        _apply_netns_unshare(rec)
-
-    if cfg.level is IsolationLevel.FULL:
-        # (c) seccomp-bpf.
-        _apply_seccomp(rec)
-
-    logger.debug(
-        "Plugin %s: ran with isolation level=%s (applied=%s, skipped=%s)",
-        cfg.plugin_name, cfg.level.value, rec.applied, rec.skipped,
-    )
-    _last_isolation_audit = rec
     try:
+        if cfg.level in (IsolationLevel.FULL, IsolationLevel.NETNS):
+            # (b) network namespace isolation.
+            _apply_netns_unshare(rec)
+
+        if cfg.level is IsolationLevel.FULL:
+            # (c) seccomp-bpf.
+            _apply_seccomp(rec)
+
+        logger.debug(
+            "Plugin %s: ran with isolation level=%s (applied=%s, skipped=%s)",
+            cfg.plugin_name, cfg.level.value, rec.applied, rec.skipped,
+        )
+        _last_isolation_audit = rec
         return func(*args, **kwargs)
     finally:
         _restore_rlimits(previous_limits)

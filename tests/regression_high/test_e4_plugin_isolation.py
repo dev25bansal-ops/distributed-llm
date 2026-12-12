@@ -193,3 +193,47 @@ def test_run_isolated_restores_rlimits_after_return():
     )
     assert result == 43
     assert resource.getrlimit(resource.RLIMIT_AS) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="rlimits are POSIX-only")
+def test_run_isolated_never_lowers_hard_limit():
+    """Only the soft limit may be lowered. An unprivileged process cannot
+    re-raise a lowered hard limit, so lowering hard made the restore in
+    _restore_rlimits silently fail and left the host capped forever
+    (release run 48974890428: a3/e4 chunks passed every test, then died
+    with MemoryError in coverage flush_data at save). While func runs,
+    the hard limit must equal the pre-call hard limit."""
+    import resource
+
+    before_hard = resource.getrlimit(resource.RLIMIT_AS)[1]
+    observed = {}
+
+    def _probe(_x):
+        observed["during"] = resource.getrlimit(resource.RLIMIT_AS)
+        return _x
+
+    result = run_isolated(
+        _probe, 21,
+        config=IsolationConfig(level=IsolationLevel.RLIMIT, plugin_name="dummy-e4"),
+    )
+    assert result == 21
+    assert observed["during"][1] == before_hard
+
+
+@pytest.mark.skipif(os.name != "posix", reason="rlimits are POSIX-only")
+def test_run_isolated_restores_rlimits_when_plugin_raises():
+    """Limits must be restored even when the plugin callable raises —
+    the try/finally in run_isolated must cover func execution, not just
+    the happy path."""
+    import resource
+
+    def _boom(_x):
+        raise RuntimeError("plugin exploded")
+
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    with pytest.raises(RuntimeError, match="plugin exploded"):
+        run_isolated(
+            _boom, 21,
+            config=IsolationConfig(level=IsolationLevel.RLIMIT, plugin_name="dummy-e4"),
+        )
+    assert resource.getrlimit(resource.RLIMIT_AS) == before
