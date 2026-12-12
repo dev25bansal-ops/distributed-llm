@@ -26,6 +26,7 @@ verify the manifest signature + capabilities before trusting the plugin.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -398,10 +399,8 @@ def _restore_rlimits(previous: dict[int, tuple[int, int]]) -> None:
     if _resource is None:
         return
     for which, limits in previous.items():
-        try:
+        with contextlib.suppress(ValueError, OSError):
             _resource.setrlimit(which, limits)
-        except (ValueError, OSError):  # pragma: no cover - defensive
-            pass
 
 
 def _apply_netns_unshare(audit: IsolationAudit) -> None:
