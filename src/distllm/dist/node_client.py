@@ -157,6 +157,25 @@ class ChannelPool:
 channel_pool = ChannelPool()
 
 
+def _pool_key(target: str, use_tls: bool, ca_cert: str | None) -> str:
+    """Channel-pool key for *target* under the requested transport security.
+
+    SEC-4 (Comprehensive Analysis 2026-12-12 §2.2): the pool used to key
+    channels by bare ``host:port``, so a channel created with TLS could be
+    silently reused for a later ``use_tls=False`` request to the same
+    target (and vice versa) — the caller's explicit transport choice was
+    ignored on a pool hit. Plaintext keeps the legacy bare key (existing
+    tests and ``ref_count("host:port")`` probes depend on it); TLS keys
+    carry a discriminator, including the CA identity when one is given,
+    so channels validated against different roots never share either.
+    """
+    if not use_tls:
+        return target
+    if ca_cert:
+        return f"{target}|tls|ca:{ca_cert}"
+    return f"{target}|tls"
+
+
 def reset_channel_pool() -> None:
     """Close all tracked channels and empty the pool.
 
@@ -224,15 +243,17 @@ def create_node_client(host: str, port: int,
     """
     _require_grpc()
     target = f"{host}:{port}"
+    key = _pool_key(target, use_tls, ca_cert)
 
-    # Check channel pool first
-    entry = channel_pool.increment_ref(target)
+    # Check channel pool first (keyed by transport security: a TLS channel
+    # is never served to a plaintext request and vice versa — SEC-4).
+    entry = channel_pool.increment_ref(key)
     if entry is not None:
         channel, _ = entry
         stub = node_pb2_grpc.NodeServiceStub(channel)
         logger.debug(f"gRPC client reusing pooled connection to {target}")
         client = NodeClient(channel=channel, stub=stub, cluster_key=cluster_key)
-        client._target = target
+        client._target = key
         return client
 
     MAX_MSG_SIZE = 100 * 1024 * 1024  # 100 MB — must match server setting
@@ -260,12 +281,12 @@ def create_node_client(host: str, port: int,
 
     # Atomically insert -- handles the race when another thread
     # created a channel for the same target simultaneously.
-    channel = channel_pool.set_if_absent(target, channel)
+    channel = channel_pool.set_if_absent(key, channel)
     stub = node_pb2_grpc.NodeServiceStub(channel)
     logger.debug(f"gRPC client connected to {target}")
 
     client = NodeClient(channel=channel, stub=stub, cluster_key=cluster_key)
-    client._target = target
+    client._target = key
     return client
 
 
