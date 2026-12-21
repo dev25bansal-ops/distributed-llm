@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
@@ -11,7 +11,7 @@ from loguru import logger
 from distllm.core.scheduler.budget import IterationBudget
 
 
-class DeviceClass(str, Enum):
+class DeviceClass(StrEnum):
     """GPU device class for scheduling decisions."""
     DATA_CENTER = "data_center"
     WORKSTATION = "workstation"

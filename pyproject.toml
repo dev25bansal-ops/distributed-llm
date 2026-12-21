@@ -401,15 +401,52 @@ select = ["E", "F", "W", "I", "N", "UP", "YTT", "ANN", "BLE", "SIM"]
 #                 enforced by the import smoke test, not by this rule.
 #   E402 (48)   - imports after code; the re-export blocks sit there on purpose.
 #   E501        - line length; the formatter owns it.
-#   UP042 (52)  - `class X(str, Enum)` -> `StrEnum`. It is a semantic change
-#                 (StrEnum's __str__ returns the value, not "X.MEMBER"), so the
-#                 52 sites need a separate, manually-verified migration rather
-#                 than a bulk autofix. Deferred as a CQ-1 follow-on.
-ignore = ["ANN", "BLE", "F401", "E402", "E501", "UP042"]
+# UP042 (`class X(str, Enum)` -> `StrEnum`) is NOT globally ignored: it is
+# per-file-ignored below for the remaining sites pending manual migration
+# (it changes `str(member)` from "X.MEMBER" to the value). Converted so far:
+# DeviceClass (advanced_scheduling/heterogeneous.py), Objective
+# (core/unified_sla_router.py), DeviceKind (security/edge_attestation.py).
+ignore = ["ANN", "BLE", "F401", "E402", "E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ANN", "N"]
 "examples/*" = ["ANN", "N"]
+# UP042 StrEnum migration backlog (CQ-1 follow-on): each site needs a
+# manually-verified check that nothing observes `str(member)` as "X.MEMBER".
+# Converted files are intentionally absent so the rule guards them.
+"integrations/gpu_spot_orchestrator.py" = ["UP042"]
+"src/distllm/api/circuit_breaker_middleware.py" = ["UP042"]
+"src/distllm/api/errors.py" = ["UP042"]
+"src/distllm/api/middleware.py" = ["UP042"]
+"src/distllm/api/prompt_injection.py" = ["UP042"]
+"src/distllm/api/rate_limiter_unified.py" = ["UP042"]
+"src/distllm/api/routes/batch.py" = ["UP042"]
+"src/distllm/api/webhooks/delivery.py" = ["UP042"]
+"src/distllm/cloud/spot_orchestrator.py" = ["UP042"]
+"src/distllm/config/_parallelism.py" = ["UP042"]
+"src/distllm/constants.py" = ["UP042"]
+"src/distllm/core/advanced_scheduling/disaggregated.py" = ["UP042"]
+"src/distllm/core/advanced_scheduling/tiered_store.py" = ["UP042"]
+"src/distllm/core/cluster_predictive_prefetcher.py" = ["UP042"]
+"src/distllm/core/coordinator_state.py" = ["UP042"]
+"src/distllm/core/device_registry.py" = ["UP042"]
+"src/distllm/core/draft_model_router.py" = ["UP042"]
+"src/distllm/core/dynamic_sharder.py" = ["UP042"]
+"src/distllm/core/evaluation/constants.py" = ["UP042"]
+"src/distllm/core/evaluation_harness.py" = ["UP042"]
+"src/distllm/core/heterogeneous_scheduler.py" = ["UP042"]
+"src/distllm/core/memory_defragmenter.py" = ["UP042"]
+"src/distllm/core/pipeline_composer.py" = ["UP042"]
+"src/distllm/core/plugin_marketplace.py" = ["UP042"]
+"src/distllm/core/plugin_sandbox.py" = ["UP042"]
+"src/distllm/core/smart_model_router.py" = ["UP042"]
+"src/distllm/core/topology_aware_tiering.py" = ["UP042"]
+"src/distllm/core/unified_router.py" = ["UP042"]
+"src/distllm/core/voyager_multimodal.py" = ["UP042"]
+"src/distllm/core/workload_classifier.py" = ["UP042"]
+"src/distllm/observability/capacity_planning.py" = ["UP042"]
+"src/distllm/observability/incident_response.py" = ["UP042"]
+"src/distllm/prompts/exchange.py" = ["UP042"]
 
 [tool.mypy]
 python_version = "3.11"
