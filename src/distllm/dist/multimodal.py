@@ -25,6 +25,38 @@ from distllm._optional_deps import optional_import
 torch = optional_import("torch")
 from loguru import logger
 
+_MAX_IMAGE_URL_REDIRECTS = 5
+
+
+def _http_get_no_downgrade(url: str, timeout: float = 10.0) -> Any:
+    """GET *url* following redirects manually, refusing any scheme downgrade.
+
+    ``httpx.get(..., follow_redirects=True)`` will happily follow an
+    ``https://`` endpoint's redirect to ``http://`` (verified behaviour), which
+    would let a malicious/compromised image host strip TLS.  We follow up to
+    ``_MAX_IMAGE_URL_REDIRECTS`` hops ourselves and raise ``ValueError`` if a
+    hop changes scheme from HTTPS to plain HTTP.  Certificate verification
+    stays enabled (httpx default).
+    """
+    import httpx
+
+    current = url
+    for _ in range(_MAX_IMAGE_URL_REDIRECTS + 1):
+        with httpx.Client(timeout=timeout, verify=True, follow_redirects=False) as client:
+            resp = client.get(current)
+        if not resp.is_redirect:
+            return resp
+        location = resp.headers.get("location", "")
+        if not location:
+            return resp
+        next_url = str(httpx.URL(current).join(location))
+        if current.lower().startswith("https://") and next_url.lower().startswith("http://"):
+            raise ValueError(
+                "Refusing HTTPS→HTTP redirect downgrade while loading image URL"
+            )
+        current = next_url
+    raise ValueError("Too many redirects while loading image URL")
+
 
 class ModalityType(enum.Enum):
     """Input modality classification."""
@@ -266,6 +298,7 @@ class ModalityRouter:
                     # Base64 data URI
                     import base64
                     import io
+
                     from PIL import Image
 
                     header, data = url.split(",", 1)
@@ -273,12 +306,13 @@ class ModalityRouter:
                     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
                     images.append(img)
                 elif url.startswith("http"):
-                    # HTTP URL
-                    import httpx
-                    from PIL import Image
+                    # HTTP(S) URL — bounded redirect following that refuses any
+                    # HTTPS→HTTP downgrade and keeps TLS verification on.
                     import io
 
-                    resp = httpx.get(url, timeout=10, follow_redirects=True)
+                    from PIL import Image
+
+                    resp = _http_get_no_downgrade(url, timeout=10.0)
                     resp.raise_for_status()
                     img = Image.open(io.BytesIO(resp.content)).convert("RGB")
                     images.append(img)

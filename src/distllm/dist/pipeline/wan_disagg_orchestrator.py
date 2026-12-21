@@ -313,10 +313,14 @@ class WanDisaggOrchestrator:
         """
         import httpx
 
-        probe_url = f"http://{decode.endpoint}/ping"
+        probe_url = self._endpoint_url(decode.endpoint, "ping")
         t0 = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=self.config.wan_timeout_ms / 1000) as client:
+            async with httpx.AsyncClient(
+                timeout=self.config.wan_timeout_ms / 1000,
+                verify=True,
+                follow_redirects=False,
+            ) as client:
                 resp = await client.get(probe_url)
                 resp.raise_for_status()
         except Exception:
@@ -359,11 +363,13 @@ class WanDisaggOrchestrator:
 
         # --- Phase 1: Prefill ---
         logger.debug("Running prefill on {}", prefill.endpoint)
-        prefill_url = f"http://{prefill.endpoint}/prefill"
+        prefill_url = self._endpoint_url(prefill.endpoint, "prefill")
 
         t0 = time.monotonic()
         async with httpx.AsyncClient(
-            timeout=self.config.wan_timeout_ms / 1000
+            timeout=self.config.wan_timeout_ms / 1000,
+            verify=True,
+            follow_redirects=False,
         ) as client:
             prefill_resp = await client.post(
                 prefill_url,
@@ -377,11 +383,13 @@ class WanDisaggOrchestrator:
 
         # --- Phase 2: Stream KV cache to decode node ---
         logger.debug("Streaming KV cache to {}", decode.endpoint)
-        kv_url = f"http://{decode.endpoint}/kv"
+        kv_url = self._endpoint_url(decode.endpoint, "kv")
 
         t0 = time.monotonic()
         async with httpx.AsyncClient(
-            timeout=self.config.wan_timeout_ms / 1000
+            timeout=self.config.wan_timeout_ms / 1000,
+            verify=True,
+            follow_redirects=False,
         ) as client:
             kv_resp = await client.post(
                 kv_url,
@@ -398,7 +406,7 @@ class WanDisaggOrchestrator:
 
         # --- Phase 3: Decode (accumulated) ---
         logger.debug("Running decode on {}", decode.endpoint)
-        decode_url = f"http://{decode.endpoint}/decode"
+        decode_url = self._endpoint_url(decode.endpoint, "decode")
 
         # Compute adaptive batch target: scale with measured RTT.
         adaptive_min = self._adaptive_batch_target(wan_latency)
@@ -411,7 +419,9 @@ class WanDisaggOrchestrator:
                 if batch:
                     t0 = time.monotonic()
                     async with httpx.AsyncClient(
-                        timeout=self.config.wan_timeout_ms / 1000
+                        timeout=self.config.wan_timeout_ms / 1000,
+                        verify=True,
+                        follow_redirects=False,
                     ) as client:
                         decode_resp = await client.post(
                             decode_url,
@@ -449,7 +459,9 @@ class WanDisaggOrchestrator:
             remaining = self.accumulator.flush()
             if remaining:
                 async with httpx.AsyncClient(
-                    timeout=self.config.wan_timeout_ms / 1000
+                    timeout=self.config.wan_timeout_ms / 1000,
+                    verify=True,
+                    follow_redirects=False,
                 ) as client:
                     flush_resp = await client.post(
                         decode_url,
@@ -489,10 +501,12 @@ class WanDisaggOrchestrator:
         import httpx
 
         logger.warning("Running local inference on {} (fallback)", node.endpoint)
-        url = f"http://{node.endpoint}/infer"
+        url = self._endpoint_url(node.endpoint, "infer")
 
         async with httpx.AsyncClient(
-            timeout=self.config.wan_timeout_ms / 1000
+            timeout=self.config.wan_timeout_ms / 1000,
+            verify=True,
+            follow_redirects=False,
         ) as client:
             resp = await client.post(
                 url,
@@ -507,6 +521,28 @@ class WanDisaggOrchestrator:
             "decode_node": node.endpoint,
             "wan_latency_ms": 0.0,
         }
+
+    @staticmethod
+    def _endpoint_url(endpoint: str, path: str) -> str:
+        """Build ``<scheme>://<host[:port]>/<path>`` for a node endpoint.
+
+        Endpoints are configured as bare ``host:port`` strings in the common
+        case (legacy behaviour: plain HTTP).  If an endpoint carries an
+        explicit scheme it is honoured: ``https://`` stays HTTPS and is never
+        silently downgraded to ``http://``; ``wss://`` maps to HTTPS and
+        ``ws://`` to HTTP.  Unknown schemes are rejected.
+        """
+        raw = (endpoint or "").strip().rstrip("/")
+        suffix = f"/{path.lstrip('/')}"
+        scheme, sep, rest = raw.partition("://")
+        if not sep:
+            return f"http://{raw}{suffix}"
+        scheme = scheme.lower()
+        if scheme in ("https", "wss"):
+            return f"https://{rest}{suffix}"
+        if scheme in ("http", "ws"):
+            return f"http://{rest}{suffix}"
+        raise ValueError(f"Unsupported node endpoint scheme: {scheme!r}")
 
     @staticmethod
     def _adaptive_batch_target(wan_latency_ms: float) -> int:
