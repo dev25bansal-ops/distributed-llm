@@ -217,3 +217,23 @@ class TestGossipTransportScheme:
             loguru_logger.remove(handler_id)
         assert any("plain HTTP" in r["message"] for r in records), records
         gt.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. legacy dist.quic_transport deprecated (doc-truth only)
+# ---------------------------------------------------------------------------
+
+
+class TestLegacyQuicDeprecated:
+    def test_module_and_classes_have_deprecation_notes(self) -> None:
+        import distllm.dist.quic_transport as legacy
+
+        for obj in (
+            legacy,
+            legacy.QuicTransportClient,
+            legacy.QuicTransportServer,
+            legacy.TcpFallbackTransport,
+        ):
+            doc = (obj.__doc__ or "").lower()
+            assert "deprecated" in doc, obj
+            assert "p2p.quic_transport.quictransport" in doc, obj
