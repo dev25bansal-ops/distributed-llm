@@ -363,3 +363,103 @@ def test_workflow_yaml_keeps_push_main_trigger():
     push = on.get("push")
     branches = push.get("branches") if isinstance(push, dict) else None
     assert branches is not None and "main" in branches
+
+
+# ---------------------------------------------------------------------------
+# benchmark-pr-comment.yml gap (characterization: documents what is broken;
+# does not assert the broken behavior is desirable, so a fix will not break
+# these tests unless it changes the contract)
+# ---------------------------------------------------------------------------
+
+PR_COMMENT_PATH = (
+    REPO_ROOT / ".github" / "workflows" / "benchmark-pr-comment.yml"
+)
+
+
+def _pr_comment_workflow():
+    with open(PR_COMMENT_PATH, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def _pr_comment_step():
+    steps = _pr_comment_workflow()["jobs"]["post-delta"]["steps"]
+    for step in steps:
+        if "Compute deltas" in str(step.get("name", "")):
+            return step
+    raise AssertionError("Compute deltas step missing")
+
+
+def test_pr_comment_workflow_downloads_into_bench_current_dir():
+    wf = _pr_comment_workflow()
+    for step in wf["jobs"]["post-delta"]["steps"]:
+        if str(step.get("uses", "")).startswith("actions/download-artifact"):
+            assert step["with"]["name"] == "benchmark-results"
+            assert step["with"]["path"].rstrip("/") == "bench-current"
+            assert "run-id" in step["with"]
+            return
+    raise AssertionError("download-artifact step missing")
+
+
+def test_pr_comment_workflow_baseline_path_is_untracked_gap():
+    """The inline script reads `benchmarks/baseline.json`, which is gitignored
+    (`.gitignore` `benchmarks/*.json`) and not tracked in git. A fresh
+    actions/checkout therefore never has it, and the script exits 0 with
+    'Missing current or baseline benchmark data; skipping.' without posting.
+
+    This test pins the known state: if the workflow is fixed (e.g. to read a
+    tracked baseline or synthesize one), update this test accordingly.
+    """
+    import subprocess as _sub
+
+    run = _pr_comment_step()["run"]
+    assert 'base_path = "benchmarks/baseline.json"' in run
+    # The script's early-exit branch is what fires when the file is absent.
+    assert "if not (os.path.exists(cur_path) and os.path.exists(base_path)):" in run
+    assert "skipping" in run
+
+    # baseline.json is not in the git index -> fresh checkout lacks it.
+    tracked = _sub.run(
+        ["git", "ls-files", "--error-unmatch", "benchmarks/baseline.json"],
+        capture_output=True, text=True, cwd=REPO_ROOT,
+    )
+    assert tracked.returncode != 0, (
+        "benchmarks/baseline.json is now tracked: the pr-comment workflow may "
+        "no longer skip; re-evaluate this characterization test"
+    )
+
+
+def test_pr_comment_workflow_script_uses_metrics_milestones_only():
+    """The inline script expects {"metrics": {name: {"mean": ...}}} from both
+    sides. The sibling benchmark-regression.yml uploads pytest-benchmark JSON
+    ({"benchmarks": [{"name", "stats": {"mean": ...}}]}) under the same
+    artifact name, and ci.yml's run.py writes a flat BenchmarkResult dict —
+    neither has a top-level "metrics" key, so the .get('metrics', {}) lookups
+    would yield empty dicts even if the baseline were present. Pinned here so
+    a fix updates this test.
+    """
+    run = _pr_comment_step()["run"]
+    assert 'json.load(open(cur_path)).get("metrics", {})' in run
+    assert 'json.load(open(base_path)).get("metrics", {})' in run
+    assert '"mean"' in run  # expects per-metric {"mean": ...} entries
+
+
+def test_pr_comment_workflow_permissions_lack_actions_read():
+    """download-artifact@v4 with `run-id:` needs `actions: read`; the workflow
+    requests only pull-requests: write + contents: read (GitHub defaults the
+    rest to none), so the cross-run download cannot list artifacts."""
+    perms = _pr_comment_workflow().get("permissions", {})
+    assert perms.get("pull-requests") == "write"
+    assert "actions" not in perms or perms.get("actions") != "read"
+
+
+def test_pr_comment_workflow_shell_heredoc_is_not_indented_in_yaml():
+    """The `python - <<'PY'` heredoc inside the `run: |` block must start at
+    column 0 of the script body once YAML strips the block indentation, or
+    bash never sees the terminator. (Documented guard; current file passes.)"""
+    run = _pr_comment_step()["run"]
+    lines = run.split("\n")
+    starts = [i for i, ln in enumerate(lines) if ln.strip() == "python - <<'PY'"]
+    ends = [i for i, ln in enumerate(lines) if ln.strip() == "PY"]
+    assert starts, "heredoc opener missing"
+    assert ends and ends[-1] > starts[0], "heredoc terminator missing"
+

@@ -117,7 +117,7 @@ def test_no_hard_cov_fail_under_in_ci(wf):
     We assert no *pytest invocation* still passes ``--cov-fail-under``.
     (Explanatory comments mentioning the old flag are allowed.)
     """
-    text = open(os.path.join(REPO_ROOT, ".github", "workflows", wf)).read()
+    text = open(os.path.join(REPO_ROOT, ".github", "workflows", wf), encoding="utf-8").read()
     assert "pytest" in text.lower()
     # A real usage would be a `run:` line invoking pytest with --cov-fail-under.
     import re
@@ -129,7 +129,7 @@ def test_no_hard_cov_fail_under_in_ci(wf):
 
 def test_pyproject_has_no_fail_under():
     """pyproject.toml must not impose a hard coverage floor setting."""
-    text = open(os.path.join(REPO_ROOT, "pyproject.toml")).read()
+    text = open(os.path.join(REPO_ROOT, "pyproject.toml"), encoding="utf-8").read()
     # A real setting is `fail_under = 80` on its own logical line, not a
     # comment. Strip comment lines, then assert no `fail_under` remains.
     code = "\n".join(
