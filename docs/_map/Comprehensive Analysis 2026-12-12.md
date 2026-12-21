@@ -566,4 +566,3 @@ reds (REL-6), Vercel account block (environmental, ignore).
 
 *End of report. Companion action: land REL-1..3 (the `894f7e59` PR + tag move +
 release run 10) — the only P0 engineering item; everything else sequences behind it.*
-...[truncated 20887 chars]
