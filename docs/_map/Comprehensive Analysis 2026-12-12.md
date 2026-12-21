@@ -28,18 +28,21 @@
 | CLI commands | 168, all `--help` exit 0 | measured locally |
 | `tests/cli` | 621/621 passed | local run |
 | Full-tree tests | 12,146 passed / 0 failed (remote, 2026-12-10) | run log |
-| Ruff ratchet | **GREEN 396/396** after `894f7e59` (unpushed) | local run |
+| Ruff ratchet | **GREEN 396/396** after `894f7e59` (merged via PR #22) | local run |
 | Ruff `src/` F821 | 0 (clean) | `ruff check src/` |
 | Bandit ratchet | **RED** — 2 new MEDIUM findings | local run |
 | Coverage baseline | `0.0` bootstrap — **never recorded** | `.coverage-baseline.json` |
 | Version | source `0.7.0`, PyPI serves `0.6.2.2` | `pyproject.toml:12`, PyPI |
-| Release | 9 runs, all failed in `build-test`, **0 publishes** | run history §2.1 |
+| Release | 13 runs; `build-test` green runs 11–13, **0 publishes** (publish jobs code-fixed PRs #23–#25; `PYPI_API_TOKEN`/`VSCE_PAT` secrets unset) | run history §2.1 (runs 48991271583, 49000258757, 49005802566) |
 | Largest files | `dist/ice_transport.py` 2,973 · `observability/capacity_planning.py` 2,871 · `dist/byzantine.py` 2,216 · `api/server.py` 1,983 · `core/coordinator.py` 1,911 lines | line counts |
 
 The single most important fact about this project today: **the code is in far better
 shape than the release pipeline.** The test suite is green locally and was green
-end-to-end remotely; the release has failed nine times in a row, each time on a
-different layer of the *gate*, never on product tests. §2.1 is therefore the
+end-to-end remotely; the release has run thirteen times with **zero publishes** —
+runs 1–10 each failed on a different layer of the *gate* (never product tests),
+run 10 exposed the soft/hard rlimit refinement (§2.1.1), and runs 11–13 passed
+`build-test` three straight, peeling the publish layer instead (now code-fixed;
+what remains is unset PyPI/VSCE secrets). §2.1 is therefore the
 highest-priority section in this document.
 
 ---
@@ -78,10 +81,12 @@ flag/delete list).
 
 ### 1.3 Highest-leverage opportunities (ranked)
 
-**O-1. Ship the release (v0.7.0) — P0.** Nine failed runs have left PyPI at 0.6.2.2
-while source is 0.7.0. Until this ships, every other opportunity compounds on a stale
-artifact. The gate is one lint slip away from green (`894f7e59`, §2.1). Effort:
-~2–4h to land + verify. This is not a feature; it is the precondition for everything.
+**O-1. Ship the release (v0.7.0) — P0.** Thirteen runs have left PyPI at 0.6.2.2
+while source is 0.7.0. `build-test` has now passed three straight (runs 11–13);
+the remaining blockers are unset `PYPI_API_TOKEN`/`VSCE_PAT` secrets (PyPI
+uploads 403 in runs 11–13) plus a transient cosign `expired_token` in run 13.
+No further code is expected on the critical path. Effort:
+~1h to set secrets + rerun/move tag + verify. This is not a feature; it is the precondition for everything.
 
 **O-2. HF Spaces demo — P1, effort 1–2 days.** A hosted, zero-install demo ("paste a
 prompt, watch it run split across two workers") is the cheapest credible proof of the
@@ -138,11 +143,12 @@ Severity: **C** Critical (blocks release / data loss / exploitable), **H** High
 maintainability risk), **L** Low (cosmetic/hygiene). Priority P0 = do now, P1 = this
 release cycle, P2 = next cycle, P3 = backlog.
 
-### 2.1 Release engineering (the nine-run saga — read this first)
+### 2.1 Release engineering (the thirteen-run saga — read this first)
 
 **Context.** Every `v*` tag triggers `release.yml`; `build-test` gates all publish
-jobs. Nine runs, nine distinct gate failures, **zero publishes** — PyPI still serves
-0.6.2.2. Each run peeled exactly one layer:
+jobs. Thirteen runs, **zero publishes** — PyPI still serves
+0.6.2.2. Runs 1–10 each peeled exactly one `build-test` gate layer; runs 11–13
+passed `build-test` and peeled the publish layer instead:
 
 | Run | Failure layer | Fix |
 |---|---|---|
@@ -154,7 +160,11 @@ jobs. Nine runs, nine distinct gate failures, **zero publishes** — PyPI still 
 | 6 | **Zero test failures**, still failed: coverage `MemoryError` in `flush_data` at save | PR #19: per-chunk `COVERAGE_FILE` + single combine |
 | 7 | Compression race failure + MemoryError **persisted** (append theory disproven) | PR #20: deterministic compression test |
 | 8 | Zero test failures; MemoryError persisted (thread-concurrency theory disproven, config reverted) | Root cause found: §2.1.1 |
-| 9 | Died at **ruff ratchet before tests**: PR #21's own `try/except: pass` introduced SIM105 61 > baseline 60 | Local `894f7e59`: `contextlib.suppress`, import order fixed; ratchet green 396/396 — **not yet pushed/PR'd** |
+| 9 | Died at **ruff ratchet before tests**: PR #21's own `try/except: pass` introduced SIM105 61 > baseline 60 | `894f7e59`, merged via PR #22: `contextlib.suppress`, import order fixed; ratchet green 396/396 |
+| 10 | `build-test` failed: a3/e4 chunks passed all tests, then coverage `flush_data` `MemoryError` persisted | Root cause refined: PR #21's restore failed silently (soft/hard limit — §2.1.1). PR #23: soft-only lowering, `try/finally` around post-apply body, restore failures log ERROR |
+| 11 | **`build-test` PASSED first time**; publish jobs failed: SBOM CLI, docker 12.1 base tag, vscode types + SVG icon, 6 integration READMEs, twine 403 ×5 | PR #24 fixed the code-side publish defects |
+| 12 | `build-test` green again; SBOM + helm pass; all 10 integrations build; docker 12.1 then failed on `python3.12` missing from ubuntu22.04 | PR #25: deadsnakes PPA in the 12.1 image |
+| 13 | `build-test` green 3rd straight; docker 12.6 image **built + pushed**, failed only at cosign (Fulcio `expired_token` — transient); vscode packaged (publish needs `VSCE_PAT`); PyPI uploads still 403 | `PYPI_API_TOKEN` + `VSCE_PAT` secrets unset (`gh secret list` empty) — the only remaining blocker |
 
 #### 2.1.1 Root cause (run 8) — a real product bug, not a CI bug
 
@@ -168,21 +178,38 @@ fires: Windows has no `resource` module, so the rlimit path is skipped. **In
 production this meant any caller of `run_isolated` permanently poisoned its own
 process limit.** Fixed by PR #21 (restore in `finally` + POSIX regression test
 `test_run_isolated_restores_rlimits_after_return`); run 9 then caught the fix's own
-lint slip, fixed locally in `894f7e59`.
+lint slip, fixed locally in `894f7e59` (merged via PR #22). Run 10 then showed the
+first fix was still incomplete: `_apply_rlimits` lowered **both** the soft and hard
+limits (`(limit, limit)`), and an unprivileged process cannot re-raise a lowered hard
+limit — so the restore failed with EPERM and `contextlib.suppress` hid it. PR #23
+fixed this properly: lower the **soft limit only**, wrap the whole post-apply body in
+`try/finally`, and log restore failures at ERROR instead of suppressing them.
+Run 11 — the first green `build-test` — proved it.
 
 Lessons recorded so they are not re-paid: (a) read the implicated code before
 theorizing about coverage internals; (b) two wrong theories (append-mode accumulation,
 thread arcs) were each disproven by a full CI run — expensive; (c) a gate that has
 never passed end-to-end will keep finding one new layer per run, so budget for
-iteration, don't promise a date after the first failure.
+iteration, don't promise a date after the first failure. (d) The soft/hard lesson
+from run 10: lowering the hard rlimit is a one-way door for an unprivileged process —
+restore can fail EPERM, and a suppressed failure is worse than a loud one. Lower soft
+only, restore in `finally`, log at ERROR (PR #23).
+
+**Run 14 checklist.** Set the `PYPI_API_TOKEN` and `VSCE_PAT` repository secrets
+(both unset today — `gh secret list` is empty), then either rerun the failed publish
+jobs on run 13 (49005802566) or move the `v0.7.0` tag to the current master tip and
+trigger a fresh run — legitimate only while PyPI still lacks 0.7.0 (probed absent
+after runs 11, 12 and 13; once a publish succeeds, REL-4 freezes the tag forever).
+Then verify PyPI serves 0.7.0 and the GitHub Release exists. The cosign
+`expired_token` failure in run 13 was transient (Fulcio) and needs no code change.
 
 **Open items (this section):**
 
 | ID | Issue | Sev | Pri | Effort | Depends on | Timeline |
 |---|---|---|---|---|---|---|
-| REL-1 | Land `894f7e59` (SIM105 suppress fix): push branch → PR → merge to master | C | P0 | 30 min | — | now |
-| REL-2 | Move `v0.7.0` tag to new master tip (valid **only** because runs 1–9 published nothing; every publish job `skipped`) | C | P0 | 15 min | REL-1 | now |
-| REL-3 | Release run 10: monitor `build-test` → all publish jobs → verify GitHub Release + PyPI serves 0.7.0 | C | P0 | 1–2h (mostly wait) | REL-2 | now |
+| REL-1 | Land `894f7e59` (SIM105 suppress fix): push branch → PR → merge to master — **DONE (PR #22)** | C | P0 | 30 min | — | done |
+| REL-2 | Move `v0.7.0` tag to new master tip (valid **only** because runs 1–13 published nothing; PyPI probed after runs 11/12/13: 0.7.0 absent every time, so the tag remains movable) | C | P0 | 15 min | REL-1 | done for runs 10–13; re-check before any future move |
+| REL-3 | Release run: monitor `build-test` → all publish jobs → verify GitHub Release + PyPI serves 0.7.0. `build-test` green runs 11–13; remaining: set `PYPI_API_TOKEN` + `VSCE_PAT` (both unset), rerun failed jobs or move tag, verify PyPI | C | P0 | 1–2h (mostly wait) | REL-2 | now |
 | REL-4 | **After first successful publish: never move the tag again.** Any later fix is a new version (0.7.1). | C | P0 | — | REL-3 | permanent rule |
 | REL-5 | Record real coverage baseline on first green run (ratchet design intent; bootstrap `0.0` since project start) | H | P1 | 30 min | REL-3 | this cycle |
 | REL-6 | Master CI reds outside the release path remain uninvestigated: `test-macos`, `docker-compose-integration`, `security-container`, Windows legs | H | P1 | 2–4h triage | REL-1 | this cycle |
@@ -190,15 +217,16 @@ iteration, don't promise a date after the first failure.
 ### 2.2 Security — still-open and partial items
 
 The August P0 security set is largely closed (Appendix A). What remains is
-**opt-in enforcement**: the protections exist but only activate when the operator
+**opt-in enforcement** (SEC-1, SEC-3; SEC-2 is fail-closed by default — see its
+row): the protections exist but only activate when the operator
 opts in. Each item below names the exact code path so the fix is a default flip plus
 tests, not new cryptography.
 
 | ID | Issue | Sev | Pri | Effort | Evidence today | Fix |
 |---|---|---|---|---|---|---|
-| SEC-1 | QUIC transport: client falls back to `CERT_NONE` without a configured CA (`quic_transport.py:637-647`); server never verifies clients at TLS layer. On-path impersonation possible in default P2P mode. | H (CVSS 8.1 class, mitigated) | P1 | 4–8h | `config.verify_mode = ssl.CERT_NONE` at :642 when `DISTLLM_QUIC_CA` unset; loud warning at construction | Default to `CERT_REQUIRED` with a bundled/generated CA pinning story, or fail closed with an explicit `--insecure-quic` escape hatch that logs at ERROR. Add MITM regression test (fake peer cert rejected). |
-| SEC-2 | Kademlia DHT STORE: HMAC token enforced only when `shared_secret` set / `DISTLLM_DHT_REQUIRE_SECRET=1`; legacy loud-warning mode otherwise (`kademlia_dht.py`, PROD register) | H (CVSS 8.8 class, opt-in) | P1 | 2–4h | Partial closure recorded in production-readiness register | Flip default to require secret; keep env override for migration with a deprecation warning + removal date. Test: STORE without token rejected by default. |
-| SEC-3 | Federated LoRA merge: cap + Ed25519 enforced only once a node key is registered; unkeyed nodes backward-compatible (`federated_merge.py:193` area) | H (CVSS 8.8 class, opt-in) | P1 | 4h | Partial closure recorded | After SEC-2 lands (shared-secret plumbing exists), require key registration for merge participation. Test: unkeyed adapter rejected. |
+| SEC-1 | QUIC transport: client falls back to `CERT_NONE` without a configured CA (`dist/p2p/quic_transport.py:637-647`); server never verifies clients at TLS layer. On-path impersonation possible in default P2P mode. | H (CVSS 8.1 class, mitigated) | P1 | 4–8h | `config.verify_mode = ssl.CERT_NONE` at :642 when `DISTLLM_QUIC_CA` unset; loud warning at construction | Default to `CERT_REQUIRED` with a bundled/generated CA pinning story, or fail closed with an explicit `--insecure-quic` escape hatch that logs at ERROR. Add MITM regression test (fake peer cert rejected). |
+| SEC-2 | Kademlia DHT STORE: **re-verified 2026-12-22 — default is fail-closed.** Unsigned STORE is rejected unless `shared_secret` is set or `allow_unauthenticated=True` is passed explicitly (legacy open mode is opt-in and loud, `kademlia_dht.py:577-619,973-975`); `DISTLLM_DHT_REQUIRE_SECRET=1` refuses construction without a secret (`:590-598`). The earlier description ("legacy loud-warning mode otherwise") is stale — it predates `5bb1b086` (2026-08-25). Treat as closed, or narrow to the opt-in legacy path | H (CVSS 8.8 class, opt-in) | P1 | 2–4h | `kademlia_dht.py:577-619,973-975,1017-1030` read 2026-12-22; tests `tests/dist/test_kademlia_dht.py::TestFailClosedDefault` + `TestLegacyOptIn` | Remaining ask only: deprecation warning + removal date for `allow_unauthenticated`. |
+| SEC-3 | Federated LoRA merge: cap + Ed25519 enforced only once a node key is registered; unkeyed nodes backward-compatible (`federated_merge.py:193` area) | H (CVSS 8.8 class, opt-in) | P1 | 4h | Partial closure recorded | SEC-2 has landed (shared-secret plumbing exists); now require key registration for merge participation. Test: unkeyed adapter rejected. |
 | SEC-4 | Pipeline gRPC TLS default — **verify, likely closed.** `create_node_client(use_tls=True)` at `node_client.py:202`; Dec-10 register claims "C5 TLS-by-default fixed". Scout flagged ambiguity between registers. | M | P1 | 1h verify + test | `use_tls: bool = True` at :202, :273 | Add a regression test asserting plaintext construction is impossible without explicit `use_tls=False`; close the register ambiguity in writing. |
 | SEC-5 | Aether secure aggregation: round-mixing fixed (F-018, `_received_rounds` at `federated_finetuner.py:161-165,376-382`); single-seed mask cancellation claimed ("masks actually cancel") but not independently re-verified this pass | M | P2 | 4h verify | PROD register | Property test: sum of masked updates == sum of plain updates for n≥3 parties including a dropout. Publish the test; close or reopen on evidence. |
 | SEC-6 | Bandit ratchet RED: B615 `cli/model_ops.py:72` (bandit misreads `snapshot_download(**kwargs)`) + B310 `core/plugin_marketplace.py:98` (`urlopen`, existing `# noqa: S310` not honored by ratchet) | M | P1 | 1h | Both sites read this pass — benign class | Triage deliberately: `# nosec` with justification comments (not bare noqa), then `bandit_ratchet.py --update`. Never `--update` without reading the finding. Note: bandit gate is **not** in the release `build-test` path (verified) — it does not block REL-1..3. |
@@ -208,8 +236,7 @@ Reproduction sketches (expected vs actual):
 - **SEC-1:** configure two QUIC peers with no `DISTLLM_QUIC_CA`; interpose a third
   party presenting any self-signed cert → handshake succeeds (actual) vs "certificate
   required" rejection (expected).
-- **SEC-2:** with no `shared_secret`, send an unsigned DHT STORE for another node's
-  key → stored with a warning (actual) vs rejected (expected).
+- **SEC-2:** with no `shared_secret` and default construction, send an unsigned DHT STORE for another node's key → **rejected** with `invalid or expired store token` (actual today: fail-closed since `5bb1b086`, `kademlia_dht.py:1017-1030`; test `tests/dist/test_kademlia_dht.py::TestFailClosedDefault::test_unsigned_store_rejected_by_default`). Only `KademliaDHT(allow_unauthenticated=True)` restores the legacy stored-with-a-warning path (`TestLegacyOptIn`). The original "stored with a warning (actual)" sketch is stale.
 - **SEC-3:** submit a federated LoRA adapter from an unkeyed node with an oversized
   `dataset_size` → merged (actual, backward-compat mode) vs rejected (expected).
 - **SEC-6:** `python scripts/ci/bandit_ratchet.py` → exit 1 listing the two findings
@@ -252,23 +279,23 @@ manufacture findings and should be fixed at the root:
 | CQ-1 | Ruff `target-version = "py310"` (`pyproject.toml:385,389`) while `requires-python = ">=3.11,<3.15"` (:22). Manufactures false F821s (`BaseExceptionGroup` ×2 and future py311+ names). | M | P1 | 15 min | Set `py311` in both places; re-run ratchet; expect a small baseline *decrease* — review the diff line by line before `--update`. |
 | CQ-2 | Genuine test F821s: `Any` ×29, `SchemaConverter` ×17, `Request` ×3, `GBNFGrammar` ×2, singletons ×5 — all in `tests/`; `src/` is F821-clean. Mostly annotation-only under `from __future__ import annotations` (runtime-safe, still defects; one `Any` at runtime would be a NameError). | M | P1 | 2–3h | Add missing imports; for `SchemaConverter` decide per-file whether the test or the import is stale. Then baseline update in the same PR, with the ratchet diff attached to the PR description. |
 | CQ-3 | Largest files exceed reviewable size: `dist/ice_transport.py` 2,973, `observability/capacity_planning.py` 2,871, `dist/byzantine.py` 2,216, `api/server.py` 1,983, `core/coordinator.py` 1,911 lines. | M | P2 | days, incremental | Split along existing seams (server.py already has route modules; coordinator split is PROD O-06, status UNKNOWN — verify before scheduling). Rule going forward: no new file >800 lines without a note in the PR. |
-| CQ-4 | `src/distllm/cli/main.py` slimming (F-20): 2,293 lines, aspiration ~600 via assembly+implementation split. Blocks F-08/F-09/F-12/F-17/F-19-class cleanups per CLI-ANALYSIS. | M | P2 | 2–3 days | Do the split mechanically (move command bodies out, keep registration), behavior-identical, full CLI suite after each move. |
+| CQ-4 | `src/distllm/cli/main.py` slimming (F-20): 2,293 lines at the CLI-ANALYSIS base `df1404c3` (now 1,652 after the 2026-12-09 split `5dd1472f`), aspiration ~600 via assembly+implementation split. Blocks F-08/F-09/F-12/F-17/F-19-class cleanups per CLI-ANALYSIS. | M | P2 | 2–3 days | Do the split mechanically (move command bodies out, keep registration), behavior-identical, full CLI suite after each move. |
 | CQ-5 | TODO/FIXME debt is *low*: only 5 markers in tracked `.py`. The debt lives in registers instead — open items scattered across `docs/_map/`, `CLI-ANALYSIS.md`, and memory files with no single tracker. | L | P2 | 2h | This report's §2 tables are the consolidation; link them from a `docs/_map/00` index entry and stop adding parallel registers. |
 
 ### 2.6 Architectural problems
 
 | ID | Problem | Sev | Pri | Effort | Notes |
 |---|---|---|---|---|---|
-| ARCH-1 | Middleware ordering is implicit: ~17 `app.add_middleware()` calls in `api/server.py` execute in reverse registration order with no single ordered constant. Dedup executes outside Auth/RateLimit/PromptInjection (found August; fingerprint tenant-scoping since fixed — `dedup.py:36-45,143-145` verified today — but the *ordering* hazard remains: any future reordering silently re-breaks accounting). `ObservabilityMiddleware` is now mounted (`server.py:994`) — that half is closed. | H | P1 | 4–8h | Introduce `MIDDLEWARE_ORDER` constant + startup chain dump behind env flag + `tests/api/test_middleware_order.py` probe tests (August AP03 design, still sound). Dedup tenant fix: keep, and add the regression test that would have caught the original leak. |
+| ARCH-1 | Middleware ordering is implicit: 21 `app.add_middleware()` calls in `api/server.py` (17 unconditional + 4 conditional on env/ImportError) execute in reverse registration order with no single ordered constant. The August claim "Dedup executes outside Auth/RateLimit/PromptInjection" is **stale — re-verified 2026-12-22**: reorder `2c3a99c9` (2026-08-23) registered Dedup BEFORE Auth, so it now runs AFTER auth (`server.py:608-615` comment + registration; `tests/api/test_dedup_middleware.py:588-590` "dedup runs AFTER auth"; fingerprint tenant-scoping at `dedup.py:36-45,143-145` verified 2026-12-22). The *structural* hazard remains: any future reordering silently re-breaks accounting. `tests/api/test_middleware_order_assertion.py` exists and asserts RateLimit/Auth, Auth/Quota, Quota/PluginHook, Auth/DocsAuth, CSRF/Auth, CSRF/SecurityHeaders — but has no Dedup assertion. `ObservabilityMiddleware` is now mounted (`server.py:994`) — that half is closed. | H | P1 | 4–8h | Introduce `MIDDLEWARE_ORDER` constant + startup chain dump behind env flag + probe tests (August AP03 design, still sound; extend the existing `test_middleware_order_assertion.py` with a Dedup-inside-Auth assertion). Dedup tenant fix: keep, and add the regression test that would have caught the original leak (exists as `test_unauthenticated_replay_does_not_hit_authenticated_cache`). |
 | ARCH-2 | Moonshot modules ship unflagged alongside the core path (Byzantine 2,216 lines, DaaS marketplace, federated/DP, WebGPU, cloud spot arbitrage). Unclear to users (and verifiers) what is production vs exploratory. | M | P2 | 1 day | Add `EXPERIMENTAL` markers in module docstrings + docs index tiering; gate imports behind extras where they already are optional; see §7.4 for the flag/delete criteria. |
-| ARCH-3 | Plugin sandbox runs **in-process** on the RLIMIT path (the REL root cause). In-process isolation is fundamentally fragile: rlimits restored (PR #21) but netns/seccomp paths are process-wide and irreversible by design (documented in code). | H | P2 | 1–2 weeks | Move plugin execution to a subprocess boundary (multiprocessing/forkserver on POSIX, subprocess elsewhere) so isolation failures die in the child. Keep the in-process path only behind an explicit `level=INPROCESS` opt-in. The restored-rlimit regression test stays either way. |
+| ARCH-3 | Plugin sandbox runs **in-process** on the RLIMIT path (the REL root cause). In-process isolation is fundamentally fragile: rlimits restored (PR #21/#23) but netns/seccomp paths are process-wide and irreversible by design — the "documented in code" qualifier is **UNKNOWN — re-verify** (re-read 2026-12-22: `plugin_sandbox.py:426-510` documents what `unshare(CLONE_NEWNET)` and the seccomp filter do, but not that they are irreversible; only the rlimit hard-limit path is called irreversible, `:357`). | H | P2 | 1–2 weeks | Move plugin execution to a subprocess boundary (multiprocessing/forkserver on POSIX, subprocess elsewhere) so isolation failures die in the child. Keep the in-process path only behind an explicit `level=INPROCESS` opt-in (note: `INPROCESS` is not a current `IsolationLevel` member — `:231-243` has FULL/NETNS/RLIMIT/OFF — so this is a new level to add). The restored-rlimit regression test stays either way. |
 | ARCH-4 | Dependency-split confusion: PyPI `distllm 0.6.2.2/1.0.2` on PATH shadows this repo's CLI from a bare `distllm` invocation (verified repeatedly). Users installing from source still hit the stale script. | M | P2 | 4h | Docs: install via `pip install -e .` in a venv / verify entry point is `distllm.cli.main:main`. Code: consider a startup version-vs-metadata check in `main.py` (`importlib.metadata` version vs `__version__`) with a warning on mismatch. |
 
 ### 2.7 Technical debt summary
 
 | Item | Effort to clear | Business impact if not cleared |
 |---|---|---|
-| Release gate never green end-to-end (REL-1..5) | ~4h hands-on + CI waits | No PyPI releases; 0.7.0 stranded; coverage baseline never recorded |
+| Release gate never green end-to-end (REL-1..5) | ~1h secrets + rerun + verify (build-test green runs 11–13) | No PyPI releases; 0.7.0 stranded; coverage baseline never recorded |
 | Ruff backlog beyond ratchet (1,227 findings in the top 15 rules alone; full total higher) | weeks of opportunistic cleanup | Review noise; ratchet prevents growth but not rot |
 | Test F821s (CQ-2) | 2–3h | Latent NameErrors in test code; one runtime `Any` away from a red suite |
 | Coverage baseline 0.0 (PERF-3) | 30 min post-release | Silent coverage regression |
@@ -305,14 +332,14 @@ plus refinements discovered during the release saga.
 | ID | Enhancement | Effort | Benefit / trade-off |
 |---|---|---|---|
 | ENH-7 | Lazy-import completeness (PERF-2): extend the PEP 562 maps in `distllm/__init__.py` / `core/__init__.py` so torch-backed submodules load on attribute access; CI test asserts `import distllm` leaves `torch` and `transformers` out of `sys.modules`. | 1–2 days | CLI help, config validation, and tooling stop paying a ~500 MB import tax. Trade-off: lazy attribute errors surface later — mitigated by the CI test plus `distllm doctor` import probe. |
-| ENH-8 | Plugin sandbox subprocess boundary (ARCH-3). Keep `run_isolated` API stable; change the RLIMIT-level implementation to forkserver/subprocess with the same result/error contract. | 1–2 weeks | Isolation failures stop being process-fatal. This is the structural fix behind the nine-run saga's root cause; the rlimit-restore fix remains as defense in depth for the in-process fallback. |
+| ENH-8 | Plugin sandbox subprocess boundary (ARCH-3). Keep `run_isolated` API stable; change the RLIMIT-level implementation to forkserver/subprocess with the same result/error contract. | 1–2 weeks | Isolation failures stop being process-fatal. This is the structural fix behind the thirteen-run saga's root cause (runs 11–13 proved the soft-only rlimit restore, PR #23; a subprocess boundary removes the class entirely); the rlimit-restore fix remains as defense in depth for the in-process fallback. |
 | ENH-9 | Publish benchmark evidence (O-4/PERF-4): `BENCHMARKS.md` at repo root, generated by `benchmarks/run_competitive.py` on a documented host, with methodology inline (hardware, versions, seeds). CI job `benchmark-regression.yml` already exists — wire it to fail on >10% regression so the table stays honest. | 1 day + host time | The credibility gap closes with data instead of adjectives. Trade-off: publishing honest numbers includes unfavorable rows — that's the point. |
 
 ### 3.4 Distributed layer
 
 | ID | Enhancement | Effort | Benefit / trade-off |
 |---|---|---|---|
-| ENH-10 | QUIC/DHT/merge default flips (SEC-1/2/3) as one "secure by default" release slice, with migration notes and env escape hatches that warn loudly and carry a removal version. | 1–2 days total | Defaults stop being the vulnerability. Sequencing matters: SEC-2 (DHT secret) first — its plumbing is the template for the other two. |
+| ENH-10 | QUIC/DHT/merge default flips (SEC-1/2/3) as one "secure by default" release slice, with migration notes and env escape hatches that warn loudly and carry a removal version. **Re-verified 2026-12-22: the DHT half (SEC-2) already landed** (`5bb1b086`, fail-closed default + `DISTLLM_DHT_SECRET`/`DISTLLM_DHT_REQUIRE_SECRET`); remaining flips are SEC-1 and SEC-3. | 1–2 days total | Defaults stop being the vulnerability. SEC-2's landed plumbing is the template for the other two. |
 | ENH-11 | Ship the gRPC proto (BUG-1): add `distllm_grpc.proto` generation to the integrations build (reuse `.github/actions/generate-protobuf` pattern), delete the JSON fallback silent path, assert stub presence in the integration's test suite. | 4–8h | The integration works as documented instead of degrading invisibly. |
 
 ---
@@ -320,8 +347,9 @@ plus refinements discovered during the release saga.
 ## 4. Advanced Features
 
 Sophisticated capabilities that would materially change the product's position.
-Each is gated on the §2 release work — none of these should start while nine
-release failures remain unlanded, because none can ship until the gate passes anyway.
+Each is gated on the §2 release work — none of these should start while the
+release remains unpublished (thirteen runs, 0 publishes; runs 11–13 green in
+`build-test`, blocked only on unset secrets), because none can ship until the gate passes anyway.
 
 ### 4.1 ADV-03 — ICE/STUN/TURN internet joins (OPEN)
 
@@ -338,7 +366,7 @@ probe that reports the user's NAT type and whether direct/relayed ICE is expecte
 
 **What:** `cluster join --lend --privacy`: a lender contributes compute without
 seeing prompts/activations (homomorphic-style masking or TEE-backed execution;
-`security/tee.py` exists and is import-guarded). **Why it matters:** unlocks the
+`security/tee.py` exists; whether it is import-guarded is **UNKNOWN — re-verify** (no top-level import guard found: `cryptography` is imported unconditionally at `security/tee.py:46-51`, and no module in `src/` imports it; the module is a self-described SCAFFOLD software simulation, header lines 1-33). **Why it matters:** unlocks the
 "borrow a stranger's GPU" story — the strongest moat candidate in the August plan.
 **Effort:** 2–4 weeks (research-grade). **Dependencies:** SEC-1/2/3 default flips
 (encrypted activations over an unauthenticated channel is theater); a threat model
@@ -389,7 +417,7 @@ the repo's problem is unshipped evidence, not missing surface area.
 | NEW-3 | **Ollama quickstart doc + smoke test** (O-3): `docs/OLLAMA.md` tested by a CI job that registers the backend and runs the conformance probe against a stub HTTP server. | 4–8h docs + 2h test | Converts code-complete backend into a user-visible on-ramp. |
 | NEW-4 | **Backend conformance suite**: one parametrized contract test consumed by every `BackendAdapter` (vLLM, llama.cpp, ONNX, Triton, NIM, MLX, WebGPU, Ollama, TGI + builtins) — generate, stream, error shape, capability flags. | 2–3 days | August move #5's missing half. New backends become one-file additions with a green contract. |
 | NEW-5 | **`distllm doctor --net`** probe (supports ADV-03): NAT type, UDP reachability, TURN config check, printed as pass/fail lines like the rest of doctor. | 4h | Turns "internet join doesn't work" from a support thread into a self-diagnosis. |
-| NEW-6 | **Release-candidate dry-run workflow**: on every PR to master, run `release.yml`'s `build-test` job (not publish) against the merge result, so gate regressions surface on merge day — not on tag day, nine runs later. | 2–4h YAML | The nine-run saga cost ~2 months of wall-clock because the gate only ran on tags. This is the single cheapest insurance in the document. |
+| NEW-6 | **Release-candidate dry-run workflow**: on every PR to master, run `release.yml`'s `build-test` job (not publish) against the merge result, so gate regressions surface on merge day — not on tag day, thirteen runs later. | 2–4h YAML | The thirteen-run saga cost ~2 months of wall-clock because the gate only ran on tags (runs 1–10 all red; runs 11–13 green in `build-test`). This is the single cheapest insurance in the document. |
 | NEW-7 | **CodeGraph index** (`.codegraph/` absent — verified): `codegraph init` once, then structural queries (call chains, blast radius) replace ad-hoc grep during audits. | 15 min | Faster, more reliable impact analysis for the next audit; the August audit's manual call-chain work is the cost baseline. |
 
 ---
@@ -408,7 +436,7 @@ ratchets; mutation floor (`tests/mutation`, FLOOR=70 on `cache/crdt.py`).
 
 | ID | Gap | Strategy | Effort |
 |---|---|---|---|
-| TEST-1 | Release gate never ran green pre-tag (nine runs) | NEW-6 dry-run on PR merges; keep chunked recipe as the single source of truth shared by ci.yml and release.yml (already mirrored — add a CI assertion that the two test steps are identical) | 2–4h |
+| TEST-1 | Release gate never ran green pre-tag (runs 1–10 red in `build-test`; runs 11–13 green) | NEW-6 dry-run on PR merges; keep chunked recipe as the single source of truth shared by ci.yml and release.yml (already mirrored — add a CI assertion that the two test steps are identical) | 2–4h |
 | TEST-2 | Coverage baseline `0.0` — ratchet inert | Record on first green run (REL-5); thereafter per-module floors in `coverage-ratchet.json` bite. Track trend in the release notes. | 30 min |
 | TEST-3 | `test_a3_confidential_computing.py` unverified on a normal host (hypothesis-mmap failures on the remote container; e4 sibling later passed in PR #16, a3 did not get the same proof) | Run a3 on a plain Linux VM/laptop-class host; if hypothesis storage is the blocker, point `hypothesis` at a tmp profile in the test. Close with the green log pasted in the register. | 1–2h |
 | TEST-4 | Benchmark suite excluded from the green run (`-m 'not benchmark'`); Nov benchmark-exit-0 critical was fixed in the 154 batch but has no Dec green evidence | Nightly `benchmark-regression.yml` on a GPU runner; publish trend table (ENH-9). Until then, do not cite benchmark numbers anywhere. | host-dependent |
@@ -445,7 +473,8 @@ ratchets; mutation floor (`tests/mutation`, FLOOR=70 on `cache/crdt.py`).
 
 ### 7.1 Release engineering is the product's critical path
 
-Nine failed release runs, each peeling one layer, is not bad luck — it is the
+Thirteen release runs — runs 1–10 failing in `build-test`, runs 11–13 passing it
+and failing in publish — is not bad luck — it is the
 expected behavior of a gate that has never passed end-to-end: it finds defects in
 fail-fast order. The structural fixes: NEW-6 (dry-run the release gate on merges),
 one shared test recipe for ci.yml/release.yml (drift between them caused runs 1–3),
@@ -507,14 +536,48 @@ fully gitignored so a fresh clone stays light; the tracked tree is fine.
 
 ---
 
+## Addendum 2026-12-22 — fleet remediation status
+
+> Placed at the end of the report body (immediately before Appendix A) so the
+> 2026-12-12 analysis stays intact; wherever the two conflict, this addendum is
+> authoritative. Commit refs marked `[verify commit refs at integration]` are
+> placeholders filled during the integration pass.
+
+| Item | What changed (2026-12-13 → 2026-12-22) | Proof | Ref |
+|---|---|---|---|
+| REL-1..4 | PRs #22–#25 merged; `build-test` green runs 11–13; run 13: docker 12.6 image built + pushed, failed only at cosign (Fulcio `expired_token`, transient), vscode packaged; PyPI/VSCE still blocked on unset `PYPI_API_TOKEN` + `VSCE_PAT` | PR #22–#25; runs 48991271583 / 49000258757 / 49005802566 | [verify commit refs at integration] |
+| SEC-1 | QUIC peer verification now the default (fail-closed) + explicit `allow_insecure` opt-out; caller migration; WebRTC loud HTTP fallback; transport-adjacent URL/scheme handling hardened | tests + suite green | [verify commit refs at integration] |
+| SEC-2 | fail-closed default confirmed; DHT token parser fail-closed on hostile JSON; gossip HMAC now signs the whole message (closes `_body` re-wrap spoof) | tests + suite green | [verify commit refs at integration] |
+| SEC-3 | credit-ledger hardenings; merge path fails the round on any adapter load failure + loss-cap guard; opt-in signed submissions (API route + CLI signing helper, `require_signed_submissions`); route RBAC fixes | tests + suite green | [verify commit refs at integration] |
+| SEC-4 | gRPC channel pool keyed by transport security mode | test + suite green | [verify commit refs at integration] |
+| SEC-5 | mask-cancellation property tests confirmed; SecureAggregator input-validation hardening; wired into FederatedFineTuner/Aether (real secure aggregation, unknown-peer rejection, pairwise mask fix) | tests + suite green | [verify commit refs at integration] |
+| SEC-6 | bandit ratchet triaged — `# nosec` with justification at both sites; ratchet green | `bandit_ratchet.py` exit 0 | [verify commit refs at integration] |
+| BUG-1 | JSON-over-gRPC made the explicit contract; dead proto import + silent fallback removed; fabricated fallback catalogue removed | 13 tests + suite green | [verify commit refs at integration] |
+| BUG-2 | F-033 consumer-side snapshot-layout mismatch fixed (resolve / is_available / resolve_layer_subset / list_cached / remove) + layout tests; zero-byte shard rejection | layout tests + suite green | [verify commit refs at integration] |
+| CQ-1 | ruff `target-version` py311 + autofix (UP017/UP041); StrEnum conversion + `ErrorCode` literal fix | ratchet green | [verify commit refs at integration] |
+| CQ-2 | genuine F821 imports fixed across 10 test files; stale dead test file deleted | suite green | [verify commit refs at integration] |
+| ARCH-1 | single `MIDDLEWARE_ORDER` table; 4 ordering defects fixed; order snapshot + behavioral probes | tests + suite green | [verify commit refs at integration] |
+| PERF-2 | import tax cut: `distllm.core.differential_privacy` 498→29 MB (deferred torch imports; lazy security package map; `__dir__`) | import-isolation subprocess tests | [verify commit refs at integration] |
+| NEW-4 | backend conformance suite — 12 adapters × contract checks; gap fixes | suite green | [verify commit refs at integration] |
+| NEW-6 | release dry-run workflow mirroring `build-test` on master + parity drift guard | workflow + guard test | [verify commit refs at integration] |
+| ENH-9 | `BENCHMARKS.md` evidence index with methodology requirements; benchmark regression-gate repairs | gate tests + suite green | [verify commit refs at integration] |
+| Docs honesty | `check_docs_packages.py` gate wired into lint; `MARKETING.md` billing claim fixed; `OLLAMA.md` added | gate + lint green | [verify commit refs at integration] |
+| install.sh | single canonical `scripts/install.sh` (root becomes shim); CUDA detection from nvidia-smi header + driver compat table; honest dry-run; CI smoke workflow | 28 install tests + smoke | [verify commit refs at integration] |
+| REL-6 | master CI non-release reds triaged + fixes | CI runs green | [verify commit refs at integration] |
+| Pool isolation | `mock.patch` hoisted out of worker threads (grpc mock leak); env/singleton leaks between test files closed | suite green | [verify commit refs at integration] |
+
+---
+
 ## Appendix A — Closed-items ledger (do not re-litigate)
 
 **August P0s (12):** CLOSED — JWT HS256 fallback (CVSS 9.1), cross-model KV
 contamination, cache tenant scoping (CVSS 7.5), HA heartbeat fail-open (CVSS 8.6),
 ApiKeyRotator retirement, RED metrics never recorded, DP inference no-noise (now
 fail-closed), pipeline gRPC TLS default (per Dec register; verify via SEC-4 test).
-PARTIAL (opt-in enforcement — see SEC-1/2/3) — QUIC CERT_NONE, Kademlia DHT STORE,
-federated LoRA merge keying. PARTIAL — Aether aggregation (round-mixing closed;
+PARTIAL (opt-in enforcement — see SEC-1/3) — QUIC CERT_NONE,
+federated LoRA merge keying. CLOSED (re-verified 2026-12-22, fail-closed default
+since `5bb1b086`; legacy `allow_unauthenticated` opt-in remains) — Kademlia DHT
+STORE (SEC-2). PARTIAL — Aether aggregation (round-mixing closed;
 mask-cancellation claim pending SEC-5 verification).
 
 **August P1s (34):** 30 CLOSED including PagedAttention block leak, int8/int4 KV raw
@@ -536,7 +599,8 @@ done. ADV-01/02/04/05/09 foundations done. Open: ADV-03/06/07/08, ADD-11 (§4).
 **This session (Dec 2026):** mock/fabrication removal (`18929467`, `e20c31ca`),
 observe banner+cache defects (`c1efd79e`: 5.38s scrape → TTL cache; cp1252 `✓`
 crash on direct-import path), website FAQ/menu+a11y (PR #13, live-verified),
-release-gate layers 1–9 (PRs #14–#21 + local `894f7e59`).
+release-gate layers 1–13 (PRs #14–#25; `build-test` green runs 11–13, publish
+blocked only on unset secrets).
 
 **Not re-verified this pass (UNKNOWN, owned by named items):** P2/P3 August issues
 (43, not classified), PROD O-05…O-14 (O-04 default-flip superseded by SEC-4 note;
@@ -547,15 +611,19 @@ reds (REL-6), Vercel account block (environmental, ignore).
 
 | Claim | Evidence |
 |---|---|
-| 9 release runs, 0 publishes | GitHub Actions run history (runs 1–9, `build-test` failure, publish jobs `skipped`) |
-| rlimit root cause | `plugin_sandbox.py` pre-PR #21 read; restore + POSIX test in PR #21 |
-| Ratchet green 396/396 | Local `ruff_ratchet.py` exit 0 after `894f7e59` |
+| 13 release runs, 0 publishes (`build-test` green runs 11–13) | GitHub Actions run history: runs 48974890428 (10), 48991271583 (11), 49000258757 (12), 49005802566 (13) |
+| rlimit root cause + soft/hard refinement | `plugin_sandbox.py` pre-PR #21 read; restore + POSIX test in PR #21; soft-only lowering + `try/finally` + ERROR-logged restore in PR #23 |
+| Publish-layer code fixes | PR #24 (SBOM CLI, docker 12.1 base tag, vscode types/SVG icon, 6 integration READMEs); PR #25 (deadsnakes PPA for python3.12 in CUDA 12.1 image) |
+| Cosign transient failure (run 13) | Run 49005802566 log: Fulcio `expired_token`; docker 12.6 image built + pushed before the failure |
+| Secrets unset → PyPI/VSCE 403 | `gh secret list` empty; `PYPI_API_TOKEN` and `VSCE_PAT` unset; PyPI probed after runs 11/12/13 — 0.7.0 absent every time (tag still movable, REL-4) |
+| Ratchet green 396/396 | Local `ruff_ratchet.py` exit 0 after `894f7e59` (merged via PR #22) |
 | Bandit RED (2 findings) | Local `bandit_ratchet.py` output; sites read (`model_ops.py:72`, `plugin_marketplace.py:98`) |
 | Tree-spec off-by-one closed | `tree_speculative_decoder.py:349-354` read 2026-12-12 |
 | ModelHub cache_dir | `model_hub.py:203,216,362` grep 2026-12-12 |
 | Pipeline TLS default | `node_client.py:202,273` grep 2026-12-12 |
-| QUIC CERT_NONE fallback | `quic_transport.py:632-647` read 2026-12-12 |
-| Dedup tenant scoping | `dedup.py:36-45,143-145` grep 2026-12-12 |
+| QUIC CERT_NONE fallback | `dist/p2p/quic_transport.py:632-647` read 2026-12-12 (re-verified 2026-12-22; note `dist/quic_transport.py` is a separate client, no CERT_NONE there) |
+| Dedup tenant scoping | `dedup.py:36-45,143-145` grep 2026-12-12 (re-verified 2026-12-22; note reorder `2c3a99c9` 2026-08-23 moved Dedup inside Auth — report row ARCH-1 corrected) |
+| DHT STORE fail-closed default | `kademlia_dht.py:577-619,973-975,1017-1030` read 2026-12-22; flip `5bb1b086` 2026-08-25; tests `tests/dist/test_kademlia_dht.py::TestFailClosedDefault`/`TestLegacyOptIn` (report rows SEC-2 + Appendix A corrected) |
 | RED metrics mounted | `observability_middleware.py:122`, `server.py:994` grep 2026-12-12 |
 | Ollama backend registered | `backends/__init__.py:58,106,171` grep 2026-12-12 |
 | billing package absent | `src/distllm/billing/` missing; `docs/MARKETING.md` references it |
@@ -564,5 +632,6 @@ reds (REL-6), Vercel account block (environmental, ignore).
 | Version 0.7.0 vs PyPI 0.6.2.2 | `pyproject.toml:22` (requires-python), version field; PyPI index |
 | Scale counts | `git ls-files` (.py 1,860 · tests 979); per-package lines from `00 Module Index.md` |
 
-*End of report. Companion action: land REL-1..3 (the `894f7e59` PR + tag move +
-release run 10) — the only P0 engineering item; everything else sequences behind it.*
+*End of report. Companion action: set `PYPI_API_TOKEN` + `VSCE_PAT`, rerun run 13's
+failed publish jobs or move the tag + rerun, and verify PyPI serves 0.7.0 (run 14
+checklist, §2.1.1) — the only P0 engineering item; everything else sequences behind it.*
