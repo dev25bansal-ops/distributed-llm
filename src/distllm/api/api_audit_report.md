@@ -1,5 +1,7 @@
 # DistLLM API Layer — Deep-Dive Security & Architectural Audit
 
+> **⚠️ HISTORICAL SNAPSHOT (2026-07-16)** — preserved for the audit trail; line numbers and findings describe the code as of that date. In particular, CRITICAL-01 (middleware registration order) was fixed by the ARCH-1 refactor (2026-12-22): all user middleware is registered from the single ordered `MIDDLEWARE_ORDER` table in `server.py` — Auth wraps RateLimit, PromptInjection, DocsAuth, Quota and Dedup; RequestID runs before Auth; SecurityHeaders/CORS wrap the rejecting layers — locked by `tests/api/test_middleware_order.py` and `tests/api/test_middleware_order_assertion.py`. Living docs: `docs/threat-model.md`, `docs/ARCHITECTURE.md`, `docs/SECURITY_HARDENING.md`.
+
 **Auditor:** Senior API Architect  
 **Date:** 2026-07-16  
 **Scope:** `D:\distributed-llm\src\distllm\api\` — 42 Python source files, ~11,413 lines  

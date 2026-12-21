@@ -560,8 +560,9 @@ class ChatCompletionResponse(BaseModel):
             },
         },
         400: ERR_ENTRY("Model not found, adapter not found, or invalid request", type_="invalid_request_error", code="400"),
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
-        403: ERR_ENTRY("Authenticated but not permitted (e.g. non-admin using X-Model-Router bypass)", type_="auth_error", code="forbidden"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup — unauthenticated requests always get 401", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Authenticated but not permitted (e.g. non-admin using X-Model-Router bypass) — or blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded or tokenizer not available", type_="service_unavailable", code="503"),
         504: ERR_ENTRY("Request exceeded the 300s inference timeout", type_="timeout_error", code="504"),
@@ -998,10 +999,12 @@ class ChatCompletionResponseV2(ChatCompletionResponse):
     response_model=ChatCompletionResponseV2,
     responses={
         400: ERR_ENTRY("Model not found, adapter not found, or invalid request", type_="invalid_request_error", code="400"),
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded or tokenizer not available", type_="service_unavailable", code="503"),
-        504: ERR_ENTRY("Request exceeded the 300s inference timeout", type_="timeout_error", code="504"),
+        504: ERR_ENTRY("Inference timeout exceeded", type_="timeout_error", code="504"),
     },
 )
 async def chat_completions_v2(request: Request, body: ChatCompletionRequest):

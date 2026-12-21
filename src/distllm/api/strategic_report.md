@@ -1,5 +1,7 @@
 # DistLLM API Layer — Strategic Analysis Report
 
+> **⚠️ HISTORICAL SNAPSHOT (2026-07-16)** — preserved for the audit trail. The middleware-ordering concern (§ Architecture Concerns #1) was fixed by the ARCH-1 refactor (2026-12-22): execution order is the `MIDDLEWARE_ORDER` table in `server.py` — Sso → Observability → Tracing → SecurityHeaders → CORS → BodyCache → CostTracking → CircuitBreaker → Backpressure → RequestSizeLimit → RequestID → CSRF → Auth → RequestRateLimit → PromptInjection → DocsAuth → Quota → PluginHook → Dedup → Timeout (unauthenticated requests get 401 from Auth before PromptInjection/RateLimit/Dedup run). Living docs: `docs/threat-model.md`, `docs/ARCHITECTURE.md`.
+
 **Date:** 2026-07-16  
 **Scope:** `D:\distributed-llm\src\distllm\api\` — 42 Python source files, ~11,413 lines  
 **Analyst:** Strategic Product & Architecture Review

@@ -15,6 +15,16 @@ is shared by:
 | `ObservabilityMiddleware` | `src/distllm/api/observability_middleware.py` | RED metrics (requests/errors/duration), optional cost/GPU-hour metrics |
 | `/metrics` route | `src/distllm/api/routes/health.py` | Serves the registry via `generate_latest` |
 
+**Middleware chain visibility:** the effective user-middleware chain (outermost
+first) is exposed in-process as `distllm.api.server.EFFECTIVE_MIDDLEWARE` (class
+names, built from `app.user_middleware`) and `distllm.api.server.APPLIED_MIDDLEWARE`
+(short row names mounted from the `MIDDLEWARE_ORDER` table). Set
+`DISTLLM_DEBUG_MIDDLEWARE=1` to log the chain once at startup
+(`Effective middleware chain (outermost -> innermost, N layers): ...`). This is
+how operators confirm `ObservabilityMiddleware` sits just inside `SsoMiddleware`
+and outside every other user layer, so it records RED metrics for auth
+rejections too.
+
 ## How `/metrics` composes its output
 
 1. **API-layer registry** (always present): the full `DistLLMPrometheusExporter`

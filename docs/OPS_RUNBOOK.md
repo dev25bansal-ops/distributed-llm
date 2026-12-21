@@ -217,6 +217,39 @@ openssl s_client -connect coordinator:50050 -servername coordinator
 
 ---
 
+## Verifying the middleware chain
+
+All user middleware is mounted from the single ordered `MIDDLEWARE_ORDER`
+table in `src/distllm/api/server.py` (applied in reverse; `SsoMiddleware` is
+mounted outermost last by `setup_sso(app)`). To confirm the effective chain
+on a running deployment, start it with the opt-in debug flag:
+
+```bash
+export DISTLLM_DEBUG_MIDDLEWARE=1
+distllm-api --model <model> ...
+# log line at import/startup:
+# Effective middleware chain (outermost -> innermost, 20 layers):
+#   SsoMiddleware -> ObservabilityMiddleware -> ... -> TimeoutMiddleware
+```
+
+Without the flag the chain is still available in-process:
+`distllm.api.server.EFFECTIVE_MIDDLEWARE` (class names, outermost first, built
+from `app.user_middleware`) and `distllm.api.server.APPLIED_MIDDLEWARE` (short
+row names the table mounted). The canonical order and its invariants are
+locked by `tests/api/test_middleware_order.py` and
+`tests/api/test_middleware_order_assertion.py`; any change to the chain
+should update `EXPECTED_EXECUTION_ORDER` in the former on purpose.
+
+Expected default order: Sso → Observability → Tracing → SecurityHeaders →
+CORS → BodyCache → CostTracking → CircuitBreaker → Backpressure →
+RequestSizeLimit → RequestID → CSRF → Auth → RequestRateLimit →
+PromptInjection → DocsAuth → Quota → PluginHook → Dedup → Timeout.
+(`ContentModeration` appears after PromptInjection with `DISTLLM_MODERATION=1`;
+`SemanticCache` after Quota with `DISTLLM_SEMANTIC_CACHE=1`; Quota is omitted
+with `DISTLLM_QUOTA_ENABLED=0`.)
+
+---
+
 ## Monitoring Checklist
 
 ### Daily

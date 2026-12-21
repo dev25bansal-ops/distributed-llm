@@ -44,9 +44,10 @@ aliases:
 | `persistent_store.py` | 203 | SQLite for batch/files/fine-tuning |
 | `semantic_cache.py` | 278 | embedding-similarity semantic cache middleware |
 
-### Middleware stack (registration order in `server.py`)
-CORS → SecurityHeaders → CSRF → Timeout → **Auth** → RequestID → RequestRateLimit → Dedup → PromptInjection → (ContentModeration) → DocsAuth → RequestSizeLimit → Backpressure → CircuitBreaker → (PluginHook) → (CostTracking) → BodyCache → Tracing.
-_Raw-ASGI `WAF` (`waf.py`) runs apart from this stack. SSO middleware (`sso_middleware.setup_sso`) is mounted at the outer edge (registered after tracing) — it tries SSO JWT first and falls through to API-key auth._
+### Middleware stack (execution order, outermost → innermost; `MIDDLEWARE_ORDER` in `server.py`)
+Sso → Observability → Tracing → SecurityHeaders → CORS → BodyCache → CostTracking → CircuitBreaker → Backpressure → RequestSizeLimit → RequestID → CSRF → **Auth** → RequestRateLimit → PromptInjection → (ContentModeration) → DocsAuth → (Quota) → (SemanticCache) → PluginHook → Dedup → Timeout.
+_All user middleware is registered from the single ordered `MIDDLEWARE_ORDER` table in `server.py` (applied in reverse); parenthesized layers are env-gated (Quota on by default via `DISTLLM_QUOTA_ENABLED`, ContentModeration via `DISTLLM_MODERATION`, SemanticCache via `DISTLLM_SEMANTIC_CACHE`). `SsoMiddleware` is mounted outermost by `sso_middleware.setup_sso(app)` after the table — it tries SSO JWT first and falls through to API-key auth. `RequestRateLimit` and `PromptInjection` run inside Auth (unauthenticated requests get 401 from Auth first); SecurityHeaders/CORS sit outside Auth so rejections carry the headers. `DISTLLM_DEBUG_MIDDLEWARE=1` logs the effective chain at startup._
+_Raw-ASGI `WAF` (`waf.py`) is not part of this stack: `add_waf_middleware()` exists but `server.py` never calls it._
 
 | middleware file | LOC | purpose |
 |-----------------|-----|---------|

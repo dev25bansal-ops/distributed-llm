@@ -75,11 +75,17 @@ def test_quota_middleware_importable_and_registered():
 
     # The server module must reference the same QuotaMiddleware (wired in).
     # Rather than execute the heavy server stack, assert the wiring textually:
-    # the import is from distllm.api.quota_middleware and add_middleware is
-    # called with QuotaMiddleware.
+    # the import is from distllm.api.quota_middleware and QuotaMiddleware is
+    # listed in the single MIDDLEWARE_ORDER table (ARCH-1: all middleware is
+    # registered through that table, not via scattered app.add_middleware
+    # calls; _apply_middleware_order registers every table entry).
     server_src = (_REPO_SRC / "distllm/api/server.py").read_text(encoding="utf-8")
     assert "from distllm.api.quota_middleware import QuotaMiddleware" in server_src
-    assert "app.add_middleware(QuotaMiddleware)" in server_src
+    assert "MIDDLEWARE_ORDER" in server_src
+    # QuotaMiddleware appears as a table entry (name, class, kwargs, predicate).
+    assert '"quota"' in server_src and "QuotaMiddleware," in server_src
+    # And the table is actually applied to the app.
+    assert "_apply_middleware_order(app, MIDDLEWARE_ORDER)" in server_src
 
 
 def test_quota_middleware_enforces_429(monkeypatch):

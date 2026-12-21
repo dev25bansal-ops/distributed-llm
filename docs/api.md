@@ -37,6 +37,33 @@ The API key is shown on startup. Use it in requests:
 curl -H "Authorization: Bearer your-secret-key" http://localhost:8000/v1/models
 ```
 
+### Request pipeline and error precedence
+
+Every user middleware is mounted from the single ordered `MIDDLEWARE_ORDER`
+table in `src/distllm/api/server.py`; the effective execution order
+(outermost → innermost, default env) is:
+
+```
+Sso -> Observability -> Tracing -> SecurityHeaders -> CORS -> BodyCache
+-> CostTracking -> CircuitBreaker -> Backpressure -> RequestSizeLimit
+-> RequestID -> CSRF -> Auth -> RequestRateLimit -> PromptInjection
+-> DocsAuth -> Quota -> PluginHook -> Dedup -> Timeout
+```
+
+(`ContentModeration` sits between `PromptInjection` and `DocsAuth` when
+`DISTLLM_MODERATION=1`; `SemanticCache` sits between `Quota` and
+`PluginHook` when `DISTLLM_SEMANTIC_CACHE=1`; `Quota` can be disabled with
+`DISTLLM_QUOTA_ENABLED=0`. Set `DISTLLM_DEBUG_MIDDLEWARE=1` to log the
+effective chain at startup.)
+
+Because `AuthMiddleware` runs before the rate limiter, the injection
+classifier and the dedup cache, an unauthenticated request — regardless of
+its body — is rejected with **401 `auth_error`** first. The **403
+`prompt_injection_detected`** response is only reachable by an authenticated
+caller. Every rejection (401/403/413/429/503) carries the security headers
+(`Content-Security-Policy`, `X-Frame-Options: DENY`), CORS headers, and the
+`X-Request-ID` echo.
+
 ## Endpoints
 
 ### Chat Completions
@@ -136,9 +163,12 @@ const response = await client.chat.completions.create({
 
 | Status | Code | Description |
 |--------|------|-------------|
-| 401 | auth_error | Invalid or missing API key |
+| 401 | auth_error | Invalid or missing API key (checked before rate limiting, prompt-injection scanning and dedup: unauthenticated requests always get 401) |
+| 403 | prompt_injection_detected | Authenticated request blocked by `PromptInjectionMiddleware` (score ≥ 0.9) |
+| 413 | request_too_large | Request body exceeds the size limit (default 32 MB) |
 | 429 | auth_rate_limit | Too many failed auth attempts |
-| 429 | rate_limit | Rate limit exceeded |
+| 429 | rate_limit | Rate limit exceeded (per `ip\|api_key_id`) |
+| 429 | quota_exceeded | Per-tenant quota exceeded |
 | 504 | timeout_error | Request exceeded timeout |
 | 503 | node_unavailable | Worker node unavailable or unreachable |
 

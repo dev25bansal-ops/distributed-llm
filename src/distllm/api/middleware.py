@@ -652,6 +652,12 @@ class RequestRateLimitMiddleware(BaseHTTPMiddleware):
       direct peers), so header rotation cannot mint fresh buckets, and the
       API-key half means an exhausted ``ip|old_key`` bucket stays limited
       even as new keys appear.
+
+    Placement: mounted from ``MIDDLEWARE_ORDER`` INSIDE both
+    ``RequestIDMiddleware`` and ``AuthMiddleware`` (order: request_id -> auth
+    -> request_rate_limit), so the key above sees the authenticated
+    ``api_key_id`` and the 429 body embeds ``request.state.request_id``.
+    Unauthenticated requests never reach this layer — Auth answers 401 first.
     """
 
     # M-09: Cache env var at class level instead of reading on every request
