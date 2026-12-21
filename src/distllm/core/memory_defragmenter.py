@@ -14,6 +14,7 @@ import enum
 import threading
 import time
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from distllm._optional_deps import optional_import
@@ -51,7 +52,7 @@ class DefragPolicy(str, enum.Enum):
         return 128
 
 
-class TieredCompactionLevel(str, enum.Enum):
+class TieredCompactionLevel(StrEnum):
     L1_HOT = "l1_hot"
     """Compact within GPU memory. Fast, no offloading."""
 

@@ -405,7 +405,10 @@ select = ["E", "F", "W", "I", "N", "UP", "YTT", "ANN", "BLE", "SIM"]
 # per-file-ignored below for the remaining sites pending manual migration
 # (it changes `str(member)` from "X.MEMBER" to the value). Converted so far:
 # DeviceClass (advanced_scheduling/heterogeneous.py), Objective
-# (core/unified_sla_router.py), DeviceKind (security/edge_attestation.py).
+# (core/unified_sla_router.py), DeviceKind (security/edge_attestation.py),
+# ErrorCode (api/errors.py), StepType (core/pipeline_composer.py),
+# TieredCompactionLevel (core/memory_defragmenter.py; DefragPolicy remains
+# str,Enum in that file, hence its entry stays below).
 ignore = ["ANN", "BLE", "F401", "E402", "E501"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -416,7 +419,6 @@ ignore = ["ANN", "BLE", "F401", "E402", "E501"]
 # Converted files are intentionally absent so the rule guards them.
 "integrations/gpu_spot_orchestrator.py" = ["UP042"]
 "src/distllm/api/circuit_breaker_middleware.py" = ["UP042"]
-"src/distllm/api/errors.py" = ["UP042"]
 "src/distllm/api/middleware.py" = ["UP042"]
 "src/distllm/api/prompt_injection.py" = ["UP042"]
 "src/distllm/api/rate_limiter_unified.py" = ["UP042"]
@@ -436,7 +438,6 @@ ignore = ["ANN", "BLE", "F401", "E402", "E501"]
 "src/distllm/core/evaluation_harness.py" = ["UP042"]
 "src/distllm/core/heterogeneous_scheduler.py" = ["UP042"]
 "src/distllm/core/memory_defragmenter.py" = ["UP042"]
-"src/distllm/core/pipeline_composer.py" = ["UP042"]
 "src/distllm/core/plugin_marketplace.py" = ["UP042"]
 "src/distllm/core/plugin_sandbox.py" = ["UP042"]
 "src/distllm/core/smart_model_router.py" = ["UP042"]

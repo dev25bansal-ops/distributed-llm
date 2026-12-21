@@ -6,7 +6,7 @@ Maps DistLLM error types to OpenAI-compatible error codes.
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -59,7 +59,7 @@ class FeatureDisabledError(HTTPException):
         self.feature = feature
 
 
-class ErrorCode(str, Enum):
+class ErrorCode(StrEnum):
     """Standardized error codes matching OpenAI API conventions.
 
     Every code is a string enum so it serialises to the JSON wire format
@@ -91,7 +91,7 @@ class ErrorResponse(BaseModel):
         default_factory=lambda: {
             "message": "",
             "type": "api_error",
-            "code": str(ErrorCode.SERVER_ERROR),
+            "code": ErrorCode.SERVER_ERROR.value,
             "param": None,
             "request_id": None,
         }
@@ -285,7 +285,7 @@ def error_openapi_entry(
     *,
     message: str = "",
     type_: str = "invalid_request_error",
-    code: str = str(ErrorCode.INVALID_REQUEST),
+    code: str = ErrorCode.INVALID_REQUEST.value,
 ) -> dict:
     """Build an OpenAPI response entry showing the standard error envelope.
 
