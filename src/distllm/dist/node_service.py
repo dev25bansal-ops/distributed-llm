@@ -202,6 +202,12 @@ class NodeServicer(_NodeServiceServicerBase):
         req_key = getattr(request, 'cluster_key', None)
         if not req_key:
             return False
+        # hmac.compare_digest raises TypeError on non-str / non-ASCII args
+        # (hostile protobuf values); treat those as authentication failure.
+        if not isinstance(req_key, str) or not req_key.isascii():
+            return False
+        if not isinstance(self._cluster_key, str) or not self._cluster_key.isascii():
+            return False
         return hmac.compare_digest(req_key, self._cluster_key)
 
     def ForwardPass(self, request, context):
@@ -702,6 +708,12 @@ class ClusterKeyInterceptor(_ServerInterceptorBase):
             # No key provided — reject
             return self._unauthenticated_handler
 
+        # hmac.compare_digest raises TypeError on non-str / non-ASCII args
+        # (hostile metadata values); treat those as invalid credentials.
+        if not isinstance(req_key, str) or not req_key.isascii():
+            return self._unauthenticated_handler
+        if not isinstance(self._cluster_key, str) or not self._cluster_key.isascii():
+            return self._unauthenticated_handler
         if not hmac.compare_digest(req_key, self._cluster_key):
             # Invalid key — reject
             return self._unauthenticated_handler

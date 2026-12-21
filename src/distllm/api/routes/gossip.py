@@ -59,8 +59,21 @@ async def exchange_gossip_advertisement(peer_advertisement: dict, request: Reque
         raise HTTPException(status_code=403, detail="Gossip message must include HMAC signature")
     if not protocol.verify_message(dict(peer_advertisement)):
         raise HTTPException(status_code=403, detail="Invalid gossip message HMAC")
-    protocol.process_advertisement(peer_advertisement)
-    return protocol.advertise()
+    if peer_advertisement.get("type") == "bloom_exchange":
+        # Bloom pre-check exchange (GossipReplicator._sync_with_bloom_precheck)
+        # posts a signed bloom_exchange dict to this same endpoint.  It must be
+        # dispatched to handle_bloom_exchange(); process_advertisement() expects
+        # cache_prefixes and would crash with KeyError (500).
+        response = protocol.handle_bloom_exchange(peer_advertisement)
+    else:
+        protocol.process_advertisement(peer_advertisement)
+        response = protocol.advertise()
+    # Sign the response when a deployment-wide shared key exists so the peer
+    # can verify it (mirrors /gossip/fetch).  Node-local dev keys differ per
+    # node; an attached signature would be unverifiable there.
+    if getattr(protocol, "has_shared_hmac_key", False) and "_hmac" not in response:
+        response = protocol.sign_message(response)
+    return response
 
 
 @router.post(

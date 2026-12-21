@@ -221,7 +221,12 @@ class GossipTransport:
     def _sign_message(self, data: dict) -> dict:
         if self._hmac_key is None:
             return data
-        msg = dict(data)
+        # Sign everything except any pre-existing _hmac: a message that was
+        # already signed (e.g. by GossipProtocol.sign_message) must not have
+        # the old signature folded into the signed bytes, otherwise the
+        # re-signed message fails verify_message() on the receiver (which
+        # drops _hmac before hashing).
+        msg = {k: v for k, v in dict(data).items() if k != "_hmac"}
         serialized = json.dumps(msg, separators=(",", ":"), sort_keys=True).encode("utf-8")
         signature = hmac.new(
             self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
@@ -235,16 +240,26 @@ class GossipTransport:
         Returns ``True`` when no key is configured (legacy unauthenticated
         mode — callers log their own loud warning at construction time).
         With a configured key, missing/malformed/invalid signatures all
-        fail closed in constant time.
+        fail closed in constant time, and hostile input types return False
+        rather than raising.
         """
         if self._hmac_key is None:
             return True
+        if not isinstance(data, dict):
+            return False
         signature = data.get("_hmac")
-        if not isinstance(signature, str):
+        # hmac.compare_digest raises TypeError for non-str and non-ASCII str
+        # arguments — reject both instead of raising.
+        if not isinstance(signature, str) or not signature.isascii():
             return False
         unsigned = dict(data)
         unsigned.pop("_hmac", None)
-        serialized = json.dumps(unsigned, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        try:
+            serialized = json.dumps(unsigned, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            # Unserializable / huge-int / deeply nested hostile bodies are
+            # simply invalid signatures, never a verifier crash.
+            return False
         expected = hmac.new(
             self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
         ).hexdigest()
@@ -281,6 +296,22 @@ class GossipTransport:
 
             if response.status_code == 200:
                 peer_ad = json.loads(response.text)
+                # SECURITY: the exchange response is consumed as a signed
+                # advertisement by GossipReplicator.sync_once.  When this node
+                # holds a shared HMAC key, reject a response that is missing
+                # or fails verification rather than passing unsigned /
+                # tampered data up the stack (mirrors request_kv_cache).
+                if self._hmac_key is not None:
+                    if not isinstance(peer_ad, dict) or "_hmac" not in peer_ad:
+                        logger.warning(
+                            f"Gossip exchange with {peer_id}: response missing HMAC signature — rejecting"
+                        )
+                        return None
+                    if not self._verify_message(peer_ad):
+                        logger.warning(
+                            f"Gossip exchange with {peer_id}: response failed HMAC verification — rejecting"
+                        )
+                        return None
                 logger.debug(
                     f"Gossip exchange with {peer_id}: "
                     f"{peer_ad.get('total_cache_entries', 0)} entries"

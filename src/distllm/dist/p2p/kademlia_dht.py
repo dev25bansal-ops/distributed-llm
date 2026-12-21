@@ -982,8 +982,9 @@ class KademliaDHT:
         if expires_int < now - STORE_TOKEN_SKEW or expires_int > now + STORE_TOKEN_SKEW:
             return False
         # Wire JSON may carry non-string tokens (int/list/dict/bool); treat
-        # anything that is not a str as an untrusted, invalid token.
-        if not isinstance(token, str):
+        # anything that is not an ASCII str as an untrusted, invalid token.
+        # hmac.compare_digest raises TypeError on non-ASCII str arguments.
+        if not isinstance(token, str) or not token.isascii():
             return False
         expected = self._make_store_token(node_id_hex, key, value_hex, expires_int)
         return hmac.compare_digest(expected, token)
