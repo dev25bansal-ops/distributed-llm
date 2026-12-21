@@ -28,6 +28,17 @@ def federate_train(
     rounds: int = typer.Option(1, "--rounds", help="Number of federated rounds"),
     host: str = typer.Option("localhost", "--host", help="Coordinator host"),
     port: int = typer.Option(8000, "--port", "-p", help="API server port"),
+    signing_key: str = typer.Option(
+        "",
+        "--signing-key",
+        envvar="DISTLLM_FEDERATED_SIGNING_KEY",
+        help=(
+            "Base64 Ed25519 private key seed used to sign adapter "
+            "submissions (or DISTLLM_FEDERATED_SIGNING_KEY). When set, the "
+            "submit request carries a `signature` over "
+            "node_id|round_id|adapter_path|loss|dataset_size."
+        ),
+    ),
 ):
     """Run federated fine-tuning: train LoRA locally, submit to coordinator for merging."""
     import httpx
@@ -97,16 +108,50 @@ def federate_train(
         # 3. Submit to coordinator for merging
         console.print("  Submitting to coordinator...")
         round_ok = False
+        node_id = f"cli-{adapter}"
+        submit_body = {
+            "node_id": node_id,
+            "adapter_path": adapter_path,
+            "loss": result["avg_loss"],
+            "dataset_size": result["steps"],
+        }
         try:
             with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
+                if signing_key:
+                    # SECURITY (SEC-3): sign the canonical payload the
+                    # coordinator verifies:
+                    # node_id|round_id|adapter_path|loss|dataset_size.
+                    # round_id comes from the live current round.
+                    from distllm.cli.federate_signing import (
+                        sign_adapter_submission,
+                    )
+
+                    stats_resp = client.get(
+                        f"{base_url}/v1/federated/stats"
+                    )
+                    round_id = (
+                        stats_resp.json().get("current_round_id")
+                        if stats_resp.status_code == 200 else None
+                    )
+                    if not round_id:
+                        console.print(
+                            "  [yellow]No active federated round; start one "
+                            "at POST /v1/federated/rounds before submitting "
+                            "a signed adapter[/yellow]"
+                        )
+                        round_ok = False
+                        raise typer.Exit(1)
+                    submit_body["signature"] = sign_adapter_submission(
+                        signing_key,
+                        node_id=node_id,
+                        round_id=round_id,
+                        adapter_path=adapter_path,
+                        loss=result["avg_loss"],
+                        dataset_size=result["steps"],
+                    )
                 resp = client.post(
                     f"{base_url}/v1/federated/rounds/submit",
-                    json={
-                        "node_id": f"cli-{adapter}",
-                        "adapter_path": adapter_path,
-                        "loss": result["avg_loss"],
-                        "dataset_size": result["steps"],
-                    },
+                    json=submit_body,
                 )
                 if resp.status_code == 200:
                     console.print("  [green]Submitted successfully[/green]")
@@ -159,6 +204,57 @@ def federate_train(
             raise typer.Exit(1)
 
     console.print(f"\n[green]Federated training complete[/green] ({rounds} round(s))")
+
+
+@federate_app.command("register-key")
+def federate_register_key(
+    node_id: str = typer.Option(..., "--node-id", help="Node ID whose key is registered"),
+    signing_key: str = typer.Option(
+        "",
+        "--signing-key",
+        envvar="DISTLLM_FEDERATED_SIGNING_KEY",
+        help=(
+            "Base64 Ed25519 private key seed (or "
+            "DISTLLM_FEDERATED_SIGNING_KEY); the matching public key is "
+            "derived and registered."
+        ),
+    ),
+    public_key: str = typer.Option(
+        "", "--public-key", help="Register this base64 public key directly"
+    ),
+    host: str = typer.Option("localhost", "--host", help="Coordinator host"),
+    port: int = typer.Option(8000, "--port", "-p", help="API server port"),
+):
+    """Register a node's Ed25519 public key for signed federated submissions."""
+    import httpx
+
+    key_b64 = public_key.strip()
+    if not key_b64:
+        if not signing_key:
+            console.print(
+                "[red]Provide --public-key or --signing-key "
+                "(or DISTLLM_FEDERATED_SIGNING_KEY)[/red]"
+            )
+            raise typer.Exit(1)
+        from distllm.cli.federate_signing import derive_public_key_b64
+
+        key_b64 = derive_public_key_b64(signing_key)
+
+    try:
+        with httpx.Client(timeout=10.0, headers=_cli_auth_headers()) as client:
+            resp = client.post(
+                f"http://{host}:{port}/v1/federated/nodes/{node_id}/public-key",
+                json={"public_key": key_b64},
+            )
+    except httpx.ConnectError:
+        console.print("[red]Could not connect to coordinator[/red]")
+        raise typer.Exit(1)
+
+    if resp.status_code == 200:
+        console.print(f"[green]Registered public key for {node_id}[/green]")
+        return
+    console.print(f"[red]Registration failed ({resp.status_code}):[/red] {resp.text[:160]}")
+    raise typer.Exit(1)
 
 
 @federate_app.command("status")

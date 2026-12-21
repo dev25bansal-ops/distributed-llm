@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -89,6 +90,7 @@ class FederatedMergeCoordinator:
         rounds_per_checkpoint: int = 5,
         max_dataset_size: int = 1_000_000,
         credit_ledger: CreditLedger | None = None,
+        require_signed_submissions: bool | None = None,
     ):
         self._adapter_mgr = adapter_manager
         # Federated incentive ledger (M14): credited on adapter submit,
@@ -100,6 +102,24 @@ class FederatedMergeCoordinator:
         # Upper bound on a node's self-reported dataset size so a single node
         # cannot dominate the federated average.
         self._max_dataset_size = max_dataset_size
+
+        # SECURITY (SEC-3): opt-in fail-closed signing mode. Resolution order:
+        # constructor arg -> DISTLLM_FEDERATED_REQUIRE_SIGNED env var -> False.
+        # When True, a submission from a node WITHOUT a registered public key
+        # is rejected (unkeyed nodes cannot submit unsigned). Default stays
+        # False for backward compatibility; it will flip in a future release.
+        if require_signed_submissions is None:
+            env_val = os.environ.get("DISTLLM_FEDERATED_REQUIRE_SIGNED", "").strip().lower()
+            require_signed_submissions = env_val in ("1", "true", "yes", "on")
+        self.require_signed_submissions = bool(require_signed_submissions)
+        if not self.require_signed_submissions:
+            logger.warning(
+                "FederatedMergeCoordinator: require_signed_submissions is "
+                "disabled (default). Unkeyed nodes may submit unsigned; this "
+                "default will flip to fail-closed in a future release. Set "
+                "require_signed_submissions=True or "
+                "DISTLLM_FEDERATED_REQUIRE_SIGNED=1 to opt in now."
+            )
 
         # SECURITY/FIX: in the inverse-loss ("weighted") merge strategy, a
         # node's weight is 1/loss with loss self-reported. Cap each node's
@@ -266,6 +286,18 @@ class FederatedMergeCoordinator:
                 if not _verify_bytes(public_key, message, signature):
                     logger.warning(f"Node {node_id}: invalid adapter submission signature")
                     return False
+            elif self.require_signed_submissions:
+                # SECURITY (SEC-3 opt-in): fail closed. With
+                # require_signed_submissions=True a node without a registered
+                # public key cannot submit unsigned either.
+                logger.warning(
+                    f"Node {node_id}: signed adapter required "
+                    "(require_signed_submissions=True) but no public key "
+                    "registered; register a key via register_node_public_key() "
+                    "or opt out with require_signed_submissions=False / "
+                    "DISTLLM_FEDERATED_REQUIRE_SIGNED=0"
+                )
+                return False
 
             already_submitted = node_id in self._current_round.node_weights
 
@@ -566,6 +598,12 @@ class FederatedMergeCoordinator:
                 "merge_strategy": self._merge_strategy,
                 "current_round": (
                     self._current_round.round_number
+                    if self._current_round else None
+                ),
+                # Additive: lets a client (CLI) sign the canonical
+                # node_id|round_id|... submission payload.
+                "current_round_id": (
+                    self._current_round.round_id
                     if self._current_round else None
                 ),
                 "current_round_status": (

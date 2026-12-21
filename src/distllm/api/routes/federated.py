@@ -33,6 +33,25 @@ class SubmitAdapterRequest(BaseModel):
     adapter_path: str = Field(..., description="Path to trained adapter weights")
     loss: float = Field(..., description="Final training loss")
     dataset_size: int = Field(default=0, ge=0, description="Dataset size used")
+    signature: str = Field(
+        default="",
+        description=(
+            "Base64 Ed25519 signature over "
+            "`node_id|round_id|adapter_path|loss|dataset_size`. Required "
+            "once the node's public key is registered (or when the "
+            "coordinator runs with require_signed_submissions=True)."
+        ),
+    )
+
+
+class RegisterPublicKeyRequest(BaseModel):
+    public_key: str = Field(
+        ...,
+        description=(
+            "Base64 Ed25519 public key (32 raw bytes, e.g. from "
+            "distllm.dist.byzantine._encode_public_key)"
+        ),
+    )
 
 
 class FederatedStatsResponse(BaseModel):
@@ -42,6 +61,7 @@ class FederatedStatsResponse(BaseModel):
     total_versions: int
     merge_strategy: str
     current_round: int | None = None
+    current_round_id: str | None = None
     current_round_status: str | None = None
     avg_loss_last_round: float | None = None
 
@@ -150,10 +170,45 @@ async def submit_adapter(req: SubmitAdapterRequest):
         adapter_path=req.adapter_path,
         loss=req.loss,
         dataset_size=req.dataset_size,
+        signature=req.signature,
     )
     if not accepted:
         raise HTTPException(status_code=400, detail="Adapter not accepted")
     return {"status": "submitted", "node_id": req.node_id}
+
+
+@router.post(
+    "/nodes/{node_id}/public-key",
+    dependencies=[Depends(require_role("admin"))],
+    summary="Register a node's Ed25519 public key for signed adapter submissions",
+    responses={
+        400: ERR_ENTRY("Public key is not a valid base64 Ed25519 key", type_="invalid_request_error", code="invalid_request"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Authenticated but not permitted (requires the admin role)", type_="auth_error", code="forbidden"),
+        422: ERR_ENTRY("Invalid payload (public_key missing)", type_="invalid_request_error", code="invalid_request"),
+        503: ERR_ENTRY("Federated training not available", type_="service_unavailable", code="503"),
+    },
+)
+async def register_node_public_key(node_id: str, req: RegisterPublicKeyRequest):
+    """Register the Ed25519 public key a node will sign submissions with.
+
+    Once a key is registered for ``node_id``, ``/rounds/submit`` requires a
+    valid base64 signature from that node (fail closed).
+    """
+    coordinator = g.get("federated_merge")
+    if not coordinator:
+        raise FeatureDisabledError("federated-training", "Federated training not available")
+    if not req.public_key.strip():
+        raise HTTPException(status_code=400, detail="Public key must not be empty")
+    try:
+        coordinator.register_node_public_key(node_id, req.public_key.strip())
+    except (ValueError, TypeError) as exc:
+        # _decode_public_key raises ValueError/binascii.Error (subclass of
+        # ValueError) on malformed base64 or wrong-length keys.
+        raise HTTPException(
+            status_code=400, detail=f"Invalid Ed25519 public key: {exc}"
+        ) from exc
+    return {"status": "registered", "node_id": node_id}
 
 
 @router.post(

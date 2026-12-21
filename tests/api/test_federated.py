@@ -111,6 +111,7 @@ class FederatedCoordinatorMock:
         adapter_path: str,
         loss: float,
         dataset_size: int = 0,
+        signature: str = "",
     ) -> bool:
         return True
 
@@ -356,7 +357,7 @@ class TestSubmitAdapter:
     ) -> None:
         bad = FederatedCoordinatorMock()
         bad.submit_node_adapter = (  # type: ignore[method-assign]
-            lambda node_id, adapter_path, loss, dataset_size=0: False
+            lambda node_id, adapter_path, loss, dataset_size=0, signature="": False
         )
         monkeypatch.setattr(
             g,
