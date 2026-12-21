@@ -217,15 +217,16 @@ Then verify PyPI serves 0.7.0 and the GitHub Release exists. The cosign
 ### 2.2 Security — still-open and partial items
 
 The August P0 security set is largely closed (Appendix A). What remains is
-**opt-in enforcement**: the protections exist but only activate when the operator
+**opt-in enforcement** (SEC-1, SEC-3; SEC-2 is fail-closed by default — see its
+row): the protections exist but only activate when the operator
 opts in. Each item below names the exact code path so the fix is a default flip plus
 tests, not new cryptography.
 
 | ID | Issue | Sev | Pri | Effort | Evidence today | Fix |
 |---|---|---|---|---|---|---|
-| SEC-1 | QUIC transport: client falls back to `CERT_NONE` without a configured CA (`quic_transport.py:637-647`); server never verifies clients at TLS layer. On-path impersonation possible in default P2P mode. | H (CVSS 8.1 class, mitigated) | P1 | 4–8h | `config.verify_mode = ssl.CERT_NONE` at :642 when `DISTLLM_QUIC_CA` unset; loud warning at construction | Default to `CERT_REQUIRED` with a bundled/generated CA pinning story, or fail closed with an explicit `--insecure-quic` escape hatch that logs at ERROR. Add MITM regression test (fake peer cert rejected). |
-| SEC-2 | Kademlia DHT STORE: HMAC token enforced only when `shared_secret` set / `DISTLLM_DHT_REQUIRE_SECRET=1`; legacy loud-warning mode otherwise (`kademlia_dht.py`, PROD register) | H (CVSS 8.8 class, opt-in) | P1 | 2–4h | Partial closure recorded in production-readiness register | Flip default to require secret; keep env override for migration with a deprecation warning + removal date. Test: STORE without token rejected by default. |
-| SEC-3 | Federated LoRA merge: cap + Ed25519 enforced only once a node key is registered; unkeyed nodes backward-compatible (`federated_merge.py:193` area) | H (CVSS 8.8 class, opt-in) | P1 | 4h | Partial closure recorded | After SEC-2 lands (shared-secret plumbing exists), require key registration for merge participation. Test: unkeyed adapter rejected. |
+| SEC-1 | QUIC transport: client falls back to `CERT_NONE` without a configured CA (`dist/p2p/quic_transport.py:637-647`); server never verifies clients at TLS layer. On-path impersonation possible in default P2P mode. | H (CVSS 8.1 class, mitigated) | P1 | 4–8h | `config.verify_mode = ssl.CERT_NONE` at :642 when `DISTLLM_QUIC_CA` unset; loud warning at construction | Default to `CERT_REQUIRED` with a bundled/generated CA pinning story, or fail closed with an explicit `--insecure-quic` escape hatch that logs at ERROR. Add MITM regression test (fake peer cert rejected). |
+| SEC-2 | Kademlia DHT STORE: **re-verified 2026-12-22 — default is fail-closed.** Unsigned STORE is rejected unless `shared_secret` is set or `allow_unauthenticated=True` is passed explicitly (legacy open mode is opt-in and loud, `kademlia_dht.py:577-619,973-975`); `DISTLLM_DHT_REQUIRE_SECRET=1` refuses construction without a secret (`:590-598`). The earlier description ("legacy loud-warning mode otherwise") is stale — it predates `5bb1b086` (2026-08-25). Treat as closed, or narrow to the opt-in legacy path | H (CVSS 8.8 class, opt-in) | P1 | 2–4h | `kademlia_dht.py:577-619,973-975,1017-1030` read 2026-12-22; tests `tests/dist/test_kademlia_dht.py::TestFailClosedDefault` + `TestLegacyOptIn` | Remaining ask only: deprecation warning + removal date for `allow_unauthenticated`. |
+| SEC-3 | Federated LoRA merge: cap + Ed25519 enforced only once a node key is registered; unkeyed nodes backward-compatible (`federated_merge.py:193` area) | H (CVSS 8.8 class, opt-in) | P1 | 4h | Partial closure recorded | SEC-2 has landed (shared-secret plumbing exists); now require key registration for merge participation. Test: unkeyed adapter rejected. |
 | SEC-4 | Pipeline gRPC TLS default — **verify, likely closed.** `create_node_client(use_tls=True)` at `node_client.py:202`; Dec-10 register claims "C5 TLS-by-default fixed". Scout flagged ambiguity between registers. | M | P1 | 1h verify + test | `use_tls: bool = True` at :202, :273 | Add a regression test asserting plaintext construction is impossible without explicit `use_tls=False`; close the register ambiguity in writing. |
 | SEC-5 | Aether secure aggregation: round-mixing fixed (F-018, `_received_rounds` at `federated_finetuner.py:161-165,376-382`); single-seed mask cancellation claimed ("masks actually cancel") but not independently re-verified this pass | M | P2 | 4h verify | PROD register | Property test: sum of masked updates == sum of plain updates for n≥3 parties including a dropout. Publish the test; close or reopen on evidence. |
 | SEC-6 | Bandit ratchet RED: B615 `cli/model_ops.py:72` (bandit misreads `snapshot_download(**kwargs)`) + B310 `core/plugin_marketplace.py:98` (`urlopen`, existing `# noqa: S310` not honored by ratchet) | M | P1 | 1h | Both sites read this pass — benign class | Triage deliberately: `# nosec` with justification comments (not bare noqa), then `bandit_ratchet.py --update`. Never `--update` without reading the finding. Note: bandit gate is **not** in the release `build-test` path (verified) — it does not block REL-1..3. |
@@ -235,8 +236,7 @@ Reproduction sketches (expected vs actual):
 - **SEC-1:** configure two QUIC peers with no `DISTLLM_QUIC_CA`; interpose a third
   party presenting any self-signed cert → handshake succeeds (actual) vs "certificate
   required" rejection (expected).
-- **SEC-2:** with no `shared_secret`, send an unsigned DHT STORE for another node's
-  key → stored with a warning (actual) vs rejected (expected).
+- **SEC-2:** with no `shared_secret` and default construction, send an unsigned DHT STORE for another node's key → **rejected** with `invalid or expired store token` (actual today: fail-closed since `5bb1b086`, `kademlia_dht.py:1017-1030`; test `tests/dist/test_kademlia_dht.py::TestFailClosedDefault::test_unsigned_store_rejected_by_default`). Only `KademliaDHT(allow_unauthenticated=True)` restores the legacy stored-with-a-warning path (`TestLegacyOptIn`). The original "stored with a warning (actual)" sketch is stale.
 - **SEC-3:** submit a federated LoRA adapter from an unkeyed node with an oversized
   `dataset_size` → merged (actual, backward-compat mode) vs rejected (expected).
 - **SEC-6:** `python scripts/ci/bandit_ratchet.py` → exit 1 listing the two findings
@@ -279,16 +279,16 @@ manufacture findings and should be fixed at the root:
 | CQ-1 | Ruff `target-version = "py310"` (`pyproject.toml:385,389`) while `requires-python = ">=3.11,<3.15"` (:22). Manufactures false F821s (`BaseExceptionGroup` ×2 and future py311+ names). | M | P1 | 15 min | Set `py311` in both places; re-run ratchet; expect a small baseline *decrease* — review the diff line by line before `--update`. |
 | CQ-2 | Genuine test F821s: `Any` ×29, `SchemaConverter` ×17, `Request` ×3, `GBNFGrammar` ×2, singletons ×5 — all in `tests/`; `src/` is F821-clean. Mostly annotation-only under `from __future__ import annotations` (runtime-safe, still defects; one `Any` at runtime would be a NameError). | M | P1 | 2–3h | Add missing imports; for `SchemaConverter` decide per-file whether the test or the import is stale. Then baseline update in the same PR, with the ratchet diff attached to the PR description. |
 | CQ-3 | Largest files exceed reviewable size: `dist/ice_transport.py` 2,973, `observability/capacity_planning.py` 2,871, `dist/byzantine.py` 2,216, `api/server.py` 1,983, `core/coordinator.py` 1,911 lines. | M | P2 | days, incremental | Split along existing seams (server.py already has route modules; coordinator split is PROD O-06, status UNKNOWN — verify before scheduling). Rule going forward: no new file >800 lines without a note in the PR. |
-| CQ-4 | `src/distllm/cli/main.py` slimming (F-20): 2,293 lines, aspiration ~600 via assembly+implementation split. Blocks F-08/F-09/F-12/F-17/F-19-class cleanups per CLI-ANALYSIS. | M | P2 | 2–3 days | Do the split mechanically (move command bodies out, keep registration), behavior-identical, full CLI suite after each move. |
+| CQ-4 | `src/distllm/cli/main.py` slimming (F-20): 2,293 lines at the CLI-ANALYSIS base `df1404c3` (now 1,652 after the 2026-12-09 split `5dd1472f`), aspiration ~600 via assembly+implementation split. Blocks F-08/F-09/F-12/F-17/F-19-class cleanups per CLI-ANALYSIS. | M | P2 | 2–3 days | Do the split mechanically (move command bodies out, keep registration), behavior-identical, full CLI suite after each move. |
 | CQ-5 | TODO/FIXME debt is *low*: only 5 markers in tracked `.py`. The debt lives in registers instead — open items scattered across `docs/_map/`, `CLI-ANALYSIS.md`, and memory files with no single tracker. | L | P2 | 2h | This report's §2 tables are the consolidation; link them from a `docs/_map/00` index entry and stop adding parallel registers. |
 
 ### 2.6 Architectural problems
 
 | ID | Problem | Sev | Pri | Effort | Notes |
 |---|---|---|---|---|---|
-| ARCH-1 | Middleware ordering is implicit: ~17 `app.add_middleware()` calls in `api/server.py` execute in reverse registration order with no single ordered constant. Dedup executes outside Auth/RateLimit/PromptInjection (found August; fingerprint tenant-scoping since fixed — `dedup.py:36-45,143-145` verified today — but the *ordering* hazard remains: any future reordering silently re-breaks accounting). `ObservabilityMiddleware` is now mounted (`server.py:994`) — that half is closed. | H | P1 | 4–8h | Introduce `MIDDLEWARE_ORDER` constant + startup chain dump behind env flag + `tests/api/test_middleware_order.py` probe tests (August AP03 design, still sound). Dedup tenant fix: keep, and add the regression test that would have caught the original leak. |
+| ARCH-1 | Middleware ordering is implicit: 21 `app.add_middleware()` calls in `api/server.py` (17 unconditional + 4 conditional on env/ImportError) execute in reverse registration order with no single ordered constant. The August claim "Dedup executes outside Auth/RateLimit/PromptInjection" is **stale — re-verified 2026-12-22**: reorder `2c3a99c9` (2026-08-23) registered Dedup BEFORE Auth, so it now runs AFTER auth (`server.py:608-615` comment + registration; `tests/api/test_dedup_middleware.py:588-590` "dedup runs AFTER auth"; fingerprint tenant-scoping at `dedup.py:36-45,143-145` verified 2026-12-22). The *structural* hazard remains: any future reordering silently re-breaks accounting. `tests/api/test_middleware_order_assertion.py` exists and asserts RateLimit/Auth, Auth/Quota, Quota/PluginHook, Auth/DocsAuth, CSRF/Auth, CSRF/SecurityHeaders — but has no Dedup assertion. `ObservabilityMiddleware` is now mounted (`server.py:994`) — that half is closed. | H | P1 | 4–8h | Introduce `MIDDLEWARE_ORDER` constant + startup chain dump behind env flag + probe tests (August AP03 design, still sound; extend the existing `test_middleware_order_assertion.py` with a Dedup-inside-Auth assertion). Dedup tenant fix: keep, and add the regression test that would have caught the original leak (exists as `test_unauthenticated_replay_does_not_hit_authenticated_cache`). |
 | ARCH-2 | Moonshot modules ship unflagged alongside the core path (Byzantine 2,216 lines, DaaS marketplace, federated/DP, WebGPU, cloud spot arbitrage). Unclear to users (and verifiers) what is production vs exploratory. | M | P2 | 1 day | Add `EXPERIMENTAL` markers in module docstrings + docs index tiering; gate imports behind extras where they already are optional; see §7.4 for the flag/delete criteria. |
-| ARCH-3 | Plugin sandbox runs **in-process** on the RLIMIT path (the REL root cause). In-process isolation is fundamentally fragile: rlimits restored (PR #21) but netns/seccomp paths are process-wide and irreversible by design (documented in code). | H | P2 | 1–2 weeks | Move plugin execution to a subprocess boundary (multiprocessing/forkserver on POSIX, subprocess elsewhere) so isolation failures die in the child. Keep the in-process path only behind an explicit `level=INPROCESS` opt-in. The restored-rlimit regression test stays either way. |
+| ARCH-3 | Plugin sandbox runs **in-process** on the RLIMIT path (the REL root cause). In-process isolation is fundamentally fragile: rlimits restored (PR #21/#23) but netns/seccomp paths are process-wide and irreversible by design — the "documented in code" qualifier is **UNKNOWN — re-verify** (re-read 2026-12-22: `plugin_sandbox.py:426-510` documents what `unshare(CLONE_NEWNET)` and the seccomp filter do, but not that they are irreversible; only the rlimit hard-limit path is called irreversible, `:357`). | H | P2 | 1–2 weeks | Move plugin execution to a subprocess boundary (multiprocessing/forkserver on POSIX, subprocess elsewhere) so isolation failures die in the child. Keep the in-process path only behind an explicit `level=INPROCESS` opt-in (note: `INPROCESS` is not a current `IsolationLevel` member — `:231-243` has FULL/NETNS/RLIMIT/OFF — so this is a new level to add). The restored-rlimit regression test stays either way. |
 | ARCH-4 | Dependency-split confusion: PyPI `distllm 0.6.2.2/1.0.2` on PATH shadows this repo's CLI from a bare `distllm` invocation (verified repeatedly). Users installing from source still hit the stale script. | M | P2 | 4h | Docs: install via `pip install -e .` in a venv / verify entry point is `distllm.cli.main:main`. Code: consider a startup version-vs-metadata check in `main.py` (`importlib.metadata` version vs `__version__`) with a warning on mismatch. |
 
 ### 2.7 Technical debt summary
@@ -339,7 +339,7 @@ plus refinements discovered during the release saga.
 
 | ID | Enhancement | Effort | Benefit / trade-off |
 |---|---|---|---|
-| ENH-10 | QUIC/DHT/merge default flips (SEC-1/2/3) as one "secure by default" release slice, with migration notes and env escape hatches that warn loudly and carry a removal version. | 1–2 days total | Defaults stop being the vulnerability. Sequencing matters: SEC-2 (DHT secret) first — its plumbing is the template for the other two. |
+| ENH-10 | QUIC/DHT/merge default flips (SEC-1/2/3) as one "secure by default" release slice, with migration notes and env escape hatches that warn loudly and carry a removal version. **Re-verified 2026-12-22: the DHT half (SEC-2) already landed** (`5bb1b086`, fail-closed default + `DISTLLM_DHT_SECRET`/`DISTLLM_DHT_REQUIRE_SECRET`); remaining flips are SEC-1 and SEC-3. | 1–2 days total | Defaults stop being the vulnerability. SEC-2's landed plumbing is the template for the other two. |
 | ENH-11 | Ship the gRPC proto (BUG-1): add `distllm_grpc.proto` generation to the integrations build (reuse `.github/actions/generate-protobuf` pattern), delete the JSON fallback silent path, assert stub presence in the integration's test suite. | 4–8h | The integration works as documented instead of degrading invisibly. |
 
 ---
@@ -366,7 +366,7 @@ probe that reports the user's NAT type and whether direct/relayed ICE is expecte
 
 **What:** `cluster join --lend --privacy`: a lender contributes compute without
 seeing prompts/activations (homomorphic-style masking or TEE-backed execution;
-`security/tee.py` exists and is import-guarded). **Why it matters:** unlocks the
+`security/tee.py` exists; whether it is import-guarded is **UNKNOWN — re-verify** (no top-level import guard found: `cryptography` is imported unconditionally at `security/tee.py:46-51`, and no module in `src/` imports it; the module is a self-described SCAFFOLD software simulation, header lines 1-33). **Why it matters:** unlocks the
 "borrow a stranger's GPU" story — the strongest moat candidate in the August plan.
 **Effort:** 2–4 weeks (research-grade). **Dependencies:** SEC-1/2/3 default flips
 (encrypted activations over an unauthenticated channel is theater); a threat model
@@ -542,8 +542,10 @@ fully gitignored so a fresh clone stays light; the tracked tree is fine.
 contamination, cache tenant scoping (CVSS 7.5), HA heartbeat fail-open (CVSS 8.6),
 ApiKeyRotator retirement, RED metrics never recorded, DP inference no-noise (now
 fail-closed), pipeline gRPC TLS default (per Dec register; verify via SEC-4 test).
-PARTIAL (opt-in enforcement — see SEC-1/2/3) — QUIC CERT_NONE, Kademlia DHT STORE,
-federated LoRA merge keying. PARTIAL — Aether aggregation (round-mixing closed;
+PARTIAL (opt-in enforcement — see SEC-1/3) — QUIC CERT_NONE,
+federated LoRA merge keying. CLOSED (re-verified 2026-12-22, fail-closed default
+since `5bb1b086`; legacy `allow_unauthenticated` opt-in remains) — Kademlia DHT
+STORE (SEC-2). PARTIAL — Aether aggregation (round-mixing closed;
 mask-cancellation claim pending SEC-5 verification).
 
 **August P1s (34):** 30 CLOSED including PagedAttention block leak, int8/int4 KV raw
@@ -587,8 +589,9 @@ reds (REL-6), Vercel account block (environmental, ignore).
 | Tree-spec off-by-one closed | `tree_speculative_decoder.py:349-354` read 2026-12-12 |
 | ModelHub cache_dir | `model_hub.py:203,216,362` grep 2026-12-12 |
 | Pipeline TLS default | `node_client.py:202,273` grep 2026-12-12 |
-| QUIC CERT_NONE fallback | `quic_transport.py:632-647` read 2026-12-12 |
-| Dedup tenant scoping | `dedup.py:36-45,143-145` grep 2026-12-12 |
+| QUIC CERT_NONE fallback | `dist/p2p/quic_transport.py:632-647` read 2026-12-12 (re-verified 2026-12-22; note `dist/quic_transport.py` is a separate client, no CERT_NONE there) |
+| Dedup tenant scoping | `dedup.py:36-45,143-145` grep 2026-12-12 (re-verified 2026-12-22; note reorder `2c3a99c9` 2026-08-23 moved Dedup inside Auth — report row ARCH-1 corrected) |
+| DHT STORE fail-closed default | `kademlia_dht.py:577-619,973-975,1017-1030` read 2026-12-22; flip `5bb1b086` 2026-08-25; tests `tests/dist/test_kademlia_dht.py::TestFailClosedDefault`/`TestLegacyOptIn` (report rows SEC-2 + Appendix A corrected) |
 | RED metrics mounted | `observability_middleware.py:122`, `server.py:994` grep 2026-12-12 |
 | Ollama backend registered | `backends/__init__.py:58,106,171` grep 2026-12-12 |
 | billing package absent | `src/distllm/billing/` missing; `docs/MARKETING.md` references it |
