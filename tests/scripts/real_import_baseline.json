@@ -75,7 +75,6 @@
     "distllm.core.di",
     "distllm.core.differential_privacy",
     "distllm.core.distributed_speculative",
-    "distllm.core.dp_inference",
     "distllm.core.dp_inference.accounting",
     "distllm.core.dp_inference.config",
     "distllm.core.dp_inference.mechanisms",

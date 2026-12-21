@@ -16,7 +16,7 @@ Typical usage::
     gpus = market.list_instances(
         provider="runpod",
         region="us-east",
-        gpu_type="NVIDIA GeForce RTX 4090",
+        gpu_type="NVIDIA RTX 4090",
     )
 
     # 2. Find the cheapest across all providers
@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol
 
 from loguru import logger
 
@@ -119,7 +119,7 @@ class GPUInstance:
     instance_id:
         Provider-specific instance identifier.
     gpu_type:
-        GPU model name (e.g. "NVIDIA GeForce RTX 4090").
+        GPU model name (e.g. "NVIDIA RTX 4090").
     gpu_count:
         Number of GPUs in this instance.
     vram_gb:
@@ -217,10 +217,30 @@ class CostReport:
 
 
 # ---------------------------------------------------------------------------
+# GPU name normalisation
+# ---------------------------------------------------------------------------
+
+
+def normalize_gpu_name(name: str) -> str:
+    """Strip non-canonical vendor prefixes from *name* so lookups match.
+
+    Examples
+    --------
+    "NVIDIA GeForce RTX 4090" -> "NVIDIA RTX 4090"
+    "NVIDIA RTX 4090"        -> "NVIDIA RTX 4090" (unchanged)
+    """
+    return name.replace("GeForce ", "")
+
+
+# ---------------------------------------------------------------------------
 # Reference on-demand prices (USD / GPU-hour)
 #
 # Used as a baseline for dynamic bidding.  Values represent typical
 # cloud on-demand rates for each GPU class.  Update periodically.
+#
+# Note: names use the canonical "NVIDIA RTX" prefix (no "GeForce").
+#       :func:`normalize_gpu_name` is applied before lookup so provider
+#       responses that include "GeForce" still match.
 # ---------------------------------------------------------------------------
 
 GPU_ON_DEMAND_REFERENCE: dict[str, float] = {
@@ -243,11 +263,6 @@ GPU_ON_DEMAND_REFERENCE: dict[str, float] = {
     "NVIDIA RTX 3080": 0.35,
     "NVIDIA RTX 3070": 0.25,
     "NVIDIA RTX 3060": 0.20,
-    "NVIDIA GeForce RTX 4090": 0.80,
-    "NVIDIA GeForce RTX 4080": 0.55,
-    "NVIDIA GeForce RTX 4070": 0.40,
-    "NVIDIA GeForce RTX 3090": 0.50,
-    "NVIDIA GeForce RTX 3080": 0.35,
     "NVIDIA L40": 2.50,
     "AMD MI250": 2.00,
     "AMD MI210": 1.50,
@@ -276,9 +291,10 @@ class _PriceTracker:
 
     def record_price(self, gpu_type: str, price: float) -> None:
         """Push *price* into the sliding window for *gpu_type*."""
-        if gpu_type not in self._prices:
-            self._prices[gpu_type] = []
-        window = self._prices[gpu_type]
+        key = normalize_gpu_name(gpu_type)
+        if key not in self._prices:
+            self._prices[key] = []
+        window = self._prices[key]
         window.append(price)
         if len(window) > self._window_size:
             window.pop(0)
@@ -294,19 +310,27 @@ class _PriceTracker:
 
     def recent_prices(self, gpu_type: str) -> list[float]:
         """Return the recorded price window for *gpu_type* (may be empty)."""
-        return list(self._prices.get(gpu_type, []))
+        return list(self._prices.get(normalize_gpu_name(gpu_type), []))
 
     def moving_average(self, gpu_type: str) -> float | None:
-        prices = self._prices.get(gpu_type)
+        key = normalize_gpu_name(gpu_type)
+        prices = self._prices.get(key)
         if not prices:
             return None
         return sum(prices) / len(prices)
 
     def p75(self, gpu_type: str) -> float | None:
         """75th-percentile of observed spot prices (robust to spikes)."""
-        prices = self._prices.get(gpu_type)
+        key = normalize_gpu_name(gpu_type)
+        prices = self._prices.get(key)
         if not prices:
             return None
+        if len(prices) == 1:
+            # statistics.quantiles needs >= 2 data points and raises
+            # StatisticsError otherwise. A tracker that has seen exactly one
+            # price is the normal state right after startup, and describe()
+            # must not crash there -- the lone observation is its own p75.
+            return float(prices[0])
         return float(statistics.quantiles(prices, n=4)[-1])  # upper quartile
 
     # ------------------------------------------------------------------
@@ -334,16 +358,17 @@ class _PriceTracker:
         Returns ``None`` when no on-demand reference is available and no
         historical data exists.
         """
-        on_demand = on_demand_price or GPU_ON_DEMAND_REFERENCE.get(gpu_type)
+        gpu_key = normalize_gpu_name(gpu_type)
+        on_demand = on_demand_price or GPU_ON_DEMAND_REFERENCE.get(gpu_key)
         if on_demand is None or on_demand <= 0:
             # Try the historical average as a fallback reference
-            avg = self.moving_average(gpu_type)
+            avg = self.moving_average(gpu_key)
             if avg:
                 return round(avg, 3)
             return None
 
         # Candidate from historical P75 (more robust than mean)
-        candidate = self.p75(gpu_type)
+        candidate = self.p75(gpu_key)
         if candidate is not None:
             candidate = min(candidate, on_demand * 0.70)
         else:
@@ -357,50 +382,130 @@ class _PriceTracker:
 
     def describe(self, gpu_type: str) -> dict[str, Any]:
         """Return a diagnostic summary for a GPU type."""
-        prices = self._prices.get(gpu_type, [])
-        on_demand = GPU_ON_DEMAND_REFERENCE.get(gpu_type)
+        gpu_key = normalize_gpu_name(gpu_type)
+        prices = self._prices.get(gpu_key, [])
+        on_demand = GPU_ON_DEMAND_REFERENCE.get(gpu_key)
         return {
             "gpu_type": gpu_type,
             "observations": len(prices),
-            "moving_avg": self.moving_average(gpu_type),
-            "p75": self.p75(gpu_type),
+            "moving_avg": self.moving_average(gpu_key),
+            "p75": self.p75(gpu_key),
             "on_demand_reference": on_demand,
-            "recommended_bid": self.suggest_bid(gpu_type, on_demand),
+            "recommended_bid": self.suggest_bid(gpu_key, on_demand),
         }
 
 
 # ---------------------------------------------------------------------------
-# Base HTTP client helper
+# ProviderProtocol  -- type-safe interface for provider implementations
+# ---------------------------------------------------------------------------
+
+
+class ProviderProtocol(Protocol):
+    """Protocol defining the interface for GPU marketplace providers.
+
+    Every provider (*_RunPodProvider*, *_VastProvider*, *_SaladProvider*)
+    conforms to this protocol for type-safe dispatch.
+    """
+
+    def list_instances(
+        self,
+        region: str | None = None,
+        gpu_type: str | None = None,
+    ) -> list[GPUInstance]:
+        """Query the marketplace for available GPU instances."""
+        ...
+
+    def bid(self, config: dict[str, Any]) -> BidResult:
+        """Place a spot bid / rental request."""
+        ...
+
+    def cancel_bid(self, instance_id: str) -> bool:
+        """Terminate a running instance by *instance_id*."""
+        ...
+
+    def close(self) -> None:
+        """Release any held HTTP resources."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# Base HTTP client helper  (with retry)
 # ---------------------------------------------------------------------------
 
 _HTTP_TIMEOUT: float = 30.0
+_MAX_RETRIES: int = 3
+_RETRY_BACKOFF: float = 1.0  # seconds, doubles each attempt
 
 
-def _http_get(url: str, headers: dict[str, str] | None = None, params: dict[str, Any] | None = None) -> dict[str, Any] | list[Any]:
-    """Wrapper over ``httpx.get`` that returns parsed JSON."""
+def _http_get(
+    url: str,
+    headers: dict[str, str] | None = None,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any] | list[Any]:
+    """Wrapper over ``httpx.get`` with retry and backoff."""
     import httpx
 
-    resp = httpx.get(url, headers=headers or {}, params=params, timeout=_HTTP_TIMEOUT)
-    resp.raise_for_status()
-    return resp.json()
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = httpx.get(url, headers=headers or {}, params=params, timeout=_HTTP_TIMEOUT)
+            resp.raise_for_status()
+            return resp.json()
+        except (httpx.HTTPStatusError, httpx.RequestError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = _RETRY_BACKOFF * (2 ** (attempt - 1))
+                logger.debug("HTTP GET {!r} attempt {}/{} failed, retrying in {:.1f}s: {}",
+                             url, attempt, _MAX_RETRIES, delay, exc)
+                time.sleep(delay)
+    raise last_exc  # type: ignore[misc]
 
 
-def _http_post(url: str, json_body: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any] | list[Any]:
-    """Wrapper over ``httpx.post`` that returns parsed JSON."""
+def _http_post(
+    url: str,
+    json_body: dict[str, Any],
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any] | list[Any]:
+    """Wrapper over ``httpx.post`` with retry and backoff."""
     import httpx
 
-    resp = httpx.post(url, json=json_body, headers=headers or {}, timeout=_HTTP_TIMEOUT)
-    resp.raise_for_status()
-    return resp.json()
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = httpx.post(url, json=json_body, headers=headers or {}, timeout=_HTTP_TIMEOUT)
+            resp.raise_for_status()
+            return resp.json()
+        except (httpx.HTTPStatusError, httpx.RequestError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = _RETRY_BACKOFF * (2 ** (attempt - 1))
+                logger.debug("HTTP POST {!r} attempt {}/{} failed, retrying in {:.1f}s: {}",
+                             url, attempt, _MAX_RETRIES, delay, exc)
+                time.sleep(delay)
+    raise last_exc  # type: ignore[misc]
 
 
-def _http_delete(url: str, headers: dict[str, str] | None = None) -> dict[str, Any] | list[Any]:
-    """Wrapper over ``httpx.delete`` that returns parsed JSON."""
+def _http_delete(
+    url: str,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any] | list[Any]:
+    """Wrapper over ``httpx.delete`` with retry and backoff."""
     import httpx
 
-    resp = httpx.delete(url, headers=headers or {}, timeout=_HTTP_TIMEOUT)
-    resp.raise_for_status()
-    return resp.json()
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = httpx.delete(url, headers=headers or {}, timeout=_HTTP_TIMEOUT)
+            resp.raise_for_status()
+            return resp.json()
+        except (httpx.HTTPStatusError, httpx.RequestError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = _RETRY_BACKOFF * (2 ** (attempt - 1))
+                logger.debug("HTTP DELETE {!r} attempt {}/{} failed, retrying in {:.1f}s: {}",
+                             url, attempt, _MAX_RETRIES, delay, exc)
+                time.sleep(delay)
+    raise last_exc  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------------------
@@ -656,6 +761,7 @@ class _VastProvider:
         self._api_key = api_key or os.environ.get("VAST_API_KEY", "")
         self._headers: dict[str, str] = {
             "Accept": "application/json",
+            "Authorization": f"Bearer {self._api_key}",
         }
         # Set when the last list_instances() call failed; GPUSpotMarket.list_all
         # uses it to tell "provider unreachable" apart from "empty market".
@@ -671,7 +777,8 @@ class _VastProvider:
         """Query Vast.ai marketplace for available GPU offers."""
         self._last_error = None
         try:
-            data = _http_get(f"{self._BASE}/bulk_info/", params={"api_key": self._api_key})
+            # API key passed via Authorization header (not query param)
+            data = _http_get(f"{self._BASE}/bulk_info/", headers=self._headers)
         except Exception as exc:
             logger.warning("Vast.ai list_instances failed: {}", exc)
             self._last_error = str(exc)
@@ -693,6 +800,8 @@ class _VastProvider:
 
             price = float(offer.get("dph_total", offer.get("billed_hourly_cost", 0)))
             on_demand = float(offer.get("listed_hourly_cost", price))
+            # NOTE: Vast API field "storage_cost" is the storage cost in USD,
+            # NOT the disk size in GB. Use "disk_size" for the actual GB value.
             results.append(
                 GPUInstance(
                     provider=Provider.VAST.value,
@@ -708,7 +817,7 @@ class _VastProvider:
                     availability_score=float(offer.get("reliability", 0.95)),
                     cpu_cores=int(offer.get("cpu_cores", 0)),
                     ram_gb=float(offer.get("cpu_ram", 0)),
-                    storage_gb=float(offer.get("storage_cost", 0)),
+                    storage_gb=float(offer.get("disk_size", 0)),  # fixed: was storage_cost->cost in USD
                 )
             )
         return results
@@ -1048,7 +1157,7 @@ class GPUSpotMarket:
     # Provider access
     # ------------------------------------------------------------------
 
-    def _get_provider(self, provider: str) -> Any:
+    def _get_provider(self, provider: str) -> ProviderProtocol:
         if self._closed:
             raise RuntimeError("GPUSpotMarket has been closed")
         provider_key = provider.lower()
@@ -1166,7 +1275,7 @@ class GPUSpotMarket:
         # Apply dynamic pricing if ``max_price`` is not explicitly set
         if "max_price" not in config or not config.get("max_price"):
             gpu_type = config.get("gpu_type", "")
-            on_demand = GPU_ON_DEMAND_REFERENCE.get(gpu_type)
+            on_demand = GPU_ON_DEMAND_REFERENCE.get(normalize_gpu_name(gpu_type))
             suggested = self._price_tracker.suggest_bid(gpu_type, on_demand)
             if suggested is not None:
                 config = dict(config)
@@ -1534,6 +1643,9 @@ __all__ = [
     "CostReport",
     # Reference
     "GPU_ON_DEMAND_REFERENCE",
+    "normalize_gpu_name",
+    # Protocols
+    "ProviderProtocol",
     # Classes
     "GPUSpotMarket",
     "SpotOrchestrator",
