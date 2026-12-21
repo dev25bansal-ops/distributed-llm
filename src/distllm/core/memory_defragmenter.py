@@ -10,7 +10,6 @@ Supports multiple compaction policies and async execution.
 from __future__ import annotations
 
 import asyncio
-import enum
 import threading
 import time
 from dataclasses import dataclass, field
@@ -23,7 +22,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 
-class DefragPolicy(str, enum.Enum):
+class DefragPolicy(StrEnum):
     """Compaction aggressiveness policy."""
 
     LAZY = "lazy"

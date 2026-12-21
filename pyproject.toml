@@ -401,19 +401,14 @@ select = ["E", "F", "W", "I", "N", "UP", "YTT", "ANN", "BLE", "SIM"]
 #                 enforced by the import smoke test, not by this rule.
 #   E402 (48)   - imports after code; the re-export blocks sit there on purpose.
 #   E501        - line length; the formatter owns it.
-# UP042 (`class X(str, Enum)` -> `StrEnum`) is NOT globally ignored: the
-# StrEnum migration (it changes `str(member)` from "X.MEMBER" to the value)
-# is complete except for one site, per-file-ignored below.
+# UP042 (`class X(str, Enum)` -> `StrEnum`) is NOT ignored anywhere: the
+# StrEnum migration is complete (it changes `str(member)` from "X.MEMBER"
+# to the value), so the rule guards the whole tree.
 ignore = ["ANN", "BLE", "F401", "E402", "E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ANN", "N"]
 "examples/*" = ["ANN", "N"]
-# UP042 StrEnum migration backlog: DefragPolicy is the last `str, Enum` site
-# left (it exposes threshold/max_blocks_per_pass properties bound to the
-# policy members; conversion is deferred until its call sites are audited).
-# Converted files are intentionally absent so the rule guards them.
-"src/distllm/core/memory_defragmenter.py" = ["UP042"]
 
 [tool.mypy]
 python_version = "3.11"
