@@ -418,8 +418,22 @@ class FederatedFineTuner:
                     # are treated as current-round.
                     if msg_round is None or msg_round == self._round:
                         peer_id = peer_data.get("peer_id", "unknown")
-                        self._received_grads[peer_id] = peer_data["gradients"]
-                        self._received_rounds[peer_id] = self._round
+                        grads_payload = peer_data["gradients"]
+                        # Structural guard: a peer-supplied payload that is
+                        # not a list/tuple of tensors used to crash
+                        # _average_gradients (len()/shape TypeError) outside
+                        # this try-block.  Drop it loudly instead.
+                        if isinstance(grads_payload, (list, tuple)) and all(
+                            isinstance(g, torch.Tensor) for g in grads_payload
+                        ):
+                            self._received_grads[peer_id] = grads_payload
+                            self._received_rounds[peer_id] = self._round
+                        else:
+                            logger.warning(
+                                f"Ignoring malformed gradients payload from "
+                                f"{peer_id}: expected a list of tensors, got "
+                                f"{type(grads_payload).__name__}"
+                            )
                     else:
                         logger.warning(
                             f"Dropping stale gradients from "
@@ -477,10 +491,18 @@ class FederatedFineTuner:
             if stored_round is not None and stored_round != self._round:
                 continue
             # Guard against structural mismatches before averaging so
-            # PyTorch broadcasting cannot silently corrupt the sum.
-            if len(peer_grads) == len(local_grads) and all(
-                pg.shape == local_grads[i].shape
-                for i, pg in enumerate(peer_grads)
+            # PyTorch broadcasting cannot silently corrupt the sum.  The
+            # isinstance checks keep a malformed entry (None, str, bare
+            # tensor, list of non-tensors) from raising TypeError /
+            # AttributeError here instead of being skipped.
+            if (
+                isinstance(peer_grads, (list, tuple))
+                and len(peer_grads) == len(local_grads)
+                and all(
+                    isinstance(pg, torch.Tensor)
+                    and pg.shape == local_grads[i].shape
+                    for i, pg in enumerate(peer_grads)
+                )
             ):
                 all_grads.append(peer_grads)
 
