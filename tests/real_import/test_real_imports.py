@@ -119,10 +119,12 @@ def test_every_core_module_imports():
         )
     )
     # Floor, not a target: it exists so a module cannot vanish from the sweep
-    # unnoticed. The tree has 240 core modules after the 2026-11-06 hygiene
-    # pass removed dead ones; the previous 280 was recorded before that pass
-    # and could never be met again. Raise it when modules are added.
-    assert len(ok) >= 240, (
-        f"only {len(ok)} core modules imported, expected at least 240 — "
+    # unnoticed. The tree has 239 core modules after the 2026-11-06 hygiene
+    # pass removed dead ones and the duplicate shadowed dp_inference.py was
+    # deleted (the dp_inference/ package is the live module); the previous
+    # 280 was recorded before that pass and could never be met again. Raise
+    # it when modules are added.
+    assert len(ok) >= 239, (
+        f"only {len(ok)} core modules imported, expected at least 239 — "
         "modules were removed or the sweep stopped finding them"
     )

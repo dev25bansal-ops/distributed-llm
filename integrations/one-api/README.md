@@ -37,7 +37,20 @@ config.apply()
 export DISTLLM_ONEAPI_BASE_URL=http://localhost:8000/v1
 export DISTLLM_ONEAPI_API_KEY=your-key
 export DISTLLM_ONEAPI_MODELS=distributed-llm,llama-3.1-8b
+# Optional: auto-register via one-api's admin API instead of printing config
+export DISTLLM_ONEAPI_ADMIN_URL=http://one-api:3000
+export DISTLLM_ONEAPI_ADMIN_TOKEN=your-one-api-admin-token
 ```
+
+`config.apply()` has two explicit modes:
+
+- **No `DISTLLM_ONEAPI_ADMIN_URL`** — prints the channel config JSON for
+  manual entry in one-api's UI.
+- **`DISTLLM_ONEAPI_ADMIN_URL` set** — POSTs the config to
+  `{admin_url}/api/channel` (with `Authorization: Bearer <admin_token>` when
+  `DISTLLM_ONEAPI_ADMIN_TOKEN` is set). Any transport error or non-2xx
+  response raises `OneApiRegistrationError`; failures are never silently
+  swallowed.
 
 ### 4. Use with one-api
 

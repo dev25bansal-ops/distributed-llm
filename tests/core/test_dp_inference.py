@@ -27,7 +27,11 @@ from tests._import_helper import bootstrap_fake_packages, load_module
 
 bootstrap_fake_packages()
 
-_dpi = load_module("distllm/core/dp_inference.py")
+# The live module is the package distllm/core/dp_inference/ (the old
+# single-file dp_inference.py shadowed by the package was deleted; Python
+# always resolved the package at import time, so loading the .py by path
+# was testing a dead copy).
+_dpi = load_module("distllm/core/dp_inference/__init__.py")
 DifferentialPrivacyInference = _dpi.DifferentialPrivacyInference
 PrivacyBudgetManager = _dpi.PrivacyBudgetManager
 RDPAccounting = _dpi.RDPAccounting
