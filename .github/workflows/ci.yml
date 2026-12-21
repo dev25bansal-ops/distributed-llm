@@ -56,6 +56,12 @@ jobs:
       # gate keeps that class of drift from returning.
       - name: Docs commands resolve
         run: python scripts/ci/check_docs_commands.py
+      # Fails when repo markdown names a `src/distllm/<pkg>` package that does
+      # not exist. §7.2 docs-honesty found docs/MARKETING.md pointing at a
+      # `billing` package the tree never contained; this gate keeps that
+      # class of claim (package references in docs must exist) from returning.
+      - name: Docs package references resolve
+        run: python scripts/ci/check_docs_packages.py
 
   test:
     runs-on: ${{ matrix.os }}
