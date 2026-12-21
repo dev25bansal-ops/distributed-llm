@@ -316,8 +316,14 @@ class GossipProtocol:
 
     def sign_message(self, message: dict) -> dict:
         msg = dict(message)
-        body = msg.get("_body", msg)
-        serialized = _serialize_for_hmac(body)
+        # SECURITY: sign the ENTIRE message (minus _hmac) — the same scope
+        # receivers actually consume (node_id, cache_prefixes, vector_clock,
+        # tombstones, ...).  Previously a nested "_body" key was signed alone;
+        # an attacker could re-wrap any captured signed message as
+        # {"_body": <captured>, ...arbitrary outer fields...} and verification
+        # passed while process_advertisement acted on the attacker's fields.
+        signed_fields = {k: v for k, v in msg.items() if k != "_hmac"}
+        serialized = _serialize_for_hmac(signed_fields)
         signature = hmac.new(
             self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
         ).hexdigest()
@@ -333,8 +339,7 @@ class GossipProtocol:
             return False
         unsigned = dict(message)
         unsigned.pop("_hmac", None)
-        body = unsigned.get("_body", unsigned)
-        serialized = _serialize_for_hmac(body)
+        serialized = _serialize_for_hmac(unsigned)
         expected = hmac.new(
             self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
         ).hexdigest()
@@ -1058,8 +1063,7 @@ class GossipProtocol:
                 return False
             unsigned = dict(message)
             unsigned.pop("_hmac", None)
-            body = unsigned.get("_body", unsigned)
-            serialized = _serialize_for_hmac(body)
+            serialized = _serialize_for_hmac(unsigned)
             expected = hmac.new(
                 overlap_key.encode(), msg=serialized, digestmod=hashlib.sha256
             ).hexdigest()
