@@ -84,8 +84,15 @@ def cmd_nodes_remove(args: argparse.Namespace) -> None:
 
 
 # ── Federation ────────────────────────────────────────────────────────
+# NOTE: cross-cluster federation is a scaffold that is not wired
+# (``distllm.dist.federation.FEDERATION_WIRED is False``).  The API server
+# serves only POST /v1/federation/heartbeat, so the commands below hit
+# routes that are not registered and raise httpx.HTTPStatusError (404)
+# against a real server.
+
 
 def cmd_fed_peers(args: argparse.Namespace) -> None:
+    """GET /v1/federation/peers — not served yet (404 on a real server)."""
     client = _client(args.url, args.api_key)
     resp = client.get("/v1/federation/peers")
     resp.raise_for_status()
@@ -93,6 +100,7 @@ def cmd_fed_peers(args: argparse.Namespace) -> None:
 
 
 def cmd_fed_status(args: argparse.Namespace) -> None:
+    """GET /v1/federation/health — not served yet (404 on a real server)."""
     client = _client(args.url, args.api_key)
     resp = client.get("/v1/federation/health")
     resp.raise_for_status()

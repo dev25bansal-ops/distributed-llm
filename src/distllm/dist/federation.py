@@ -1,10 +1,13 @@
-"""Cross-Cluster Federation — link multiple clusters into one virtual cluster.
+"""Cross-Cluster Federation — SCAFFOLD, NOT WIRED into any serving path.
 
 Each cluster runs its own coordinator and worker nodes.  Federation is
 intended to let a coordinator forward requests to another coordinator's
-cluster when local resources are insufficient.
+cluster when local resources are insufficient.  Nothing in the API-server
+path (``distllm-api`` / ``python -m distllm.api.server``, which is what
+``distllm cluster start`` launches) constructs or starts this module's
+classes today — see ``FEDERATION_WIRED`` below.
 
-Architecture:
+Architecture (intended):
     Cluster A (4 GPUs) ◄── Federated Gateway ──► Cluster B (3 GPUs)
          │                                                    │
     ┌────┴────┐                                         ┌────┴────┐
@@ -13,21 +16,47 @@ Architecture:
     └─────────┘                                         └─────────┘
 
 Status (implemented vs. not yet wired):
-- Heartbeat exchange (:meth:`FederationCoordinator._exchange_heartbeats`)
-  POSTs to each peer's ``/v1/federation/heartbeat`` and is the only
-  federation path invoked from the coordinator; ``GET /v1/federation/health``
-  and ``POST /v1/federation/gossip`` are described here / in ``api_docs`` but
-  are NOT served by the API, so active health checks, cache-affinity
-  forwarding and gossip against the real server fail (HTTP 404 / logged
-  failure).  ``FederationPeerDiscovery`` talks to ``/api/v1/federation/*``
-  endpoints that are likewise not served.
+- ``FederationCoordinator.start()`` (heartbeat / gossip threads) is never
+  called by production code.  ``Coordinator.start()`` constructs the object
+  via ``_start_subsystem`` (only when ``config.federation_config.enabled``)
+  but ``_start_subsystem`` does not call ``start()`` and passes no
+  ``post_init``; no other module calls it either.
+- ``federation_config`` is only ever set by the ``distllm-coordinator
+  --federate`` CLI (``core/coordinator_cli.py``).  The API server never
+  sets it: its argparse has no ``--federate`` flag, ``create_coordinator``
+  does not pass one, ``DistLLMSettings`` has no federation section, and the
+  ``Coordinator(**kwargs)`` constructor path silently drops a
+  ``federation_config`` kwarg.  The duplicate federation block in
+  ``core/coordinator_subsystem.py`` (``SubsystemManager.start``) is dead
+  code — ``SubsystemManager.start`` is never called.
+- API routes: only ``POST /v1/federation/heartbeat`` is served
+  (``api/server.py``, ``include_in_schema=False``).  ``GET
+  /v1/federation/health``, ``GET /v1/federation/peers`` and ``POST
+  /v1/federation/gossip`` are described in ``api_docs`` but are NOT served
+  by the API (HTTP 404), so active health checks, cache-affinity forwarding
+  and gossip against the real server fail (HTTP 404 / logged failure).
+  ``FederationPeerDiscovery`` talks to ``/api/v1/federation/register`` and
+  ``/api/v1/federation/peers``, which are likewise NOT served (404).
 - Peer discovery, spillover and request forwarding (:meth:`forward_request`,
   :meth:`forward_request_streaming`, :meth:`forward_with_cache_affinity`,
-  :meth:`should_spillover`) exist as methods but have no in-tree caller
-  wiring them into the request path.
+  :meth:`should_spillover`, :meth:`select_peer_for_sla`,
+  :meth:`get_peer_slo_status`, :meth:`get_best_peer`,
+  :meth:`get_peers_with_cache`, :meth:`check_peer_health`,
+  :meth:`get_all_peers_health`, :meth:`update_cache_digest`,
+  :meth:`_forward_with_retry`, :meth:`_require_tls`) exist as methods but
+  have no in-tree caller wiring them into the request path.
+  ``self._router`` (FederationRouter) and ``self._forwarder``
+  (CrossClusterForwarder) are constructed and never used;
+  ``listen_host``/``listen_port`` are never bound (only logged); the
+  ``spillovers`` / ``cache_hits`` / ``cache_misses`` / ``heartbeats_failed``
+  metrics are placeholders that are never incremented.
 
-Usage (on each coordinator):
+Usage (intended — currently non-functional end-to-end because nothing
+calls :meth:`FederationCoordinator.start`):
     distllm-coordinator --model <model> --federate --federation-seed 10.0.0.1:50050
+
+Pinned by ``tests/dist/test_federation_not_wired.py``; flip
+``FEDERATION_WIRED`` and that pin together with the real wiring.
 """
 
 from __future__ import annotations
@@ -59,17 +88,29 @@ from distllm.security.edge_attestation import EdgeAttestationPolicy
 _FEDERATION_HTTP_TIMEOUT: float = 5.0
 _FEDERATION_MAX_RETRIES: int = 3
 
+# Pin flag (same pattern as ``core/request_pipeline.PREFIX_CACHE_KV_REUSE_WIRED``):
+# this module is a scaffold that is NOT wired into any serving path — no API
+# route serves /v1/federation/{health,peers,gossip}, nothing in production
+# calls ``FederationCoordinator.start()``, and the API server never sets
+# ``federation_config``.  Flip to True only together with the real wiring
+# and update ``tests/dist/test_federation_not_wired.py``.
+FEDERATION_WIRED: bool = False
+
 
 class FederationConfig(BaseSettings):
     """Configuration for cross-cluster federation.
 
+    Note: ``listen_host`` and ``listen_port`` are not bound by anything
+    in-tree (``FederationCoordinator.start()`` merely logs them).
+
     .. rubric:: 12-factor overrides
 
     Every field can be set via environment variable with the ``FEDERATION_``
-    prefix.  Examples::
+    prefix plus the field name (e.g. ``heartbeat_interval_s`` ->
+    ``FEDERATION_HEARTBEAT_INTERVAL_S``).  Examples::
 
         export FEDERATION_ENABLED=true
-        export FEDERATION_HEARTBEAT_INTERVAL=30
+        export FEDERATION_HEARTBEAT_INTERVAL_S=30
         export FEDERATION_SEED_NODES='["10.0.0.1:50050"]'
     """
 
@@ -246,9 +287,13 @@ class FederationCoordinator:
 
     Holds the components for peer discovery, routing, load balancing, and
     request forwarding plus a heartbeat loop (started by :meth:`start`).
-    NOTE: the coordinator constructs this object but currently never calls
-    :meth:`start`; forwarding methods are not wired into the request path
-    either — see the module docstring for the implemented-vs-wired status.
+    NOTE: this module is a scaffold — ``FEDERATION_WIRED is False``.
+    ``Coordinator.start()`` constructs this object only when
+    ``config.federation_config.enabled`` is set (which only the
+    ``distllm-coordinator --federate`` CLI path does; the API-server path
+    never does — see the module docstring), never calls :meth:`start`, and
+    nothing calls the forwarding/routing methods.  ``self._router`` and
+    ``self._forwarder`` are constructed but unused.
 
     Args:
         config: Federation configuration.
@@ -419,7 +464,11 @@ class FederationCoordinator:
         }
 
     def start(self) -> None:
-        """Start federation discovery and heartbeat."""
+        """Start federation discovery and heartbeat.
+
+        NOTE: never called by production code (see ``FEDERATION_WIRED`` and
+        the module docstring); only tests invoke it.
+        """
         if not self.config.enabled:
             return
 
@@ -704,7 +753,11 @@ class FederationCoordinator:
         }
 
     def should_spillover(self) -> bool:
-        """Check if we should spill over to a federated peer."""
+        """Check if we should spill over to a federated peer.
+
+        NOTE: not wired — no in-tree caller invokes this; the configured
+        ``spillover_*`` thresholds only exist behind this method.
+        """
         if not self.config.spillover_enabled or not self._peers:
             return False
 
@@ -811,7 +864,14 @@ class FederationCoordinator:
         timeout) and 5xx server errors.  Non-retriable errors (4xx, circuit
         breaker open) raise immediately.
 
-        Backoff schedule: 0.5s, 1s, 2s (jittered ±25%).
+        Backoff schedule: after failed attempt ``n`` (``n`` = 1 ..
+        ``max_retries`` - 1) sleep ``0.5 * 2**(n-1)`` seconds, jittered ±25%
+        — i.e. 0.5s, 1.0s, ...  With the default ``max_retries=3`` that is
+        two sleeps (0.5s, 1.0s); the third failure raises immediately with
+        no 2s sleep.
+
+        NOTE: not called from :meth:`forward_request` or anywhere else
+        in-tree.
         """
         last_exc: Exception | None = None
         peer_id = peer["cluster_id"]

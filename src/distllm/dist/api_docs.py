@@ -144,6 +144,12 @@ def build_distributed_spec(base_url: str = "http://localhost:8000") -> dict[str,
                 },
             },
             # ── Federation ──────────────────────────────────────
+            # NOT WIRED: this spec is a hand-built static dict, not derived
+            # from the FastAPI app.  Of the four paths below only
+            # POST /v1/federation/heartbeat is actually served
+            # (api/server.py, include_in_schema=False).  GET health, GET
+            # peers and POST gossip return 404 on the real server — see
+            # dist/federation.py FEDERATION_WIRED and the module docstring.
             "/v1/federation/heartbeat": {
                 "post": {
                     "summary": "Federation heartbeat",
@@ -162,7 +168,8 @@ def build_distributed_spec(base_url: str = "http://localhost:8000") -> dict[str,
             "/v1/federation/health": {
                 "get": {
                     "summary": "Federation health check",
-                    "description": "Active health probe for peer clusters.",
+                    "description": "Active health probe for peer clusters. "
+                                   "(NOT served yet — scaffold; returns 404.)",
                     "tags": ["Federation"],
                     "responses": {
                         "200": {
@@ -179,7 +186,8 @@ def build_distributed_spec(base_url: str = "http://localhost:8000") -> dict[str,
             "/v1/federation/peers": {
                 "get": {
                     "summary": "List federation peers",
-                    "description": "Return all discovered peer clusters.",
+                    "description": "Return all discovered peer clusters. "
+                                   "(NOT served yet — scaffold; returns 404.)",
                     "tags": ["Federation"],
                     "responses": {
                         "200": {
@@ -199,7 +207,8 @@ def build_distributed_spec(base_url: str = "http://localhost:8000") -> dict[str,
             "/v1/federation/gossip": {
                 "post": {
                     "summary": "Gossip exchange",
-                    "description": "Exchange cache digests with random peers.",
+                    "description": "Exchange cache digests with random peers. "
+                                   "(NOT served yet — scaffold; returns 404.)",
                     "tags": ["Federation"],
                     "responses": {"200": {"description": "Gossip acknowledged"}},
                 },
