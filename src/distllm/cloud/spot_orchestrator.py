@@ -40,7 +40,7 @@ import statistics
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Protocol
 
 from loguru import logger
@@ -73,7 +73,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 
 
-class Provider(str, Enum):
+class Provider(StrEnum):
     """Supported GPU marketplace providers."""
 
     RUNPOD = "runpod"
@@ -81,7 +81,7 @@ class Provider(str, Enum):
     SALAD = "salad"
 
 
-class InstanceStatus(str, Enum):
+class InstanceStatus(StrEnum):
     """Lifecycle status of a GPU instance."""
 
     AVAILABLE = "available"
@@ -92,7 +92,7 @@ class InstanceStatus(str, Enum):
     ERROR = "error"
 
 
-class BidStatus(str, Enum):
+class BidStatus(StrEnum):
     """Outcome of a spot bid / rental request."""
 
     PENDING = "pending"

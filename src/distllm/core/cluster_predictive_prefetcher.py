@@ -28,13 +28,13 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
 
 
-class WarmStartSource(str, Enum):
+class WarmStartSource(StrEnum):
     LOCAL_GPU = "local_gpu"
     LOCAL_CPU = "local_cpu"
     CROSS_NODE = "cross_node"

@@ -6,7 +6,7 @@ Extracted from :mod:`distllm.core.evaluation_harness`.
 from __future__ import annotations
 
 import os
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 
@@ -57,7 +57,7 @@ _MTBENCH_SYSTEM_PROMPT = (
 # ---------------------------------------------------------------------------
 
 
-class EvalBenchmark(str, Enum):
+class EvalBenchmark(StrEnum):
     """Supported evaluation benchmarks."""
     MMLU = "mmlu"
     GSM8K = "gsm8k"
@@ -66,7 +66,7 @@ class EvalBenchmark(str, Enum):
     ARENA = "arena"
 
 
-class EvalStatus(str, Enum):
+class EvalStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"

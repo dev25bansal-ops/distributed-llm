@@ -48,7 +48,7 @@ import concurrent.futures
 import threading
 import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
@@ -116,7 +116,7 @@ except ImportError:
 # ── Enums & Data Classes ───────────────────────────────────────────────────
 
 
-class ModalityType(str, Enum):
+class ModalityType(StrEnum):
     """Modalities the pipeline can process."""
 
     TEXT = "text"
@@ -125,7 +125,7 @@ class ModalityType(str, Enum):
     VIDEO = "video"
 
 
-class RouteType(str, Enum):
+class RouteType(StrEnum):
     """Pre-defined routing paths."""
 
     TEXT_ONLY = "text-only"

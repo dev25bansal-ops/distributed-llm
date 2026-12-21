@@ -155,7 +155,7 @@ def _check_hf_reachable() -> CheckResult:
         return CheckResult(
             "HuggingFace reachable", "warn", f"HTTP {resp.status}"
         )
-    except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+    except (urllib.error.URLError, TimeoutError) as e:
         return CheckResult(
             "HuggingFace reachable", "warn", f"unreachable ({e})"
         )

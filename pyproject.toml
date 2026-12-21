@@ -382,11 +382,11 @@ security = [
 
 [tool.black]
 line-length = 100
-target-version = ["py310"]
+target-version = ["py311"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "YTT", "ANN", "BLE", "SIM"]
@@ -401,6 +401,9 @@ select = ["E", "F", "W", "I", "N", "UP", "YTT", "ANN", "BLE", "SIM"]
 #                 enforced by the import smoke test, not by this rule.
 #   E402 (48)   - imports after code; the re-export blocks sit there on purpose.
 #   E501        - line length; the formatter owns it.
+# UP042 (`class X(str, Enum)` -> `StrEnum`) is NOT ignored anywhere: the
+# StrEnum migration is complete (it changes `str(member)` from "X.MEMBER"
+# to the value), so the rule guards the whole tree.
 ignore = ["ANN", "BLE", "F401", "E402", "E501"]
 
 [tool.ruff.lint.per-file-ignores]

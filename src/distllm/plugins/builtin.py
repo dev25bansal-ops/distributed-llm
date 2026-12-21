@@ -15,7 +15,7 @@ import os
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -167,7 +167,7 @@ class AuditLogPlugin(PluginBase):
     def on_response(self, request: dict[str, Any], response: dict[str, Any]) -> None:
         entry = {
             "request_id": request.get("request_id", ""),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "method": request.get("method", ""),
             "path": request.get("path", ""),
             "status": response.get("status_code", 0),
@@ -186,7 +186,7 @@ class AuditLogPlugin(PluginBase):
     def on_error(self, request: dict[str, Any], error: Exception) -> None:
         entry = {
             "request_id": request.get("request_id", ""),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "method": request.get("method", ""),
             "path": request.get("path", ""),
             "error": str(error),

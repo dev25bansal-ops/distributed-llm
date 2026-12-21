@@ -346,7 +346,7 @@ class CertificateManager:
         for name in alt_names:
             san_list.append(x509.DNSName(name))
 
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         cert = (
             x509.CertificateBuilder()
             .subject_name(subject)

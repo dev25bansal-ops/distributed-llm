@@ -29,7 +29,7 @@ are updated.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
@@ -42,7 +42,7 @@ from distllm.core.coordinator_metrics import MetricsManager
 _GLOBAL_AVG_INTENSITY = 475.0
 
 
-class Objective(str, Enum):
+class Objective(StrEnum):
     CHEAPEST = "cheapest"
     GREENEST = "greenest"
     FASTEST = "fastest"

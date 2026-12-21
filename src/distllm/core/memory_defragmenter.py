@@ -10,10 +10,10 @@ Supports multiple compaction policies and async execution.
 from __future__ import annotations
 
 import asyncio
-import enum
 import threading
 import time
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from distllm._optional_deps import optional_import
@@ -22,7 +22,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 
-class DefragPolicy(str, enum.Enum):
+class DefragPolicy(StrEnum):
     """Compaction aggressiveness policy."""
 
     LAZY = "lazy"
@@ -51,7 +51,7 @@ class DefragPolicy(str, enum.Enum):
         return 128
 
 
-class TieredCompactionLevel(str, enum.Enum):
+class TieredCompactionLevel(StrEnum):
     L1_HOT = "l1_hot"
     """Compact within GPU memory. Fast, no offloading."""
 

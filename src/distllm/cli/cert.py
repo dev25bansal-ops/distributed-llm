@@ -230,7 +230,7 @@ def cert_revoke(
     entries[common_name] = {
         "host": common_name,
         "serial": serial,
-        "revoked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "revoked_at": datetime.datetime.now(datetime.UTC).isoformat(),
     }
     try:
         _write_revocations(cert_dir, entries)

@@ -22,7 +22,7 @@ import dataclasses
 import json
 import math
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
@@ -191,9 +191,9 @@ class AvailabilitySLI:
                 calculations by default.
             timestamp: When the request occurred (defaults to now).
         """
-        now = timestamp if timestamp is not None else datetime.now(timezone.utc)
+        now = timestamp if timestamp is not None else datetime.now(UTC)
         if now.tzinfo is None:
-            now = now.replace(tzinfo=timezone.utc)
+            now = now.replace(tzinfo=UTC)
         minute_epoch = int(now.timestamp() // 60)
 
         with self._lock:
@@ -246,7 +246,7 @@ class AvailabilitySLI:
             ``(success, total)`` pair for the window.  ``total`` is 0
             when no data exists for the window.
         """
-        now_dt = datetime.now(timezone.utc)
+        now_dt = datetime.now(UTC)
         cutoff = now_dt - window
         cutoff_epoch = int(cutoff.timestamp() // 60)
 
@@ -797,7 +797,7 @@ class SLO:
         remaining_absolute = max_error_rate * remaining
 
         seconds_until_exhaustion = remaining_absolute / consumption_per_second
-        return datetime.now(timezone.utc) + timedelta(
+        return datetime.now(UTC) + timedelta(
             seconds=seconds_until_exhaustion
         )
 
@@ -865,7 +865,7 @@ class SLO:
                 else None
             ),
             "burn_rate_status": burn_rate_status,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
 

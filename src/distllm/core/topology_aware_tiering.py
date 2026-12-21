@@ -23,13 +23,13 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
 
 
-class MemoryTier(str, Enum):
+class MemoryTier(StrEnum):
     """Five memory tiers ordered by performance."""
     LOCAL_HBM = "hbm"       # L1: local GPU HBM (fastest)
     NVLINK = "nvl"          # L2: peer GPU via NVLink

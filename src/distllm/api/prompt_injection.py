@@ -19,7 +19,7 @@ import json
 import os
 import threading
 import time
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
@@ -28,7 +28,7 @@ from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
-class InjectionAction(str, Enum):
+class InjectionAction(StrEnum):
     """Response action for detected injection."""
     BLOCK = "block"        # Return 403
     SANITIZE = "sanitize"  # Strip/paraphrase malicious content

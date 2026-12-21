@@ -35,7 +35,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +49,7 @@ from loguru import logger
 _TENSOR_MAGIC = b"distllm_tensor\x00\x01"
 
 
-class StorageTier(str, Enum):
+class StorageTier(StrEnum):
     """Storage tier levels."""
     HOT = "hot"    # GPU VRAM
     WARM = "warm"  # CPU RAM (pinned)

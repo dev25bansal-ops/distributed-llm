@@ -39,12 +39,12 @@ Usage::
 
 from __future__ import annotations
 
-import enum
 import threading
 import time
 from collections import OrderedDict, defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Protocol
 
 from fastapi import Request, Response
@@ -60,7 +60,7 @@ from distllm.api.ip_utils import get_client_ip
 # ---------------------------------------------------------------------------
 
 
-class RateLimitStrategy(str, enum.Enum):
+class RateLimitStrategy(StrEnum):
     """Supported rate limiting algorithms."""
 
     TOKEN_BUCKET = "token_bucket"  # nosec B105
