@@ -241,16 +241,17 @@ class WebGPUNodeAdapter(BackendAdapter):
 
     @classmethod
     def is_available(cls) -> bool:
-        """WebGPU requires the aiortc WebRTC stack to operate.
+        """WebGPU cannot serve inference yet — this adapter is a placeholder.
 
-        Returns True only when it is installed; without it the backend cannot
-        participate and must not be selected by the registry.
+        ``_forward_via_workers()`` and ``generate()`` unconditionally raise
+        ``NotImplementedError`` (no WebRTC dispatch / shader execution is
+        wired up), so advertising availability would let
+        ``BackendRegistry.select(device_type="webgpu")`` hand a pipeline node
+        an adapter that can only fail.  Availability therefore reports False
+        even when the ``aiortc`` WebRTC stack is installed; flip this back on
+        only once real worker dispatch exists.
         """
-        try:
-            import aiortc  # noqa: F401
-            return True
-        except ImportError:
-            return False
+        return False
 
     @classmethod
     def priority_for(cls, device_type: str) -> int:

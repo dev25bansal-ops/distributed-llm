@@ -2,10 +2,9 @@
 
 HuggingFace `Text Generation Inference` (TGI) exposes an HTTP API for
 token generation. This adapter talks to a running TGI server over
-``httpx``. It is *registered* unconditionally but reports
-``is_available() == False`` unless the optional ``text_generation``
-client library is installed, so registration never crashes when the
-dependency is absent.
+``httpx``. It is *registered* unconditionally and reports
+``is_available() == True`` whenever its HTTP client stack (``httpx``) is
+installed; server reachability is ``load_model()``'s job.
 """
 from __future__ import annotations
 
@@ -53,18 +52,20 @@ class TGIBackendAdapter(GenerateOnly):
 
     @classmethod
     def is_available(cls) -> bool:
-        """True only if the optional ``text_generation`` client is present.
+        """True when the adapter's HTTP client stack (``httpx``) is importable.
 
-        The adapter uses ``httpx`` directly for its HTTP calls, but it is
-        considered "available" only when the official TGI client library is
-        installed, so it does not advertise itself as ready when the runtime
-        dependency is missing. Import failures are caught so that merely
-        importing / registering this backend can never crash.
+        The adapter talks to TGI over ``httpx`` directly (module-level import
+        at tgi_backend.py:17) — it never imports the optional
+        ``text_generation`` client, so that package must not gate
+        availability.  Mirrors the Ollama adapter convention: availability
+        means "client stack installed"; server reachability is
+        ``load_model()``/``health_check()``'s job.  Import failures are
+        caught so merely importing/registering this backend never crashes.
         """
         try:
             import importlib.util as _util
 
-            return _util.find_spec("text_generation") is not None
+            return _util.find_spec("httpx") is not None
         except Exception:
             # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
             return False
@@ -83,7 +84,13 @@ class TGIBackendAdapter(GenerateOnly):
 
     # ── Required instance methods ────────────────────────────────────
 
-    def load_model(self, model_name: str) -> bool:
+    def load_model(self, model_name: str | None = None) -> bool:
+        """Probe the TGI server's ``/info`` endpoint.
+
+        ``model_name`` is accepted for API compatibility but unused (the TGI
+        server serves its configured model); it defaults to None so the call
+        matches the protocol's zero-arg ``load_model()`` signature.
+        """
         try:
             resp = httpx.get(f"{self.config.base_url}/info", timeout=5.0)
             return resp.status_code == 200

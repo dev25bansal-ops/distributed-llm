@@ -96,6 +96,10 @@ class ONNXNodeAdapter(BackendAdapter):
         self._extra_kwargs = extra_kwargs
 
         self._model = None
+        # Initialised so forward()/generate() on an unloaded adapter raise the
+        # documented ModelLoadError ("Model not loaded") instead of an
+        # AttributeError from the missing session attribute.
+        self._session = None
 
     def load_model(self) -> None:
         if not HAS_ONNX:

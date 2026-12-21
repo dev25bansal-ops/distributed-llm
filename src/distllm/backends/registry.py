@@ -77,6 +77,8 @@ _BUILTIN_BACKEND_NAMES = frozenset(
         "nim",
         "mlx",
         "webgpu",
+        "ollama",
+        "tgi",
     }
 )
 """Names of backends shipped with distllm itself; never overwritable."""
