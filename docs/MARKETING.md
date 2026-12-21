@@ -399,7 +399,12 @@ Typical monthly cost (70B model, sustained): ~$100-350/month vs $600-8,500+ for 
 ### Billing Data Model (Core)
 
 ```python
-# Simplified model — actual implementation is in src/distllm/billing/
+# Proposed data model for the paid cloud tiers — not implemented as drawn.
+# What exists in core today: src/distllm/core/metering.py (UsageRecord,
+# MeteringStore, BillingExporter — whose Stripe export is a stub),
+# src/distllm/core/usage_meter.py (UsageMeter, quotas) and
+# src/distllm/core/tenant_billing.py (TenantBillingManager, TierPlan).
+# There is no dedicated billing package.
 class UsageEvent:
     account_id: str
     cluster_id: str
