@@ -23,7 +23,9 @@ WORKFLOWS = os.path.join(REPO_ROOT, ".github", "workflows")
 
 
 def _load(path):
-    with open(path) as f:
+    # encoding="utf-8": the workflow YAML is UTF-8 (non-ASCII arrows/comments);
+    # on Windows the locale default is cp1252 and open() raised UnicodeDecodeError.
+    with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
     # PyYAML 1.1 parses the YAML `on:` key as the boolean True.
     # Normalise so we can look it up as either "on" or True.
@@ -112,7 +114,7 @@ def test_chaos_gate_no_continue_on_error_raw():
     Comment lines are stripped first so explanatory comments (e.g.
     "No continue-on-error ...") are not mistaken for actual steps.
     """
-    raw = open(os.path.join(WORKFLOWS, "chaos.yml")).read()
+    raw = open(os.path.join(WORKFLOWS, "chaos.yml"), encoding="utf-8").read()
     # drop comment lines so the assertion only inspects real YAML keys
     text = "\n".join(
         ln for ln in raw.splitlines() if not ln.lstrip().startswith("#")
