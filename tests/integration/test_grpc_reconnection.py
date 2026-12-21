@@ -308,25 +308,36 @@ class TestConnectionPoolBehaviorUnderFailures:
         the correct final refcount."""
         # Arrange
         mock_channel = _make_mock_channel()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
         results = []
         barrier = threading.Barrier(5)
 
         def _connect():
-            with patch("distllm.dist.node_client.grpc.insecure_channel", return_value=mock_channel):
-                with patch("distllm.dist.node_client.grpc.channel_ready_future") as mock_ready:
-                    mock_future = MagicMock()
-                    mock_future.result.return_value = None
-                    mock_ready.return_value = mock_future
-                    barrier.wait(timeout=2.0)
-                    client = create_node_client("localhost", 50051, use_tls=False)
-                    results.append(client)
+            barrier.wait(timeout=2.0)
+            client = create_node_client("localhost", 50051, use_tls=False)
+            results.append(client)
 
-        # Act
-        threads = [threading.Thread(target=_connect) for _ in range(5)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=5.0)
+        # Enter/exit the patches on the MAIN thread only.  unittest.mock.patch
+        # is not thread-safe: if each worker enters and exits its own patch
+        # concurrently, an exit can restore a value another worker captured
+        # (i.e. a MagicMock) as its original, leaving grpc.insecure_channel
+        # / grpc.channel_ready_future permanently mocked for every later test
+        # in the same pytest process.  The patches mutate the shared grpc
+        # module object, so main-thread scoping is sufficient for visibility.
+        with patch(
+            "distllm.dist.node_client.grpc.insecure_channel",
+            return_value=mock_channel,
+        ), patch(
+            "distllm.dist.node_client.grpc.channel_ready_future",
+            return_value=mock_future,
+        ):
+            # Act
+            threads = [threading.Thread(target=_connect) for _ in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5.0)
 
         # Assert: all 5 clients got a channel, refcount is 5
         assert len(results) == 5
