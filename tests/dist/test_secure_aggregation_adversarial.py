@@ -280,9 +280,12 @@ def test_extra_received_slots_ignored_silently():
 def test_mismatched_party_sets_rejected_or_warned():
     """Party c constructs with peer_ids=['a'] only (its view of the mesh
     differs from a/b).  Then c's masked vector carries only the mask for
-    the (a,c) edge; the (b,c) mask never enters.  Result: both a and b
-    compute the SAME wrong total (111996), no error, and no warning at a
-    (it never expected c's contribution to b's edge).  There is no
+    the (a,c) edge; the (b,c) mask never enters.  Observed: party a
+    computes a WRONG total (-23805, not the plain sum 111) with NO warning
+    (it never expected c's contribution to b's edge); party b computes a
+    different wrong total (101332) and logs a dropout warning only because
+    c's share was never delivered to it.  Survivors disagree with each
+    other and with the plain sum, yet nobody raises an error.  There is no
     membership handshake — a mismatched party set is undetectable.
 
     Asserting the desired behavior (reject/warn) is RED; xfail non-strict.
@@ -489,7 +492,7 @@ def test_duplicate_peer_vector_replay_corrupts_without_warning():
     received_shares keys.  A malicious collector can replay party b's
     masked vector under party c's id; mask bookkeeping is keyed only by
     id, so the replay is summed in place of c's real share with NO warning
-    and produces a wrong total instead of the plain sum.  There is no
+    and produces -179708 instead of the plain sum 111.  There is no
     per-share authentication, so the guarantee 'the coordinator sees
     masked vectors only' relies on an honest collector.  Pins current
     behavior so the gap is recorded; fix would be to bind shares to sender
