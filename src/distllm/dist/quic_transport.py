@@ -4,6 +4,21 @@ Uses ``aioquic`` as an alternative to gRPC for :class:`TensorTransport`.
 Provides QUIC-based client and server for forward pass requests with
 built-in framing (length-prefixed binary messages).
 
+.. deprecated::
+    **Legacy module — not reachable from production paths.**
+    ``QuicTransportClient``/``QuicTransportServer``/``TcpFallbackTransport``
+    are broken under ``aioquic>=1.x``: ``aioquic.asyncio.connect`` is an
+    async context manager, so ``await connect(...)`` raises ``TypeError``
+    (the client was never updated). No production code path connects a
+    legacy QUIC client (the only imports are lazy inside
+    ``pipeline.transport``/``wide_area`` auto-init, which attaches an
+    unconnected client and falls back to gRPC), and no legacy QUIC server is
+    ever started. ``create_transport()`` additionally references a
+    nonexistent ``QuicClientTransport`` name and raises ``NameError`` if
+    called. Do not use for new work — use
+    :class:`distllm.dist.p2p.quic_transport.QuicTransport` (the verified,
+    fail-closed QUIC transport with CA-based peer verification) instead.
+
 QUIC advantages over TCP/gRPC:
   - 0-RTT connection establishment
   - No head-of-line blocking (independent streams)
@@ -131,6 +146,12 @@ class QuicTransportClient:
 
     Manages a single QUIC connection.  Each :meth:`forward_pass` call
     opens a new bidirectional stream.
+
+    .. deprecated::
+        Legacy; not reachable from production paths; broken under
+        ``aioquic>=1.x`` (``aioquic.asyncio.connect`` is an async context
+        manager — ``await connect(...)`` raises ``TypeError``). Use
+        :class:`distllm.dist.p2p.quic_transport.QuicTransport` instead.
     """
 
     def __init__(self, config: QuicConfig | None = None):
@@ -201,6 +222,12 @@ class QuicTransportServer:
 
     Listens on a *host*:*port* and dispatches incoming streams to a
     handler function.
+
+    .. deprecated::
+        Legacy; not reachable from production paths; no code ever starts a
+        legacy QUIC server. Compatible-peer clients are broken under
+        ``aioquic>=1.x``. Use :class:`distllm.dist.p2p.quic_transport.QuicTransport`
+        instead.
     """
 
     def __init__(self, config: QuicConfig | None = None):
@@ -262,6 +289,13 @@ class TcpFallbackTransport:
     Uses standard asyncio TCP with the same length-prefixed binary
     framing as the QUIC transport. Provides a drop-in replacement
     so WAN transfers work even without aioquic installed.
+
+    .. deprecated::
+        Legacy; not reachable from production paths (only ``create_transport``
+        would construct it, and that function is itself broken/unused).
+        Plain TCP with no TLS — do not use. Use
+        :class:`distllm.dist.p2p.quic_transport.QuicTransport` (or the gRPC
+        transport) instead.
 
     Usage::
 

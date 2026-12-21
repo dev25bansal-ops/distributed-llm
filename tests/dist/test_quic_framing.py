@@ -170,10 +170,14 @@ def _free_udp_port() -> int:
 
 async def _make_server_client():
     """Start a QUIC server + connected client on a free loopback port."""
-    server = QuicTransport(node_id="srv")
+    # These tests exercise framing/reassembly over loopback, not TLS peer
+    # verification: the server presents an ephemeral self-signed cert and the
+    # client explicitly opts out of verification (peer verification requires
+    # ca_file / DISTLLM_QUIC_CA).
+    server = QuicTransport(node_id="srv", allow_insecure=True)
     port = _free_udp_port()
     await server.listen("127.0.0.1", port)
-    client = QuicTransport(node_id="cli")
+    client = QuicTransport(node_id="cli", allow_insecure=True)
     conn = await client.connect("127.0.0.1", port)
     return server, client, conn
 

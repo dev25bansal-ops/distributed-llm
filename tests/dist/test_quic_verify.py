@@ -59,8 +59,18 @@ class TestQuicPeerVerification:
         config = transport._build_config(is_client=True)
         assert config.verify_mode == ssl.CERT_REQUIRED
 
-    def test_client_skips_verification_without_ca(self):
-        transport = QuicTransport()
+    def test_client_without_ca_rejected_by_default(self, monkeypatch):
+        # SEC-1: peer verification is the default; no CA (and no explicit
+        # insecure opt-out) fails closed at construction.
+        monkeypatch.delenv("DISTLLM_QUIC_CA", raising=False)
+        monkeypatch.delenv("DISTLLM_QUIC_ALLOW_INSECURE", raising=False)
+        with pytest.raises(ValueError, match="DISTLLM_QUIC_CA"):
+            QuicTransport()
+
+    def test_client_skips_verification_with_allow_insecure(self, monkeypatch):
+        # Explicit opt-out keeps the old CERT_NONE behaviour.
+        monkeypatch.delenv("DISTLLM_QUIC_CA", raising=False)
+        transport = QuicTransport(allow_insecure=True)
         config = transport._build_config(is_client=True)
         assert config.verify_mode == ssl.CERT_NONE
 
