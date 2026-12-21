@@ -50,8 +50,19 @@ def _load_tenant_billing():
         os.path.join(_SRC, "distllm", "core", "tenant_billing.py"),
     )
     module = importlib.util.module_from_spec(spec)
+    # Register under the canonical name only for the duration of exec_module
+    # (dataclass introspection looks the module up there by cls.__module__),
+    # then restore the previous entry so this direct-file copy never shadows
+    # the canonical module for later tests in the same pytest session.
+    _prev = sys.modules.get("distllm.core.tenant_billing")
     sys.modules["distllm.core.tenant_billing"] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if _prev is None:
+            sys.modules.pop("distllm.core.tenant_billing", None)
+        else:
+            sys.modules["distllm.core.tenant_billing"] = _prev
     return module
 
 
