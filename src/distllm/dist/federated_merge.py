@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -114,6 +116,7 @@ class FederatedMergeCoordinator:
         rounds_per_checkpoint: int = 5,
         max_dataset_size: int = 1_000_000,
         credit_ledger: CreditLedger | None = None,
+        require_signed_submissions: bool | None = None,
     ):
         if merge_strategy not in ("fedavg", "weighted", "reputation"):
             logger.warning(
@@ -130,6 +133,30 @@ class FederatedMergeCoordinator:
         # Upper bound on a node's self-reported dataset size so a single node
         # cannot dominate the federated average.
         self._max_dataset_size = max_dataset_size
+
+        # SECURITY (SEC-3): opt-in fail-closed signing mode. Resolution order:
+        # constructor arg -> DISTLLM_FEDERATED_REQUIRE_SIGNED env var -> False.
+        # When True, a submission from a node WITHOUT a registered public key
+        # is rejected (unkeyed nodes cannot submit unsigned). Default stays
+        # False for backward compatibility; it will flip in a future release.
+        if require_signed_submissions is None:
+            env_val = os.environ.get("DISTLLM_FEDERATED_REQUIRE_SIGNED", "").strip().lower()
+            require_signed_submissions = env_val in ("1", "true", "yes", "on")
+        self.require_signed_submissions = bool(require_signed_submissions)
+        if not self.require_signed_submissions:
+            logger.warning(
+                "FederatedMergeCoordinator: require_signed_submissions is "
+                "disabled (default). Unkeyed nodes may submit unsigned; this "
+                "default will flip to fail-closed in a future release. Set "
+                "require_signed_submissions=True or "
+                "DISTLLM_FEDERATED_REQUIRE_SIGNED=1 to opt in now."
+            )
+
+        # SECURITY/FIX: in the inverse-loss ("weighted") merge strategy, a
+        # node's weight is 1/loss with loss self-reported. Cap each node's
+        # weight at this multiple of the lowest-weighted participant so a
+        # tiny claimed loss cannot dominate the average.
+        self._max_inverse_loss_weight_ratio = 2.0
 
         self._nodes: dict[str, NodeTrainingState] = {}
         self._rounds: list[FederatedRound] = []
@@ -149,9 +176,14 @@ class FederatedMergeCoordinator:
     ) -> NodeTrainingState:
         """Register a node for federated training."""
         with self._lock:
+            # SECURITY (follow-up): cap the self-reported size at
+            # registration too. Previously a node registered with an
+            # inflated dataset_size and then submitted with
+            # dataset_size=0 (skipping the submit-time clamp) flowed the
+            # uncapped value into round weights and credit weighting.
             state = NodeTrainingState(
                 node_id=node_id,
-                dataset_size=dataset_size,
+                dataset_size=max(0, min(dataset_size, self._max_dataset_size)),
                 local_epochs=local_epochs,
                 learning_rate=learning_rate,
             )
@@ -160,20 +192,37 @@ class FederatedMergeCoordinator:
             return state
 
     def unregister_node(self, node_id: str) -> None:
-        """Remove a node from federated training."""
+        """Remove a node from federated training.
+
+        SECURITY: also drop the node's registered public key so a removed
+        (or later re-registered) node does not silently retain its old
+        credential.
+        """
         with self._lock:
             self._nodes.pop(node_id, None)
+            self._node_public_keys.pop(node_id, None)
 
-    def register_node_public_key(self, node_id: str, public_key: Any) -> None:
+    def register_node_public_key(self, node_id: str, public_key: Any) -> bool:
         """Register a node's Ed25519 public key for submission verification.
 
         Once a key is registered, ``submit_node_adapter`` REQUIRES a valid
         signature from that node (fail closed), so a submission cannot be
         forged or tampered with.  Accepts an Ed25519 key object, raw bytes, or
         the base64 string produced by ``distllm.dist.byzantine``.
+
+        Re-registering replaces the stored key cleanly (rotation): the old
+        key stops verifying immediately.  Returns True if an existing key
+        was replaced, False if this is the node's first key.
         """
         with self._lock:
+            replaced = node_id in self._node_public_keys
             self._node_public_keys[node_id] = _decode_public_key(public_key)
+            if replaced:
+                logger.warning(
+                    f"Node {node_id}: public key replaced (rotation) — "
+                    "previous key no longer verifies submissions"
+                )
+            return replaced
 
     # ── Round Management ────────────────────────────────────────────────
 
@@ -252,6 +301,24 @@ class FederatedMergeCoordinator:
             if not state:
                 return False
 
+            # SECURITY/FIX: reject malformed submissions up front so a
+            # participant can never enter a round with values the merge step
+            # would previously drop silently (empty adapter_path) or that
+            # unbalance the inverse-loss merge math (non-positive / non-finite
+            # loss).  Same fail-soft convention as the other rejections.
+            if not isinstance(adapter_path, str) or not adapter_path:
+                logger.warning(
+                    f"Node {node_id}: adapter submission rejected — "
+                    "adapter_path must be a non-empty string"
+                )
+                return False
+            if not isinstance(loss, (int, float)) or not math.isfinite(loss) or loss <= 0:
+                logger.warning(
+                    f"Node {node_id}: adapter submission rejected — "
+                    f"loss must be a finite positive number (got {loss!r})"
+                )
+                return False
+
             # SECURITY: authenticate the submission when the node has a
             # registered public key.  The signature binds node_id, the round,
             # and the submitted values so they cannot be forged or tampered.
@@ -269,6 +336,20 @@ class FederatedMergeCoordinator:
                 if not _verify_bytes(public_key, message, signature):
                     logger.warning(f"Node {node_id}: invalid adapter submission signature")
                     return False
+            elif self.require_signed_submissions:
+                # SECURITY (SEC-3 opt-in): fail closed. With
+                # require_signed_submissions=True a node without a registered
+                # public key cannot submit unsigned either.
+                logger.warning(
+                    f"Node {node_id}: signed adapter required "
+                    "(require_signed_submissions=True) but no public key "
+                    "registered; register a key via register_node_public_key() "
+                    "or opt out with require_signed_submissions=False / "
+                    "DISTLLM_FEDERATED_REQUIRE_SIGNED=0"
+                )
+                return False
+
+            already_submitted = node_id in self._current_round.node_weights
 
             state.adapter_path = adapter_path
             state.last_loss = loss
@@ -277,16 +358,29 @@ class FederatedMergeCoordinator:
             if dataset_size > 0:
                 # Cap self-reported dataset size to prevent weight dominance.
                 state.dataset_size = min(dataset_size, self._max_dataset_size)
+            else:
+                # Defence in depth: never let a previously stored
+                # (registration-time) value exceed the cap.
+                state.dataset_size = min(
+                    max(state.dataset_size, 0), self._max_dataset_size
+                )
 
             self._current_round.node_weights[node_id] = state.dataset_size
             self._current_round.loss_values[node_id] = loss
 
-            # M14: credit the contribution (weight = capped dataset size).
-            self._ledger.record_contribution(
-                self._current_round.round_id, node_id,
-                weight_metric=float(state.dataset_size),
-            )
-            self._ledger.apply_reputation(node_id, success=True)
+            if not already_submitted:
+                # M14: credit the contribution (weight = capped dataset
+                # size) exactly once per node per round. SECURITY
+                # (follow-up): re-submitting within a round previously
+                # re-awarded credit and reputation each time, letting a
+                # node farm balance by resubmitting the same adapter;
+                # repeat submits still refresh state (adapter/loss) above
+                # but must not mint additional credit.
+                self._ledger.record_contribution(
+                    self._current_round.round_id, node_id,
+                    weight_metric=float(state.dataset_size),
+                )
+                self._ledger.apply_reputation(node_id, success=True)
 
             logger.info(
                 f"Node {node_id} submitted adapter (loss={loss:.4f}, "
@@ -383,8 +477,16 @@ class FederatedMergeCoordinator:
         adapters = {}
         for nid in self._current_round.participating_nodes:
             state = self._nodes.get(nid)
-            if state and state.adapter_path:
-                adapters[nid] = state.adapter_path
+            # SECURITY/FIX: every participant in the round must contribute;
+            # a missing adapter_path fails the whole merge (return None)
+            # instead of silently dropping that node from the average.
+            if not state or not state.adapter_path:
+                logger.error(
+                    f"Participant {nid} has no adapter_path; refusing to "
+                    "merge a partial participant set"
+                )
+                return None
+            adapters[nid] = state.adapter_path
 
         if not adapters:
             return None
@@ -400,13 +502,33 @@ class FederatedMergeCoordinator:
         weights = {}
         for nid in self._current_round.participating_nodes:
             state = self._nodes.get(nid)
-            if state and state.adapter_path:
-                adapters[nid] = state.adapter_path
-                loss = self._current_round.loss_values.get(nid, 1.0)
-                weights[nid] = 1.0 / max(loss, 0.001)
+            if not state or not state.adapter_path:
+                logger.error(
+                    f"Participant {nid} has no adapter_path; refusing to "
+                    "merge a partial participant set"
+                )
+                return None
+            adapters[nid] = state.adapter_path
+            loss = self._current_round.loss_values.get(nid, 1.0)
+            try:
+                loss_val = float(loss)
+            except (TypeError, ValueError):
+                loss_val = 1.0
+            if not math.isfinite(loss_val) or loss_val <= 0:
+                loss_val = 1.0
+            weights[nid] = 1.0 / max(loss_val, 0.001)
 
         if not adapters:
             return None
+        # SECURITY/FIX: loss is self-reported, so raw 1/loss lets a node
+        # claim loss=0.0001 and take ~1000x the weight of an honest node.
+        # Cap each node's weight at max_ratio x the smallest participant
+        # weight: relative ranking within a sane band is preserved without
+        # letting a single claimed loss dominate the merge.
+        if weights:
+            min_w = min(weights.values())
+            cap = min_w * self._max_inverse_loss_weight_ratio
+            weights = {nid: min(w, cap) for nid, w in weights.items()}
         return self._merge_adapter_paths(adapters, weights)
 
     def _reputation_weighted_merge(self) -> str | None:
@@ -463,16 +585,26 @@ class FederatedMergeCoordinator:
 
         # Accumulate weighted contributions from remaining adapters
         for nid, path in list(adapter_paths.items())[1:]:
+            # SECURITY/FIX: any participant load failure fails the WHOLE
+            # merge.  Previously a missing/corrupt adapter (or a non-dict
+            # payload) logged a warning and was skipped, producing a
+            # completed round whose weights were renormalised over the
+            # surviving subset (silent partial merge).
             try:
                 state = torch.load(path, map_location="cpu", weights_only=True)
-                if not isinstance(state, dict):
-                    continue
-                w = norm_weights.get(nid, 0)
-                for key, tensor in state.items():
-                    if key in merged and isinstance(tensor, torch.Tensor):
-                        merged[key] = merged[key] + tensor.float() * w
             except Exception as e:
-                logger.warning(f"Failed to load adapter from node {nid}: {e}")
+                logger.error(f"Failed to load adapter from node {nid}: {e}")
+                return None
+            if not isinstance(state, dict):
+                logger.error(
+                    f"Adapter from node {nid} is not a state dict; "
+                    "refusing partial merge"
+                )
+                return None
+            w = norm_weights.get(nid, 0)
+            for key, tensor in state.items():
+                if key in merged and isinstance(tensor, torch.Tensor):
+                    merged[key] = merged[key] + tensor.float() * w
 
         # Save merged adapter
         output_dir = os.path.join(tempfile.gettempdir(), "distllm-federated")
@@ -521,6 +653,12 @@ class FederatedMergeCoordinator:
                 "merge_strategy": self._merge_strategy,
                 "current_round": (
                     self._current_round.round_number
+                    if self._current_round else None
+                ),
+                # Additive: lets a client (CLI) sign the canonical
+                # node_id|round_id|... submission payload.
+                "current_round_id": (
+                    self._current_round.round_id
                     if self._current_round else None
                 ),
                 "current_round_status": (
