@@ -1,16 +1,30 @@
 """Federated LoRA Merging — distributed adapter training and merging.
 
-Enables each node in the cluster to train a LoRA adapter on local data,
-then periodically merges adapters across nodes using federated averaging.
-This provides privacy-preserving fine-tuning without centralizing data.
+Coordinates training rounds where each node trains a LoRA adapter locally
+(externally — this module does not run training) and submits the adapter
+path; the coordinator then merges adapters across nodes using federated
+averaging.
 
-Features:
-- Per-node local LoRA training with configurable epochs
-- Federated averaging (FedAvg) of adapter weights
-- Weighted merging based on dataset size and node reputation
-- Periodic synchronization rounds
-- Checkpoint and rollback support
-- Adapter versioning and lineage tracking
+Implemented features:
+- Node registration (dataset-size-weighted FedAvg; the self-reported
+  dataset size is capped at ``max_dataset_size``)
+- FedAvg adapter-weight merging with optional Ed25519-signed submissions
+- Alternative merge strategies: ``weighted`` (inverse-loss weighting) and
+  ``reputation`` (currently a documented alias of FedAvg)
+- Round bookkeeping and asset version records
+
+Not implemented (despite earlier claims):
+- Per-node local LoRA training (the caller trains; ``NodeTrainingState``
+  ``local_epochs`` / ``local_batch_size`` / ``learning_rate`` are stored
+  metadata only)
+- Checkpoint creation / rollback (the checkpoint interval only logs)
+- Adapter lineage tracking (``AdapterVersion.parent_versions`` is never
+  populated)
+
+Privacy note: federated merging of adapter weights is NOT secure
+aggregation — the coordinator sees each node's adapter weights in
+plaintext.  For mask-based secure gradient aggregation see
+:class:`SecureAggregator` in this module.
 """
 
 from __future__ import annotations
@@ -74,21 +88,38 @@ class NodeTrainingState:
 
 
 class FederatedMergeCoordinator:
-    """Coordinates federated LoRA training and merging across nodes.
+    """Coordinates federated LoRA adapter submission and merging across nodes.
 
-    Orchestrates training rounds where each node trains locally,
-    then merges adapter weights using federated averaging.
+    Orchestrates rounds where each node trains locally (outside this class)
+    and submits its adapter file; the coordinator validates stamps and merges
+    adapter weights using the configured strategy:
+
+    - ``fedavg`` (default): dataset-size-weighted average of adapter weights
+    - ``weighted``: inverse-loss weighted average
+    - ``reputation``: currently falls back to ``fedavg`` (documented alias)
+    - unknown strategy names also fall back to ``fedavg``
+
+    Submissions from a node with a registered Ed25519 public key must carry
+    a valid signature over ``node_id|round_id|adapter_path|loss|dataset_size``
+    (fail closed).  Rounds only merge once every participating node has
+    submitted.  Note: the coordinator reads raw adapter weights — this path
+    is NOT secure aggregation.
     """
 
     def __init__(
         self,
         adapter_manager: Any | None = None,
-        merge_strategy: str = "fedavg",  # fedavg, weighted, reputation
+        merge_strategy: str = "fedavg",  # fedavg, weighted, reputation (alias of fedavg)
         min_nodes_per_round: int = 2,
         rounds_per_checkpoint: int = 5,
         max_dataset_size: int = 1_000_000,
         credit_ledger: CreditLedger | None = None,
     ):
+        if merge_strategy not in ("fedavg", "weighted", "reputation"):
+            logger.warning(
+                f"Unknown merge_strategy {merge_strategy!r}; "
+                f"falling back to 'fedavg'"
+            )
         self._adapter_mgr = adapter_manager
         # Federated incentive ledger (M14): credited on adapter submit,
         # penalized on merge failure. Defaults to a fresh in-memory ledger.
@@ -149,8 +180,10 @@ class FederatedMergeCoordinator:
     def start_round(self) -> FederatedRound | None:
         """Start a new federated training round.
 
-        Checks that enough nodes are available, then creates a round
-        and instructs all nodes to begin local training.
+        Checks that enough nodes are available, then creates a round record
+        and marks every active node's status as ``"training"`` (no message
+        is sent to nodes — they train locally out of band and submit via
+        :meth:`submit_node_adapter`).
         """
         with self._lock:
             active_nodes = [
@@ -308,10 +341,12 @@ class FederatedMergeCoordinator:
                     )
                     self._versions[version.version_id] = version
 
-                    # Checkpoint if interval reached
+                    # Checkpoint if interval reached (LOGGED ONLY: no
+                    # checkpoint file is written; rollback is not implemented)
                     if self._current_round.round_number % self._checkpoint_interval == 0:
                         logger.info(
-                            f"Checkpoint at round {self._current_round.round_number}"
+                            f"Checkpoint at round {self._current_round.round_number} "
+                            f"(note: checkpoint files are not written)"
                         )
 
                     self._rounds.append(self._current_round)
@@ -375,9 +410,12 @@ class FederatedMergeCoordinator:
         return self._merge_adapter_paths(adapters, weights)
 
     def _reputation_weighted_merge(self) -> str | None:
-        """Merge with reputation-based weighting (placeholder)."""
-        # Falls back to FedAvg for now; reputation integration
-        # requires the ReputationSystem from dist/reputation.py
+        """Merge weighted by node reputation.
+
+        NOT IMPLEMENTED: currently an alias of :meth:`_federated_average`
+        (dataset-size-weighted FedAvg).  Reputation integration requires the
+        ReputationSystem from dist/reputation.py and is not wired.
+        """
         return self._federated_average()
 
     def _merge_adapter_paths(
@@ -529,8 +567,19 @@ class SecureAggregator:
       * Masks are integer-valued floats bounded by ``mask_bound`` so they
         cancel bit-exact on the float32 mantissa; arbitrary float gradients
         aggregate within fp rounding tolerance.  True finite-field arithmetic
-        (exact for any magnitude) is future work.
+        (exact for any magnitude) is future work.  Default ``mask_bound``
+        (2**17) overflows float16 (max 65504); float16 gradients are
+        rejected with ValueError unless ``mask_bound <= 32767`` is
+        configured (use ``mask_bound <= 8`` for float16).
       * Integer-dtype gradients are rejected: they need modular arithmetic.
+      * Non-finite gradient tensors (NaN/Inf) are rejected with ValueError
+        both in ``split_gradients`` and on every tensor supplied to
+        ``aggregate_received_shares`` (local gradients and received shares).
+      * Configuration is validated at construction: duplicate ``peer_ids``
+        and pairwise key values that are not 32-byte bytes-like objects
+        raise ValueError; so do received share ids outside ``peer_ids``
+        (mismatched party sets) and share lists shorter than the local
+        gradient list.
       * Keys must come from an authenticated channel (e.g. X25519-derived);
         this class consumes key material, it does not establish it.
       * The coordinator/aggregator sees masked vectors only; it must not
@@ -561,6 +610,11 @@ class SecureAggregator:
     #: exactly representable and cancel bit-exact.
     _MASK_BOUND = 1 << 17
 
+    #: float16 max is 65504; a mask_bound above this threshold can overflow
+    #: float16 as soon as masks are added, so float16 gradients are
+    #: rejected above it (see _validate_tensor).
+    _FP16_MAX_MASK_BOUND = 32767
+
     def __init__(
         self,
         node_id: str,
@@ -575,6 +629,14 @@ class SecureAggregator:
         if node_id in self._peer_ids:
             raise ValueError(
                 f"peer list for node {node_id!r} contains the node itself"
+            )
+        duplicates = sorted(
+            {p for p in self._peer_ids if self._peer_ids.count(p) > 1}
+        )
+        if duplicates:
+            raise ValueError(
+                f"peer_ids for node {node_id!r} contains duplicate id(s): "
+                f"{duplicates}"
             )
 
         if self._peer_ids:
@@ -591,12 +653,17 @@ class SecureAggregator:
                     raise ValueError(
                         f"pairwise key entry {pair!r} pairs a node with itself"
                     )
+                if not isinstance(key, (bytes, bytearray)):
+                    raise ValueError(
+                        f"pairwise key for {pair!r} must be bytes (bytes or "
+                        f"bytearray), got {type(key).__name__}"
+                    )
                 if len(key) != 32:
                     raise ValueError(
                         f"pairwise key for {pair!r} must be exactly 32 bytes, "
                         f"got {len(key)}"
                     )
-                normalized[(a, b)] = key
+                normalized[(a, b)] = bytes(key)
             self._pair_keys = normalized
 
             missing = [
@@ -621,6 +688,38 @@ class SecureAggregator:
             )
 
     # ── Mask derivation ─────────────────────────────────────────────────
+
+    def _validate_tensor(self, tensor: torch.Tensor, label: str) -> None:
+        """Validate a gradient / share tensor (fail closed).
+
+        Integer dtypes raise NotImplementedError (they need modular
+        arithmetic); non-finite values (NaN/Inf) raise ValueError naming
+        the offending tensor; float16 tensors raise ValueError when the
+        configured mask_bound would overflow the float16 range.
+        """
+        if not tensor.dtype.is_floating_point:
+            raise NotImplementedError(
+                f"SecureAggregator supports floating-point tensors only; "
+                f"got {tensor.dtype}. Integer gradients require modular "
+                f"(finite-field) arithmetic, which is not implemented."
+            )
+        if (
+            tensor.dtype == torch.float16
+            and self._mask_bound > self._FP16_MAX_MASK_BOUND
+        ):
+            raise ValueError(
+                f"SecureAggregator[{self._node_id}]: {label}: float16 "
+                f"gradients overflow with mask_bound={self._mask_bound} "
+                f"(float16 max 65504); pass mask_bound <= 8 for float16 "
+                f"tensors"
+            )
+        if not bool(torch.isfinite(tensor).all()):
+            n_bad = int((~torch.isfinite(tensor)).sum().item())
+            raise ValueError(
+                f"SecureAggregator[{self._node_id}]: {label}: contains "
+                f"{n_bad} non-finite value(s) (NaN/Inf); refusing to mask "
+                f"or aggregate non-finite gradients"
+            )
 
     def _pairwise_mask(self, other_id: str, like: torch.Tensor) -> torch.Tensor:
         """Derive this node's signed pairwise mask toward ``other_id``.
@@ -682,13 +781,8 @@ class SecureAggregator:
         if not self._peer_ids:
             return {}
 
-        for grad in gradients:
-            if not grad.dtype.is_floating_point:
-                raise NotImplementedError(
-                    f"SecureAggregator supports floating-point tensors only; "
-                    f"got {grad.dtype}. Integer gradients require modular "
-                    f"(finite-field) arithmetic, which is not implemented."
-                )
+        for i, grad in enumerate(gradients):
+            self._validate_tensor(grad, f"split_gradients: gradients[{i}]")
 
         masked_vecs = [grad + self._own_mask_sum(grad) for grad in gradients]
 
@@ -716,20 +810,20 @@ class SecureAggregator:
 
         Dropout behavior (documented): a missing peer's dead-edge mask terms
         cannot cancel, so the result shifts by a residual shared by all
-        survivors; a WARNING names each dropped peer.  Contributions from
-        ids outside the configured peer list are excluded with a WARNING.
+        survivors; a WARNING names each dropped peer.  A contribution from
+        an id outside the configured peer list (mismatched party set) raises
+        ValueError, as does a share list with fewer slots than
+        ``self_gradients`` or any non-finite tensor.
         """
         expected_peers = set(self._peer_ids)
-        delivered = {
-            pid: shares
-            for pid, shares in received_shares.items()
-            if pid in expected_peers
-        }
-        for stranger in sorted(set(received_shares) - expected_peers):
-            logger.warning(
-                f"SecureAggregator[{self._node_id}]: ignoring contribution "
-                f"from non-peer id {stranger!r}"
+        unknown = sorted(set(received_shares) - expected_peers)
+        if unknown:
+            raise ValueError(
+                f"SecureAggregator[{self._node_id}]: received share(s) from "
+                f"unknown peer id(s) {unknown} not in peer_ids "
+                f"{sorted(expected_peers)}; party sets do not match"
             )
+        delivered = dict(received_shares)
 
         dropped = sorted(p for p in expected_peers if p not in delivered)
         if dropped:
@@ -740,32 +834,43 @@ class SecureAggregator:
                 f"equal the sum over delivered participants."
             )
 
+        n_slots = len(self_gradients)
+        for pid, shares in delivered.items():
+            if len(shares) < n_slots:
+                raise ValueError(
+                    f"SecureAggregator[{self._node_id}]: short share list "
+                    f"from peer {pid!r}: got {len(shares)} slot(s), expected "
+                    f"{n_slots} (one per local gradient tensor)"
+                )
+
         aggregated: list[torch.Tensor] = []
         for i, grad in enumerate(self_gradients):
-            if not grad.dtype.is_floating_point:
-                raise NotImplementedError(
-                    f"SecureAggregator supports floating-point tensors only; "
-                    f"got {grad.dtype}. Integer gradients require modular "
-                    f"(finite-field) arithmetic, which is not implemented."
-                )
+            self._validate_tensor(
+                grad, f"aggregate_received_shares: self_gradients[{i}]"
+            )
             # Self term must be this node's MASKED vector (grad + own mask) —
             # the same vector split_gradients distributes — so all N masks
             # enter the sum and cancel to zero:
             #   Σ_i (g_i + mask_i) = Σ_i g_i + Σ_i mask_i = Σ_i g_i.
             total = grad + self._own_mask_sum(grad)
             for pid, shares in delivered.items():
-                if i < len(shares):
-                    share = shares[i]
-                    if share.shape != grad.shape:
-                        raise ValueError(
-                            f"shape mismatch from peer {pid!r} at slot {i}: "
-                            f"{tuple(share.shape)} vs {tuple(grad.shape)}"
-                        )
-                    if share.dtype != grad.dtype:
-                        raise ValueError(
-                            f"dtype mismatch from peer {pid!r} at slot {i}: "
-                            f"{share.dtype} vs {grad.dtype}"
-                        )
-                    total = total + share
+                share = shares[i]
+                if share.shape != grad.shape:
+                    raise ValueError(
+                        f"shape mismatch from peer {pid!r} at slot {i}: "
+                        f"{tuple(share.shape)} vs {tuple(grad.shape)}"
+                    )
+                if share.dtype != grad.dtype:
+                    raise ValueError(
+                        f"dtype mismatch from peer {pid!r} at slot {i}: "
+                        f"{share.dtype} vs {grad.dtype}"
+                    )
+                if not bool(torch.isfinite(share).all()):
+                    raise ValueError(
+                        f"SecureAggregator[{self._node_id}]: share from peer "
+                        f"{pid!r} slot {i} contains non-finite value(s) "
+                        f"(NaN/Inf); refusing to aggregate"
+                    )
+                total = total + share
             aggregated.append(total)
         return aggregated

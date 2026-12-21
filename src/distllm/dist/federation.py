@@ -1,9 +1,8 @@
 """Cross-Cluster Federation — link multiple clusters into one virtual cluster.
 
-Each cluster runs its own coordinator and worker nodes. Federation
-allows a coordinator to forward requests to another coordinator's
-cluster when local resources are insufficient, or to combine
-multiple clusters to run very large models.
+Each cluster runs its own coordinator and worker nodes.  Federation is
+intended to let a coordinator forward requests to another coordinator's
+cluster when local resources are insufficient.
 
 Architecture:
     Cluster A (4 GPUs) ◄── Federated Gateway ──► Cluster B (3 GPUs)
@@ -13,8 +12,22 @@ Architecture:
     │ L0-L15  │                                         │ L16-L31 │
     └─────────┘                                         └─────────┘
 
+Status (implemented vs. not yet wired):
+- Heartbeat exchange (:meth:`FederationCoordinator._exchange_heartbeats`)
+  POSTs to each peer's ``/v1/federation/heartbeat`` and is the only
+  federation path invoked from the coordinator; ``GET /v1/federation/health``
+  and ``POST /v1/federation/gossip`` are described here / in ``api_docs`` but
+  are NOT served by the API, so active health checks, cache-affinity
+  forwarding and gossip against the real server fail (HTTP 404 / logged
+  failure).  ``FederationPeerDiscovery`` talks to ``/api/v1/federation/*``
+  endpoints that are likewise not served.
+- Peer discovery, spillover and request forwarding (:meth:`forward_request`,
+  :meth:`forward_request_streaming`, :meth:`forward_with_cache_affinity`,
+  :meth:`should_spillover`) exist as methods but have no in-tree caller
+  wiring them into the request path.
+
 Usage (on each coordinator):
-    distllm-coordinator --federate --federation-seed 10.0.0.1:50050
+    distllm-coordinator --model <model> --federate --federation-seed 10.0.0.1:50050
 """
 
 from __future__ import annotations
@@ -106,14 +119,19 @@ class PeerBreakerEntry:
 
 
 class PeerCircuitBreaker:
-    """Per-peer circuit breaker with full Closed → Half-Open → Open state machine.
+    """Per-peer circuit breaker with a closed / half-open / open state machine.
 
     State transitions::
 
         CLOSED ──(threshold failures)──► OPEN
         OPEN   ──(reset_s elapsed)──────► HALF_OPEN
-        HALF_OPEN ──(probe succeeds)────► CLOSED
+        HALF_OPEN ──(half_open_max probe successes)──► CLOSED
         HALF_OPEN ──(probe fails)───────► OPEN
+
+    ``is_open`` transitions OPEN→HALF_OPEN once the reset window elapses
+    and returns ``False`` in HALF_OPEN so probe requests are allowed; it
+    does not cap concurrent HALF_OPEN probes per call (closing requires
+    ``half_open_max`` consecutive ``record_success`` calls).
     """
 
     def __init__(self, threshold: int = 5, reset_s: float = 60.0,
@@ -226,8 +244,11 @@ class PeerCircuitBreaker:
 class FederationCoordinator:
     """Manages cross-cluster federation for a coordinator.
 
-    Integrates peer discovery, routing, load balancing, and
-    request forwarding to create a unified federated cluster.
+    Holds the components for peer discovery, routing, load balancing, and
+    request forwarding plus a heartbeat loop (started by :meth:`start`).
+    NOTE: the coordinator constructs this object but currently never calls
+    :meth:`start`; forwarding methods are not wired into the request path
+    either — see the module docstring for the implemented-vs-wired status.
 
     Args:
         config: Federation configuration.
@@ -621,9 +642,12 @@ class FederationCoordinator:
         """Get local cluster load metrics from real system sources.
 
         Uses:
-          - ``SystemMonitor`` with pynvml for GPU utilization
+          - ``SystemMonitor.collect()`` with pynvml for GPU utilization
           - ``BatchScheduler.stats()`` for active/pending request counts
           - ``psutil`` for CPU and memory load
+
+        Returns zeroed metrics when ``coordinator_ref`` is None.  On a
+        coordinator without GPU metrics the gpu fields stay 0.0.
         """
         import psutil
 
@@ -693,11 +717,13 @@ class FederationCoordinator:
                               timeout_s: float = 120.0) -> dict[str, Any]:
         """Forward a chat completion request to a peer cluster.
 
-        Authenticates with the cluster key (X-Cluster-Key) and API key
-        (Authorization: Bearer) so the peer's AuthMiddleware accepts the request.
+        Authenticates with the federation API key (``Authorization: Bearer``)
+        and, only when the legacy cluster-key fallback is enabled, with
+        ``X-Cluster-Key`` (see :meth:`_build_auth_headers`).
 
-        Uses :meth:`_forward_with_retry` for exponential backoff on
-        transient failures.
+        NOTE: this method performs a single attempt with no retry.  The
+        retry helper :meth:`_forward_with_retry` exists but is not called
+        from here (nor anywhere else in-tree).
 
         Args:
             peer: Peer dict with cluster_id, host, port.
@@ -705,7 +731,7 @@ class FederationCoordinator:
             timeout_s: Request timeout in seconds.
 
         Returns:
-            Response dict with x-distllm-federated tag.
+            Response dict with ``x-distllm-federated`` tag.
         """
         peer_id = peer["cluster_id"]
 
@@ -828,8 +854,13 @@ class FederationCoordinator:
         """Probe a single peer's health endpoint.
 
         GET ``/v1/federation/health`` on the peer coordinator.  Returns
-        the peer's response body (load metrics, uptime, cluster ID) or
-        raises on failure.
+        the peer's response body with ``_peer_id`` and ``_reachable``
+        added, or raises on failure.
+
+        NOTE: the API server does not currently serve
+        ``GET /v1/federation/health`` (only ``POST /v1/federation/heartbeat``
+        is implemented), so against a real in-tree server this raises
+        ``httpx.HTTPStatusError`` (404).
 
         This is an *active* health check (vs. passive heartbeat-based
         detection) and can be called on-demand to get a fresh view of
@@ -890,7 +921,8 @@ class FederationCoordinator:
     def _build_auth_headers(self) -> dict[str, str]:
         """Build authentication headers for federation requests.
 
-        Warns loudly when sending secrets over plaintext HTTP.
+        Warns loudly when sending a secret (``Authorization`` API key or
+        legacy ``X-Cluster-Key``) over plaintext HTTP.
         """
         headers: dict[str, str] = {}
         # SECURITY: use dedicated federation API key with minimal permissions
@@ -904,6 +936,12 @@ class FederationCoordinator:
                 )
         if fed_api_key:
             headers["Authorization"] = f"Bearer {fed_api_key}"
+            if not self._use_tls:
+                logger.warning(
+                    "SECURITY: Sending federation API key (Authorization: "
+                    "Bearer) over HTTP (plaintext). Enable TLS for "
+                    "production federation links."
+                )
         if self._coordinator is not None:
             # A4 zero-trust: legacy shared key only when the migration
             # fallback is explicitly enabled (default OFF); the SVID is
@@ -923,13 +961,14 @@ class FederationCoordinator:
     # ── SLA-aware federation ─────────────────────────────────────────
 
     def get_peer_slo_status(self) -> list[dict[str, Any]]:
-        """Get SLO status for all peer clusters.
+        """Get load/health status for all peer clusters.
 
-        Tracks latency, throughput, and error rate per peer to enable
-        SLA-aware routing and automatic failover.
+        Reports each peer's last-heartbeat capacity and whether it was seen
+        recently (within 60s).  Per-peer latency, throughput and error-rate
+        SLO metrics are NOT tracked here.
 
         Returns:
-            List of peer SLO status dicts.
+            List of peer status dicts.
         """
         results = []
         for pid, peer in self._peers.items():
@@ -953,18 +992,20 @@ class FederationCoordinator:
         max_latency_ms: float = 5000.0,
         min_capacity: float = 10.0,
     ) -> dict[str, Any] | None:
-        """Select a peer cluster that meets SLA requirements.
+        """Select a peer cluster that meets capacity/freshness requirements.
 
-        Combines capacity-based selection with SLO awareness to ensure
-        the selected peer can meet the requested quality tier.
+        NOTE: only ``min_capacity`` and peer freshness (heartbeat age) are
+        used; ``quality_tier`` and ``max_latency_ms`` are accepted for API
+        compatibility but are NOT consulted (no per-peer latency/quality
+        telemetry is tracked here).
 
         Args:
-            quality_tier: Quality tier ("high", "medium", "low").
-            max_latency_ms: Maximum acceptable latency.
+            quality_tier: Reserved (currently ignored).
+            max_latency_ms: Reserved (currently ignored).
             min_capacity: Minimum available capacity percentage.
 
         Returns:
-            Peer dict or None if no peer meets SLA.
+            Peer dict or None if no peer qualifies.
         """
         candidates = []
         for pid, peer in self._peers.items():
@@ -1128,20 +1169,23 @@ class FederationCoordinator:
     ) -> dict[str, Any]:
         """Forward a request to the cluster with the best cache affinity.
 
-        If the prompt matches a cached prefix on a peer cluster, the request
-        is sent there to avoid redundant prefill computation.  Falls back
-        to capacity-based routing if no cache match is found.
+        If the prompt matches a cached prefix on a peer cluster (as reported
+        by peers' heartbeats / gossip), the request is sent there to avoid
+        redundant prefill computation.  Falls back to capacity-based routing
+        if no cache match is found.
 
-        This enables cluster-to-cluster speculative decoding: the peer
-        cluster with the warm cache handles the prompt as a prefill step
-        and returns the result.
+        NOTE: this is a plain forwarded chat-completion call — the peer
+        handles the prompt itself; the response is merely tagged with the
+        routing affinity / matched length.  No separate prefill handshake
+        is performed.
 
         Args:
             request: Chat completion request dict.
             prompt_token_ids: Token IDs of the prompt for cache matching.
 
         Returns:
-            Response dict from the peer, with ``x-distllm-federated`` set.
+            Response dict from the peer, with ``x-distllm-federated`` set
+            plus ``x-distllm-cache-affinity`` / ``x-distllm-matched-tokens``.
         """
         prompt_digest = None
         if prompt_token_ids:
@@ -1166,10 +1210,10 @@ class FederationCoordinator:
     def _evict_stale_cache_digests(self) -> None:
         """Evict cache digests older than TTL.
 
-        Uses per-entry timestamps recorded with *local* monotonic time
-        when the digest was *received*, not the sender's wall-clock
-        ``timestamp`` field.  This avoids premature eviction or stale
-        retention due to clock skew between clusters.
+        Uses per-entry local receive timestamps (``time.time()`` when the
+        digest was received), not the sender's wall-clock ``timestamp``
+        field, so cross-cluster clock skew does not cause premature eviction
+        or stale retention (local clock adjustments can still affect it).
         """
         now = time.time()
         ttl = self.config.cache_digest_ttl_s
