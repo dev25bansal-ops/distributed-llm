@@ -28,18 +28,21 @@
 | CLI commands | 168, all `--help` exit 0 | measured locally |
 | `tests/cli` | 621/621 passed | local run |
 | Full-tree tests | 12,146 passed / 0 failed (remote, 2026-12-10) | run log |
-| Ruff ratchet | **GREEN 396/396** after `894f7e59` (unpushed) | local run |
+| Ruff ratchet | **GREEN 396/396** after `894f7e59` (merged via PR #22) | local run |
 | Ruff `src/` F821 | 0 (clean) | `ruff check src/` |
 | Bandit ratchet | **RED** — 2 new MEDIUM findings | local run |
 | Coverage baseline | `0.0` bootstrap — **never recorded** | `.coverage-baseline.json` |
 | Version | source `0.7.0`, PyPI serves `0.6.2.2` | `pyproject.toml:12`, PyPI |
-| Release | 9 runs, all failed in `build-test`, **0 publishes** | run history §2.1 |
+| Release | 13 runs; `build-test` green runs 11–13, **0 publishes** (publish jobs code-fixed PRs #23–#25; `PYPI_API_TOKEN`/`VSCE_PAT` secrets unset) | run history §2.1 (runs 48991271583, 49000258757, 49005802566) |
 | Largest files | `dist/ice_transport.py` 2,973 · `observability/capacity_planning.py` 2,871 · `dist/byzantine.py` 2,216 · `api/server.py` 1,983 · `core/coordinator.py` 1,911 lines | line counts |
 
 The single most important fact about this project today: **the code is in far better
 shape than the release pipeline.** The test suite is green locally and was green
-end-to-end remotely; the release has failed nine times in a row, each time on a
-different layer of the *gate*, never on product tests. §2.1 is therefore the
+end-to-end remotely; the release has run thirteen times with **zero publishes** —
+runs 1–10 each failed on a different layer of the *gate* (never product tests),
+run 10 exposed the soft/hard rlimit refinement (§2.1.1), and runs 11–13 passed
+`build-test` three straight, peeling the publish layer instead (now code-fixed;
+what remains is unset PyPI/VSCE secrets). §2.1 is therefore the
 highest-priority section in this document.
 
 ---
@@ -78,10 +81,12 @@ flag/delete list).
 
 ### 1.3 Highest-leverage opportunities (ranked)
 
-**O-1. Ship the release (v0.7.0) — P0.** Nine failed runs have left PyPI at 0.6.2.2
-while source is 0.7.0. Until this ships, every other opportunity compounds on a stale
-artifact. The gate is one lint slip away from green (`894f7e59`, §2.1). Effort:
-~2–4h to land + verify. This is not a feature; it is the precondition for everything.
+**O-1. Ship the release (v0.7.0) — P0.** Thirteen runs have left PyPI at 0.6.2.2
+while source is 0.7.0. `build-test` has now passed three straight (runs 11–13);
+the remaining blockers are unset `PYPI_API_TOKEN`/`VSCE_PAT` secrets (PyPI
+uploads 403 in runs 11–13) plus a transient cosign `expired_token` in run 13.
+No further code is expected on the critical path. Effort:
+~1h to set secrets + rerun/move tag + verify. This is not a feature; it is the precondition for everything.
 
 **O-2. HF Spaces demo — P1, effort 1–2 days.** A hosted, zero-install demo ("paste a
 prompt, watch it run split across two workers") is the cheapest credible proof of the
@@ -138,11 +143,12 @@ Severity: **C** Critical (blocks release / data loss / exploitable), **H** High
 maintainability risk), **L** Low (cosmetic/hygiene). Priority P0 = do now, P1 = this
 release cycle, P2 = next cycle, P3 = backlog.
 
-### 2.1 Release engineering (the nine-run saga — read this first)
+### 2.1 Release engineering (the thirteen-run saga — read this first)
 
 **Context.** Every `v*` tag triggers `release.yml`; `build-test` gates all publish
-jobs. Nine runs, nine distinct gate failures, **zero publishes** — PyPI still serves
-0.6.2.2. Each run peeled exactly one layer:
+jobs. Thirteen runs, **zero publishes** — PyPI still serves
+0.6.2.2. Runs 1–10 each peeled exactly one `build-test` gate layer; runs 11–13
+passed `build-test` and peeled the publish layer instead:
 
 | Run | Failure layer | Fix |
 |---|---|---|
@@ -154,7 +160,11 @@ jobs. Nine runs, nine distinct gate failures, **zero publishes** — PyPI still 
 | 6 | **Zero test failures**, still failed: coverage `MemoryError` in `flush_data` at save | PR #19: per-chunk `COVERAGE_FILE` + single combine |
 | 7 | Compression race failure + MemoryError **persisted** (append theory disproven) | PR #20: deterministic compression test |
 | 8 | Zero test failures; MemoryError persisted (thread-concurrency theory disproven, config reverted) | Root cause found: §2.1.1 |
-| 9 | Died at **ruff ratchet before tests**: PR #21's own `try/except: pass` introduced SIM105 61 > baseline 60 | Local `894f7e59`: `contextlib.suppress`, import order fixed; ratchet green 396/396 — **not yet pushed/PR'd** |
+| 9 | Died at **ruff ratchet before tests**: PR #21's own `try/except: pass` introduced SIM105 61 > baseline 60 | `894f7e59`, merged via PR #22: `contextlib.suppress`, import order fixed; ratchet green 396/396 |
+| 10 | `build-test` failed: a3/e4 chunks passed all tests, then coverage `flush_data` `MemoryError` persisted | Root cause refined: PR #21's restore failed silently (soft/hard limit — §2.1.1). PR #23: soft-only lowering, `try/finally` around post-apply body, restore failures log ERROR |
+| 11 | **`build-test` PASSED first time**; publish jobs failed: SBOM CLI, docker 12.1 base tag, vscode types + SVG icon, 6 integration READMEs, twine 403 ×5 | PR #24 fixed the code-side publish defects |
+| 12 | `build-test` green again; SBOM + helm pass; all 10 integrations build; docker 12.1 then failed on `python3.12` missing from ubuntu22.04 | PR #25: deadsnakes PPA in the 12.1 image |
+| 13 | `build-test` green 3rd straight; docker 12.6 image **built + pushed**, failed only at cosign (Fulcio `expired_token` — transient); vscode packaged (publish needs `VSCE_PAT`); PyPI uploads still 403 | `PYPI_API_TOKEN` + `VSCE_PAT` secrets unset (`gh secret list` empty) — the only remaining blocker |
 
 #### 2.1.1 Root cause (run 8) — a real product bug, not a CI bug
 
@@ -168,21 +178,38 @@ fires: Windows has no `resource` module, so the rlimit path is skipped. **In
 production this meant any caller of `run_isolated` permanently poisoned its own
 process limit.** Fixed by PR #21 (restore in `finally` + POSIX regression test
 `test_run_isolated_restores_rlimits_after_return`); run 9 then caught the fix's own
-lint slip, fixed locally in `894f7e59`.
+lint slip, fixed locally in `894f7e59` (merged via PR #22). Run 10 then showed the
+first fix was still incomplete: `_apply_rlimits` lowered **both** the soft and hard
+limits (`(limit, limit)`), and an unprivileged process cannot re-raise a lowered hard
+limit — so the restore failed with EPERM and `contextlib.suppress` hid it. PR #23
+fixed this properly: lower the **soft limit only**, wrap the whole post-apply body in
+`try/finally`, and log restore failures at ERROR instead of suppressing them.
+Run 11 — the first green `build-test` — proved it.
 
 Lessons recorded so they are not re-paid: (a) read the implicated code before
 theorizing about coverage internals; (b) two wrong theories (append-mode accumulation,
 thread arcs) were each disproven by a full CI run — expensive; (c) a gate that has
 never passed end-to-end will keep finding one new layer per run, so budget for
-iteration, don't promise a date after the first failure.
+iteration, don't promise a date after the first failure. (d) The soft/hard lesson
+from run 10: lowering the hard rlimit is a one-way door for an unprivileged process —
+restore can fail EPERM, and a suppressed failure is worse than a loud one. Lower soft
+only, restore in `finally`, log at ERROR (PR #23).
+
+**Run 14 checklist.** Set the `PYPI_API_TOKEN` and `VSCE_PAT` repository secrets
+(both unset today — `gh secret list` is empty), then either rerun the failed publish
+jobs on run 13 (49005802566) or move the `v0.7.0` tag to the current master tip and
+trigger a fresh run — legitimate only while PyPI still lacks 0.7.0 (probed absent
+after runs 11, 12 and 13; once a publish succeeds, REL-4 freezes the tag forever).
+Then verify PyPI serves 0.7.0 and the GitHub Release exists. The cosign
+`expired_token` failure in run 13 was transient (Fulcio) and needs no code change.
 
 **Open items (this section):**
 
 | ID | Issue | Sev | Pri | Effort | Depends on | Timeline |
 |---|---|---|---|---|---|---|
-| REL-1 | Land `894f7e59` (SIM105 suppress fix): push branch → PR → merge to master | C | P0 | 30 min | — | now |
-| REL-2 | Move `v0.7.0` tag to new master tip (valid **only** because runs 1–9 published nothing; every publish job `skipped`) | C | P0 | 15 min | REL-1 | now |
-| REL-3 | Release run 10: monitor `build-test` → all publish jobs → verify GitHub Release + PyPI serves 0.7.0 | C | P0 | 1–2h (mostly wait) | REL-2 | now |
+| REL-1 | Land `894f7e59` (SIM105 suppress fix): push branch → PR → merge to master — **DONE (PR #22)** | C | P0 | 30 min | — | done |
+| REL-2 | Move `v0.7.0` tag to new master tip (valid **only** because runs 1–13 published nothing; PyPI probed after runs 11/12/13: 0.7.0 absent every time, so the tag remains movable) | C | P0 | 15 min | REL-1 | done for runs 10–13; re-check before any future move |
+| REL-3 | Release run: monitor `build-test` → all publish jobs → verify GitHub Release + PyPI serves 0.7.0. `build-test` green runs 11–13; remaining: set `PYPI_API_TOKEN` + `VSCE_PAT` (both unset), rerun failed jobs or move tag, verify PyPI | C | P0 | 1–2h (mostly wait) | REL-2 | now |
 | REL-4 | **After first successful publish: never move the tag again.** Any later fix is a new version (0.7.1). | C | P0 | — | REL-3 | permanent rule |
 | REL-5 | Record real coverage baseline on first green run (ratchet design intent; bootstrap `0.0` since project start) | H | P1 | 30 min | REL-3 | this cycle |
 | REL-6 | Master CI reds outside the release path remain uninvestigated: `test-macos`, `docker-compose-integration`, `security-container`, Windows legs | H | P1 | 2–4h triage | REL-1 | this cycle |
@@ -268,7 +295,7 @@ manufacture findings and should be fixed at the root:
 
 | Item | Effort to clear | Business impact if not cleared |
 |---|---|---|
-| Release gate never green end-to-end (REL-1..5) | ~4h hands-on + CI waits | No PyPI releases; 0.7.0 stranded; coverage baseline never recorded |
+| Release gate never green end-to-end (REL-1..5) | ~1h secrets + rerun + verify (build-test green runs 11–13) | No PyPI releases; 0.7.0 stranded; coverage baseline never recorded |
 | Ruff backlog beyond ratchet (1,227 findings in the top 15 rules alone; full total higher) | weeks of opportunistic cleanup | Review noise; ratchet prevents growth but not rot |
 | Test F821s (CQ-2) | 2–3h | Latent NameErrors in test code; one runtime `Any` away from a red suite |
 | Coverage baseline 0.0 (PERF-3) | 30 min post-release | Silent coverage regression |
@@ -305,7 +332,7 @@ plus refinements discovered during the release saga.
 | ID | Enhancement | Effort | Benefit / trade-off |
 |---|---|---|---|
 | ENH-7 | Lazy-import completeness (PERF-2): extend the PEP 562 maps in `distllm/__init__.py` / `core/__init__.py` so torch-backed submodules load on attribute access; CI test asserts `import distllm` leaves `torch` and `transformers` out of `sys.modules`. | 1–2 days | CLI help, config validation, and tooling stop paying a ~500 MB import tax. Trade-off: lazy attribute errors surface later — mitigated by the CI test plus `distllm doctor` import probe. |
-| ENH-8 | Plugin sandbox subprocess boundary (ARCH-3). Keep `run_isolated` API stable; change the RLIMIT-level implementation to forkserver/subprocess with the same result/error contract. | 1–2 weeks | Isolation failures stop being process-fatal. This is the structural fix behind the nine-run saga's root cause; the rlimit-restore fix remains as defense in depth for the in-process fallback. |
+| ENH-8 | Plugin sandbox subprocess boundary (ARCH-3). Keep `run_isolated` API stable; change the RLIMIT-level implementation to forkserver/subprocess with the same result/error contract. | 1–2 weeks | Isolation failures stop being process-fatal. This is the structural fix behind the thirteen-run saga's root cause (runs 11–13 proved the soft-only rlimit restore, PR #23; a subprocess boundary removes the class entirely); the rlimit-restore fix remains as defense in depth for the in-process fallback. |
 | ENH-9 | Publish benchmark evidence (O-4/PERF-4): `BENCHMARKS.md` at repo root, generated by `benchmarks/run_competitive.py` on a documented host, with methodology inline (hardware, versions, seeds). CI job `benchmark-regression.yml` already exists — wire it to fail on >10% regression so the table stays honest. | 1 day + host time | The credibility gap closes with data instead of adjectives. Trade-off: publishing honest numbers includes unfavorable rows — that's the point. |
 
 ### 3.4 Distributed layer
@@ -320,8 +347,9 @@ plus refinements discovered during the release saga.
 ## 4. Advanced Features
 
 Sophisticated capabilities that would materially change the product's position.
-Each is gated on the §2 release work — none of these should start while nine
-release failures remain unlanded, because none can ship until the gate passes anyway.
+Each is gated on the §2 release work — none of these should start while the
+release remains unpublished (thirteen runs, 0 publishes; runs 11–13 green in
+`build-test`, blocked only on unset secrets), because none can ship until the gate passes anyway.
 
 ### 4.1 ADV-03 — ICE/STUN/TURN internet joins (OPEN)
 
@@ -389,7 +417,7 @@ the repo's problem is unshipped evidence, not missing surface area.
 | NEW-3 | **Ollama quickstart doc + smoke test** (O-3): `docs/OLLAMA.md` tested by a CI job that registers the backend and runs the conformance probe against a stub HTTP server. | 4–8h docs + 2h test | Converts code-complete backend into a user-visible on-ramp. |
 | NEW-4 | **Backend conformance suite**: one parametrized contract test consumed by every `BackendAdapter` (vLLM, llama.cpp, ONNX, Triton, NIM, MLX, WebGPU, Ollama, TGI + builtins) — generate, stream, error shape, capability flags. | 2–3 days | August move #5's missing half. New backends become one-file additions with a green contract. |
 | NEW-5 | **`distllm doctor --net`** probe (supports ADV-03): NAT type, UDP reachability, TURN config check, printed as pass/fail lines like the rest of doctor. | 4h | Turns "internet join doesn't work" from a support thread into a self-diagnosis. |
-| NEW-6 | **Release-candidate dry-run workflow**: on every PR to master, run `release.yml`'s `build-test` job (not publish) against the merge result, so gate regressions surface on merge day — not on tag day, nine runs later. | 2–4h YAML | The nine-run saga cost ~2 months of wall-clock because the gate only ran on tags. This is the single cheapest insurance in the document. |
+| NEW-6 | **Release-candidate dry-run workflow**: on every PR to master, run `release.yml`'s `build-test` job (not publish) against the merge result, so gate regressions surface on merge day — not on tag day, thirteen runs later. | 2–4h YAML | The thirteen-run saga cost ~2 months of wall-clock because the gate only ran on tags (runs 1–10 all red; runs 11–13 green in `build-test`). This is the single cheapest insurance in the document. |
 | NEW-7 | **CodeGraph index** (`.codegraph/` absent — verified): `codegraph init` once, then structural queries (call chains, blast radius) replace ad-hoc grep during audits. | 15 min | Faster, more reliable impact analysis for the next audit; the August audit's manual call-chain work is the cost baseline. |
 
 ---
@@ -408,7 +436,7 @@ ratchets; mutation floor (`tests/mutation`, FLOOR=70 on `cache/crdt.py`).
 
 | ID | Gap | Strategy | Effort |
 |---|---|---|---|
-| TEST-1 | Release gate never ran green pre-tag (nine runs) | NEW-6 dry-run on PR merges; keep chunked recipe as the single source of truth shared by ci.yml and release.yml (already mirrored — add a CI assertion that the two test steps are identical) | 2–4h |
+| TEST-1 | Release gate never ran green pre-tag (runs 1–10 red in `build-test`; runs 11–13 green) | NEW-6 dry-run on PR merges; keep chunked recipe as the single source of truth shared by ci.yml and release.yml (already mirrored — add a CI assertion that the two test steps are identical) | 2–4h |
 | TEST-2 | Coverage baseline `0.0` — ratchet inert | Record on first green run (REL-5); thereafter per-module floors in `coverage-ratchet.json` bite. Track trend in the release notes. | 30 min |
 | TEST-3 | `test_a3_confidential_computing.py` unverified on a normal host (hypothesis-mmap failures on the remote container; e4 sibling later passed in PR #16, a3 did not get the same proof) | Run a3 on a plain Linux VM/laptop-class host; if hypothesis storage is the blocker, point `hypothesis` at a tmp profile in the test. Close with the green log pasted in the register. | 1–2h |
 | TEST-4 | Benchmark suite excluded from the green run (`-m 'not benchmark'`); Nov benchmark-exit-0 critical was fixed in the 154 batch but has no Dec green evidence | Nightly `benchmark-regression.yml` on a GPU runner; publish trend table (ENH-9). Until then, do not cite benchmark numbers anywhere. | host-dependent |
@@ -445,7 +473,8 @@ ratchets; mutation floor (`tests/mutation`, FLOOR=70 on `cache/crdt.py`).
 
 ### 7.1 Release engineering is the product's critical path
 
-Nine failed release runs, each peeling one layer, is not bad luck — it is the
+Thirteen release runs — runs 1–10 failing in `build-test`, runs 11–13 passing it
+and failing in publish — is not bad luck — it is the
 expected behavior of a gate that has never passed end-to-end: it finds defects in
 fail-fast order. The structural fixes: NEW-6 (dry-run the release gate on merges),
 one shared test recipe for ci.yml/release.yml (drift between them caused runs 1–3),
@@ -536,7 +565,8 @@ done. ADV-01/02/04/05/09 foundations done. Open: ADV-03/06/07/08, ADD-11 (§4).
 **This session (Dec 2026):** mock/fabrication removal (`18929467`, `e20c31ca`),
 observe banner+cache defects (`c1efd79e`: 5.38s scrape → TTL cache; cp1252 `✓`
 crash on direct-import path), website FAQ/menu+a11y (PR #13, live-verified),
-release-gate layers 1–9 (PRs #14–#21 + local `894f7e59`).
+release-gate layers 1–13 (PRs #14–#25; `build-test` green runs 11–13, publish
+blocked only on unset secrets).
 
 **Not re-verified this pass (UNKNOWN, owned by named items):** P2/P3 August issues
 (43, not classified), PROD O-05…O-14 (O-04 default-flip superseded by SEC-4 note;
@@ -547,9 +577,12 @@ reds (REL-6), Vercel account block (environmental, ignore).
 
 | Claim | Evidence |
 |---|---|
-| 9 release runs, 0 publishes | GitHub Actions run history (runs 1–9, `build-test` failure, publish jobs `skipped`) |
-| rlimit root cause | `plugin_sandbox.py` pre-PR #21 read; restore + POSIX test in PR #21 |
-| Ratchet green 396/396 | Local `ruff_ratchet.py` exit 0 after `894f7e59` |
+| 13 release runs, 0 publishes (`build-test` green runs 11–13) | GitHub Actions run history: runs 48974890428 (10), 48991271583 (11), 49000258757 (12), 49005802566 (13) |
+| rlimit root cause + soft/hard refinement | `plugin_sandbox.py` pre-PR #21 read; restore + POSIX test in PR #21; soft-only lowering + `try/finally` + ERROR-logged restore in PR #23 |
+| Publish-layer code fixes | PR #24 (SBOM CLI, docker 12.1 base tag, vscode types/SVG icon, 6 integration READMEs); PR #25 (deadsnakes PPA for python3.12 in CUDA 12.1 image) |
+| Cosign transient failure (run 13) | Run 49005802566 log: Fulcio `expired_token`; docker 12.6 image built + pushed before the failure |
+| Secrets unset → PyPI/VSCE 403 | `gh secret list` empty; `PYPI_API_TOKEN` and `VSCE_PAT` unset; PyPI probed after runs 11/12/13 — 0.7.0 absent every time (tag still movable, REL-4) |
+| Ratchet green 396/396 | Local `ruff_ratchet.py` exit 0 after `894f7e59` (merged via PR #22) |
 | Bandit RED (2 findings) | Local `bandit_ratchet.py` output; sites read (`model_ops.py:72`, `plugin_marketplace.py:98`) |
 | Tree-spec off-by-one closed | `tree_speculative_decoder.py:349-354` read 2026-12-12 |
 | ModelHub cache_dir | `model_hub.py:203,216,362` grep 2026-12-12 |
@@ -564,6 +597,7 @@ reds (REL-6), Vercel account block (environmental, ignore).
 | Version 0.7.0 vs PyPI 0.6.2.2 | `pyproject.toml:22` (requires-python), version field; PyPI index |
 | Scale counts | `git ls-files` (.py 1,860 · tests 979); per-package lines from `00 Module Index.md` |
 
-*End of report. Companion action: land REL-1..3 (the `894f7e59` PR + tag move +
-release run 10) — the only P0 engineering item; everything else sequences behind it.*
+*End of report. Companion action: set `PYPI_API_TOKEN` + `VSCE_PAT`, rerun run 13's
+failed publish jobs or move the tag + rerun, and verify PyPI serves 0.7.0 (run 14
+checklist, §2.1.1) — the only P0 engineering item; everything else sequences behind it.*
 ...[truncated 20887 chars]
