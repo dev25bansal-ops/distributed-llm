@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -99,6 +100,12 @@ class FederatedMergeCoordinator:
         # Upper bound on a node's self-reported dataset size so a single node
         # cannot dominate the federated average.
         self._max_dataset_size = max_dataset_size
+
+        # SECURITY/FIX: in the inverse-loss ("weighted") merge strategy, a
+        # node's weight is 1/loss with loss self-reported. Cap each node's
+        # weight at this multiple of the lowest-weighted participant so a
+        # tiny claimed loss cannot dominate the average.
+        self._max_inverse_loss_weight_ratio = 2.0
 
         self._nodes: dict[str, NodeTrainingState] = {}
         self._rounds: list[FederatedRound] = []
@@ -222,6 +229,24 @@ class FederatedMergeCoordinator:
 
             state = self._nodes.get(node_id)
             if not state:
+                return False
+
+            # SECURITY/FIX: reject malformed submissions up front so a
+            # participant can never enter a round with values the merge step
+            # would previously drop silently (empty adapter_path) or that
+            # unbalance the inverse-loss merge math (non-positive / non-finite
+            # loss).  Same fail-soft convention as the other rejections.
+            if not isinstance(adapter_path, str) or not adapter_path:
+                logger.warning(
+                    f"Node {node_id}: adapter submission rejected — "
+                    "adapter_path must be a non-empty string"
+                )
+                return False
+            if not isinstance(loss, (int, float)) or not math.isfinite(loss) or loss <= 0:
+                logger.warning(
+                    f"Node {node_id}: adapter submission rejected — "
+                    f"loss must be a finite positive number (got {loss!r})"
+                )
                 return False
 
             # SECURITY: authenticate the submission when the node has a
@@ -368,8 +393,16 @@ class FederatedMergeCoordinator:
         adapters = {}
         for nid in self._current_round.participating_nodes:
             state = self._nodes.get(nid)
-            if state and state.adapter_path:
-                adapters[nid] = state.adapter_path
+            # SECURITY/FIX: every participant in the round must contribute;
+            # a missing adapter_path fails the whole merge (return None)
+            # instead of silently dropping that node from the average.
+            if not state or not state.adapter_path:
+                logger.error(
+                    f"Participant {nid} has no adapter_path; refusing to "
+                    "merge a partial participant set"
+                )
+                return None
+            adapters[nid] = state.adapter_path
 
         if not adapters:
             return None
@@ -385,13 +418,33 @@ class FederatedMergeCoordinator:
         weights = {}
         for nid in self._current_round.participating_nodes:
             state = self._nodes.get(nid)
-            if state and state.adapter_path:
-                adapters[nid] = state.adapter_path
-                loss = self._current_round.loss_values.get(nid, 1.0)
-                weights[nid] = 1.0 / max(loss, 0.001)
+            if not state or not state.adapter_path:
+                logger.error(
+                    f"Participant {nid} has no adapter_path; refusing to "
+                    "merge a partial participant set"
+                )
+                return None
+            adapters[nid] = state.adapter_path
+            loss = self._current_round.loss_values.get(nid, 1.0)
+            try:
+                loss_val = float(loss)
+            except (TypeError, ValueError):
+                loss_val = 1.0
+            if not math.isfinite(loss_val) or loss_val <= 0:
+                loss_val = 1.0
+            weights[nid] = 1.0 / max(loss_val, 0.001)
 
         if not adapters:
             return None
+        # SECURITY/FIX: loss is self-reported, so raw 1/loss lets a node
+        # claim loss=0.0001 and take ~1000x the weight of an honest node.
+        # Cap each node's weight at max_ratio x the smallest participant
+        # weight: relative ranking within a sane band is preserved without
+        # letting a single claimed loss dominate the merge.
+        if weights:
+            min_w = min(weights.values())
+            cap = min_w * self._max_inverse_loss_weight_ratio
+            weights = {nid: min(w, cap) for nid, w in weights.items()}
         return self._merge_adapter_paths(adapters, weights)
 
     def _reputation_weighted_merge(self) -> str | None:
@@ -445,16 +498,26 @@ class FederatedMergeCoordinator:
 
         # Accumulate weighted contributions from remaining adapters
         for nid, path in list(adapter_paths.items())[1:]:
+            # SECURITY/FIX: any participant load failure fails the WHOLE
+            # merge.  Previously a missing/corrupt adapter (or a non-dict
+            # payload) logged a warning and was skipped, producing a
+            # completed round whose weights were renormalised over the
+            # surviving subset (silent partial merge).
             try:
                 state = torch.load(path, map_location="cpu", weights_only=True)
-                if not isinstance(state, dict):
-                    continue
-                w = norm_weights.get(nid, 0)
-                for key, tensor in state.items():
-                    if key in merged and isinstance(tensor, torch.Tensor):
-                        merged[key] = merged[key] + tensor.float() * w
             except Exception as e:
-                logger.warning(f"Failed to load adapter from node {nid}: {e}")
+                logger.error(f"Failed to load adapter from node {nid}: {e}")
+                return None
+            if not isinstance(state, dict):
+                logger.error(
+                    f"Adapter from node {nid} is not a state dict; "
+                    "refusing partial merge"
+                )
+                return None
+            w = norm_weights.get(nid, 0)
+            for key, tensor in state.items():
+                if key in merged and isinstance(tensor, torch.Tensor):
+                    merged[key] = merged[key] + tensor.float() * w
 
         # Save merged adapter
         output_dir = os.path.join(tempfile.gettempdir(), "distllm-federated")
