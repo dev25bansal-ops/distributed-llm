@@ -38,6 +38,62 @@ def save_json(data: dict, path: str) -> None:
         json.dump(data, f, indent=2)
 
 
+def is_pytest_benchmark_doc(data: Any) -> bool:
+    """Return True if *data* is pytest-benchmark ``--benchmark-json`` output.
+
+    pytest-benchmark emits ``{"benchmarks": [{"name": ..., "stats": {"mean":
+    ..., "stddev": ...}}]}``.  The repo's own ``benchmarks/baseline.json``
+    uses a ``{"metrics": {...}}`` shape instead; the two must not be mixed.
+    """
+    return (
+        isinstance(data, dict)
+        and isinstance(data.get("benchmarks"), list)
+        and "metrics" not in data
+    )
+
+
+def adapt_pytest_benchmark(
+    data: dict,
+    default_tolerance_pct: float = 10.0,
+    direction: str = "lower_is_better",
+) -> dict:
+    """Convert pytest-benchmark JSON into ``check_regression``'s metrics shape.
+
+    Maps ``{"benchmarks": [{"name", "stats": {"mean", "stddev"}}]}`` to
+    ``{"metrics": {name: {"value": mean, "tolerance_pct": ...,
+    "direction": "lower_is_better", "stddev": stddev}}}``.  pytest-benchmark
+    reports timing statistics, so lower is better.
+    """
+    metrics: dict[str, dict] = {}
+    for bench in data.get("benchmarks", []):
+        if not isinstance(bench, dict):
+            continue
+        name = bench.get("name")
+        stats = bench.get("stats")
+        if not name or not isinstance(stats, dict):
+            continue
+        mean = stats.get("mean")
+        if not isinstance(mean, (int, float)):
+            continue
+        entry: dict[str, Any] = {
+            "value": mean,
+            "tolerance_pct": default_tolerance_pct,
+            "direction": direction,
+        }
+        stddev = stats.get("stddev")
+        if isinstance(stddev, (int, float)):
+            entry["stddev"] = stddev
+        metrics[name] = entry
+    return {"metrics": metrics}
+
+
+def _normalize_benchmark_doc(doc: dict, tolerance_pct: float) -> dict:
+    """Adapt pytest-benchmark JSON in place-of-load; other shapes pass through."""
+    if is_pytest_benchmark_doc(doc):
+        return adapt_pytest_benchmark(doc, default_tolerance_pct=tolerance_pct)
+    return doc
+
+
 def run_benchmarks(
     benchmark_names: list[str] | None = None,
     model: str = "TinyLlama-1.1B",
@@ -104,44 +160,67 @@ def compare_metric(name: str, baseline_val: float, current_val: float,
                    tolerance_pct: float = 10.0,
                    direction: str = "higher_is_better") -> str | None:
     """Compare a single metric and return a regression message or None."""
+    # %.4g keeps sub-second pytest-benchmark means (e.g. 0.0025 s) legible;
+    # a fixed %.2f printed them as 0.00.
     if direction == "higher_is_better":
         threshold = baseline_val * (1 - tolerance_pct / 100.0)
         if current_val < threshold:
             drop_pct = (baseline_val - current_val) / baseline_val * 100
             return (
-                f"  REGRESSION: {name} = {current_val:.2f} "
-                f"(baseline: {baseline_val:.2f}, dropped {drop_pct:.1f}%, "
-                f"threshold: {threshold:.2f})"
+                f"  REGRESSION: {name} = {current_val:.4g} "
+                f"(baseline: {baseline_val:.4g}, dropped {drop_pct:.1f}%, "
+                f"threshold: {threshold:.4g})"
             )
     else:
         threshold = baseline_val * (1 + tolerance_pct / 100.0)
         if current_val > threshold:
             increase_pct = (current_val - baseline_val) / baseline_val * 100
             return (
-                f"  REGRESSION: {name} = {current_val:.2f} "
-                f"(baseline: {baseline_val:.2f}, increased {increase_pct:.1f}%, "
-                f"threshold: {threshold:.2f})"
+                f"  REGRESSION: {name} = {current_val:.4g} "
+                f"(baseline: {baseline_val:.4g}, increased {increase_pct:.1f}%, "
+                f"threshold: {threshold:.4g})"
             )
     return None
 
 
-def check_regression(baseline: dict, current: dict) -> list[str]:
+def check_regression(
+    baseline: dict,
+    current: dict,
+    noise_guard_stddev: float = 0.0,
+    default_tolerance_pct: float = 10.0,
+) -> list[str]:
     """Compare current metrics against baseline with tolerance thresholds.
+
+    Args:
+        baseline: ``{"metrics": {...}}`` shape (benchmarks/baseline.json) or
+            pytest-benchmark JSON (adapted via adapt_pytest_benchmark()).
+        current: same accepted shapes.
+        noise_guard_stddev: when > 0, a change is only reported as a
+            regression if it also exceeds ``noise_guard_stddev * stddev``
+            (baseline stddev when recorded, else current stddev). 0 disables.
+        default_tolerance_pct: tolerance used when a metric entry does not
+            carry its own ``tolerance_pct``.
 
     Returns a list of regression messages (empty if no regressions).
     """
     regressions = []
+    if is_pytest_benchmark_doc(baseline):
+        baseline = adapt_pytest_benchmark(baseline, default_tolerance_pct=default_tolerance_pct)
+    if is_pytest_benchmark_doc(current):
+        current = adapt_pytest_benchmark(current, default_tolerance_pct=default_tolerance_pct)
     baseline_metrics = baseline.get("metrics", baseline)
     current_metrics = current.get("metrics", current)
 
     for name, spec in baseline_metrics.items():
+        baseline_stddev = None
         if isinstance(spec, dict) and "value" in spec:
             baseline_val = spec["value"]
-            tolerance_pct = spec.get("tolerance_pct", 10.0)
+            tolerance_pct = spec.get("tolerance_pct", default_tolerance_pct)
             direction = spec.get("direction", "higher_is_better")
+            baseline_stddev = spec.get("stddev")
         else:
             baseline_val = spec if not isinstance(spec, dict) else spec.get("mean", spec.get("value"))
-            tolerance_pct = 10.0
+            tolerance_pct = default_tolerance_pct
             direction = "higher_is_better"
 
         current_val = current_metrics.get(name)
@@ -149,12 +228,20 @@ def check_regression(baseline: dict, current: dict) -> list[str]:
             regressions.append(f"  MISSING: {name} not found in current results")
             continue
 
+        current_stddev = None
         if isinstance(current_val, dict):
+            current_stddev = current_val.get("stddev")
             current_val = current_val.get("mean", current_val.get("value"))
 
         if current_val is None:
             regressions.append(f"  MISSING: {name} has no numeric value in current results")
             continue
+
+        if noise_guard_stddev > 0 and isinstance(baseline_val, (int, float)):
+            stddev = baseline_stddev if isinstance(baseline_stddev, (int, float)) else current_stddev
+            if isinstance(stddev, (int, float)) and stddev > 0:
+                if abs(current_val - baseline_val) <= noise_guard_stddev * stddev:
+                    continue
 
         msg = compare_metric(name, baseline_val, current_val, tolerance_pct, direction)
         if msg:
@@ -210,18 +297,61 @@ def generate_flame_graph(profile_path: str, output_path: str = "flame.svg") -> N
         print("cProfile/pstats not available; skipping flame graph generation", file=sys.stderr)
 
 
-def get_git_diff_files() -> list[str]:
-    """Return list of files changed in the working tree vs HEAD."""
+def _maybe_generate_flame_graph(path: str, output_path: str) -> bool:
+    """Generate a flame graph if *path* is a readable cProfile stats file.
+
+    A missing path, a directory, or a non-.stats file is skipped with a note:
+    a bad ``--flamegraph`` value must never abort the regression gate.
+    """
+    if not path or os.path.isdir(path) or not os.path.exists(path):
+        print(
+            f"NOTE: --flamegraph {path!r} is not a readable cProfile .stats file; "
+            "skipping flame graph."
+        )
+        return False
+    try:
+        generate_flame_graph(path, output_path)
+        return True
+    except Exception as e:  # noqa: BLE001 - must never abort the gate
+        print(f"NOTE: flame graph generation failed ({e}); skipping flame graph.")
+        return False
+
+
+def _git_diff_names(args: list[str]) -> list[str] | None:
+    """Run ``git diff`` with *args*; return changed paths, or None on failure."""
     try:
         result = subprocess.run(
-            ["git", "diff", "--name-only", "HEAD"],
+            ["git", "diff", "--name-only", *args],
             capture_output=True, text=True, check=False,
         )
-        if result.returncode == 0:
-            return [f.strip() for f in result.stdout.splitlines() if f.strip()]
-    except FileNotFoundError:
-        pass
-    return []
+    except (FileNotFoundError, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    return [f.strip() for f in result.stdout.splitlines() if f.strip()]
+
+
+def get_git_diff_files(base: str | None = None) -> list[str] | None:
+    """Return files changed relative to *base*.
+
+    Resolution order: explicit *base* (``--git-base``), then ``GITHUB_BASE_REF``
+    (set by GitHub Actions on pull_request events, diffed as
+    ``origin/<base>...HEAD``), then the working tree vs HEAD.
+
+    Returns None when no diff range can be determined (e.g. a clean committed
+    checkout with no base ref).  Callers treat None as "run the full check" —
+    the gate must fail toward checking, never toward a silent skip.
+    """
+    base = base or os.environ.get("GITHUB_BASE_REF") or None
+    if base:
+        for ref in (f"origin/{base}", base):
+            changed = _git_diff_names(["-M", f"{ref}...HEAD"])
+            if changed is not None:
+                return changed
+    changed = _git_diff_names(["HEAD"])  # working tree vs HEAD
+    if changed:
+        return changed
+    return None
 
 
 def main():
@@ -252,16 +382,23 @@ def main():
                              "fraction (0.10 = 10%%), larger values as a percentage")
     parser.add_argument("--git-aware", action="store_true",
                         help="Only check benchmarks affected by git diff")
+    parser.add_argument("--git-base", default=None,
+                        help="Base ref for --git-aware (default: GITHUB_BASE_REF, "
+                             "then working tree vs HEAD)")
+    parser.add_argument("--noise-guard-stddev", type=float, default=0.0,
+                        help="Ignore regressions smaller than N * stddev "
+                             "(default: 0 = disabled)")
 
     args = parser.parse_args()
 
     if args.threshold is not None:
         args.tolerance = args.threshold * 100.0 if args.threshold <= 1.0 else args.threshold
 
-    # Flame graph generation mode (only when a .stats path was supplied)
+    # Flame graph generation (never blocks or short-circuits the gate: a
+    # directory or unreadable path is skipped with a note, and the regression
+    # comparison below still runs).
     if args.flamegraph:
-        generate_flame_graph(args.flamegraph, args.output_flamegraph)
-        return
+        _maybe_generate_flame_graph(args.flamegraph, args.output_flamegraph)
     elif args.flamegraph == "":
         print("NOTE: --flamegraph given without a .stats file; skipping flame graph.")
 
@@ -310,18 +447,31 @@ def main():
               f"Run with --run to create one.", file=sys.stderr)
         sys.exit(1)
 
-    baseline = load_json(baseline_path)
-    current = load_json(current_path)
+    baseline_raw = load_json(baseline_path)
+    current_raw = load_json(current_path)
+    # Accept pytest-benchmark output ({"benchmarks": [...]}) as well as the
+    # repo's {"metrics": {...}} shape; non-pytest docs pass through unchanged.
+    baseline = _normalize_benchmark_doc(baseline_raw, args.tolerance)
+    current = _normalize_benchmark_doc(current_raw, args.tolerance)
 
-    # Git-aware: only check benchmarks for changed files
+    # Git-aware: only skip when we positively know nothing changed. An
+    # undeterminable diff (clean committed checkout, no base ref) runs the
+    # full check — never silently exits 0.
     if args.git_aware:
-        changed = get_git_diff_files()
-        if not changed:
+        changed = get_git_diff_files(args.git_base)
+        if changed is None:
+            print("NOTE: no git diff range available; running full benchmark check.")
+        elif not changed:
             print("No files changed; skipping benchmark check")
             sys.exit(0)
 
     # Check regressions
-    regressions = check_regression(baseline, current)
+    regressions = check_regression(
+        baseline,
+        current,
+        default_tolerance_pct=args.tolerance,
+        noise_guard_stddev=args.noise_guard_stddev,
+    )
 
     if regressions:
         print("\n" + "=" * 60)
@@ -337,9 +487,11 @@ def main():
     else:
         print("No regressions detected. All metrics within tolerance thresholds.")
 
-    # Update baseline if requested
+    # Update baseline if requested. Persist the ORIGINAL recorded shape (not
+    # the adapted metrics dict) so a pytest-benchmark baseline stays in
+    # pytest-benchmark format for the next comparison.
     if args.update_baseline:
-        save_json(current, baseline_path)
+        save_json(current_raw, baseline_path)
         print(f"Baseline updated to {baseline_path}")
 
 

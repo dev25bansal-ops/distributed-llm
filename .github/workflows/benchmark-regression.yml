@@ -36,10 +36,12 @@ jobs:
       - uses: ./.github/actions/generate-protobuf
 
       - name: Download previous baseline
+        # Artifact holds results.json at its root; extract into its own dir so
+        # it cannot collide with the fresh run's benchmarks/results.json.
         uses: actions/download-artifact@v4
         with:
           name: benchmark-baseline
-          path: benchmarks/
+          path: benchmarks/baseline/
         continue-on-error: true
 
       - name: Generate protobuf modules
@@ -57,13 +59,14 @@ jobs:
 
       - name: Run custom regression check
         # Blocking gate (E1): no `|| true` — a regression must fail the job.
+        # No --flamegraph (it takes a cProfile .stats file, not a directory)
+        # and no --git-aware (diff vs HEAD is empty on a committed checkout;
+        # this workflow is already path-filtered to src/benchmarks/pyproject).
         run: |
           python benchmarks/regression_check.py \
-            --baseline benchmarks/baseline.json \
+            --baseline benchmarks/baseline/results.json \
             --current benchmarks/results.json \
-            --threshold 0.10 \
-            --flamegraph benchmarks/ \
-            --git-aware
+            --threshold 0.10
 
       - name: Generate comparison table
         if: github.event_name == 'pull_request'
@@ -72,7 +75,7 @@ jobs:
           import json, os
 
           current_path = 'benchmarks/results.json'
-          baseline_path = 'benchmarks/baseline.json'
+          baseline_path = 'benchmarks/baseline/results.json'
 
           if not os.path.exists(current_path):
               print('No benchmark results found')
@@ -106,16 +109,25 @@ jobs:
               with open(baseline_path) as f:
                   baseline = json.load(f)
               base_benchmarks = {b['name']: b for b in baseline.get('benchmarks', [])}
+              # Tolerate a metrics-shape baseline (benchmarks/baseline.json
+              # written by `regression_check.py --update-baseline`): its
+              # entries are {"value": mean_seconds, ...} rather than
+              # pytest-benchmark {"stats": {"mean": ...}}.
+              base_metrics = baseline.get('metrics', {})
               regressions = []
               for b in benchmarks:
                   name = b.get('name', '')
                   if name in base_benchmarks:
                       base_mean = base_benchmarks[name]['stats']['mean']
-                      curr_mean = b['stats']['mean']
-                      if base_mean > 0:
-                          change = ((curr_mean - base_mean) / base_mean) * 100
-                          if change > 10:
-                              regressions.append((name, change))
+                  elif isinstance(base_metrics.get(name), dict) and 'value' in base_metrics[name]:
+                      base_mean = base_metrics[name]['value']
+                  else:
+                      continue
+                  curr_mean = b['stats']['mean']
+                  if base_mean > 0:
+                      change = ((curr_mean - base_mean) / base_mean) * 100
+                      if change > 10:
+                          regressions.append((name, change))
               if regressions:
                   lines.extend(['', '### Regressions Detected', ''])
                   for name, change in regressions:
@@ -138,8 +150,8 @@ jobs:
             benchmarks/regression_report.md
             benchmarks/benchmark_report.md
 
-      - name: Save as new baseline (main branch only)
-        if: github.ref == 'refs/heads/main'
+      - name: Save as new baseline (default branch only)
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-baseline
