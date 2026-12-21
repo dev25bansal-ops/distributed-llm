@@ -292,3 +292,187 @@ def test_helm_chart_has_single_gated_pdb_template():
         )
     )
     assert "enabled" in values["podDisruptionBudget"]
+
+
+# ===========================================================================
+# requirements.lock must cover every core dependency (and its transitives)
+# ===========================================================================
+
+LOCK = REPO_ROOT / "requirements.lock"
+LOCK_CHECKER = REPO_ROOT / "scripts" / "ci" / "check_lock_completeness.py"
+
+
+def _norm(name: str) -> str:
+    return name.lower().replace("_", "-")
+
+
+def _lock_specs() -> dict[str, str]:
+    """Map normalised project name -> locked pin from requirements.lock."""
+    specs: dict[str, str] = {}
+    for line in LOCK.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(?:==|>=|<=|~=|!=)\s*(\S+)", line)
+        if m:
+            specs[_norm(m.group(1))] = m.group(2)
+    return specs
+
+
+def _lock_via_edges() -> dict[str, set[str]]:
+    """Return {package: {packages it is 'via'}} from requirements.lock blocks."""
+    lines = LOCK.read_text(encoding="utf-8").splitlines()
+    via: dict[str, set[str]] = {}
+    current: str | None = None
+    for line in lines:
+        if not line.strip():
+            current = None
+            continue
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(?:==|>=|<=|~=|!=)", line)
+        if m:
+            current = _norm(m.group(1))
+            via.setdefault(current, set())
+            continue
+        if current is None:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            body = stripped.lstrip("#").strip()
+            if body.startswith("via"):
+                body = body[len("via"):].strip()
+            if not body or body.startswith("distllm"):
+                continue
+            token = body.split()[0]
+            # Only treat real package names as edges; comments such as
+            # "0.0.33 requires Python >=3.11 ..." are not parents.
+            if re.match(r"^[A-Za-z][A-Za-z0-9_.-]*$", token):
+                via[current].add(_norm(token))
+    return via
+
+
+def _installed_requires(name: str) -> list[str]:
+    """Return the non-extra Requires-Dist of an installed dist, or []."""
+    import importlib.metadata as md
+
+    try:
+        dist = md.distribution(name)
+    except md.PackageNotFoundError:
+        return []
+    out = []
+    for raw in dist.requires or []:
+        try:
+            from packaging.requirements import Requirement
+
+            req = Requirement(raw)
+            if req.marker and not req.marker.evaluate({"extra": ""}):
+                continue
+            out.append(req.name)
+        except Exception:
+            # packaging unavailable or unparseable marker: fall back to the
+            # name prefix before any version/marker operator.
+            name_only = re.split(r"[<>=!~\[; ]", raw.strip(), maxsplit=1)[0]
+            if name_only and "; extra" not in raw:
+                out.append(name_only)
+    return out
+
+
+@pytest.mark.skipif(tomllib is None, reason="tomllib unavailable")
+def test_requirements_lock_covers_every_core_dependency_closure():
+    """The lock must contain every *transitive* dependency of the core set,
+    not just the direct names.
+
+    Walk the real Requires-Dist metadata of the installed core distribution
+    closure (what `pip install .` produces in CI) and require every reachable
+    package to be pinned in requirements.lock. A lock that only adds the new
+    direct dependency (e.g. jsonschema without attrs/referencing/rpds-py/
+    jsonschema-specifications) passes the direct-name checker
+    (check_lock_completeness.py) but still breaks the Docker image, which
+    installs ONLY the lock.
+
+    When a root is not installed (minimal runner), fall back to the lock's own
+    `# via` provenance edges so the test still runs rather than silently
+    passing.
+    """
+    specs = _lock_specs()
+    installed_roots = set()
+    roots: set[str] = set()
+    for dep in _deps():
+        name = re.split(r"[<>=!~\[; ]", dep.strip(), maxsplit=1)[0]
+        if not name or _norm(name) == "setuptools":
+            continue
+        norm = _norm(name)
+        roots.add(norm)
+        try:
+            import importlib.metadata as md
+
+            md.distribution(name)
+            installed_roots.add(norm)
+        except Exception:
+            pass
+
+    closure: set[str] = set()
+    if installed_roots:
+        # Metadata walk from every core root available in this environment.
+        stack = list(installed_roots)
+        while stack:
+            node = stack.pop()
+            if node in closure:
+                continue
+            closure.add(node)
+            for child in _installed_requires(node):
+                child_norm = _norm(child)
+                if child_norm != "setuptools" and child_norm not in closure:
+                    stack.append(child_norm)
+        # Roots that were not installed can't be walked; still require the
+        # direct name itself.
+        for r in roots:
+            closure.add(r)
+    else:
+        via = _lock_via_edges()
+        children: dict[str, set[str]] = {}
+        for pkg, parents in via.items():
+            for parent in parents:
+                children.setdefault(parent, set()).add(pkg)
+        stack = list(roots)
+        while stack:
+            node = stack.pop()
+            if node in closure:
+                continue
+            closure.add(node)
+            stack.extend(children.get(node, ()))
+
+    missing = sorted(name for name in closure if name not in specs)
+    assert not missing, (
+        "requirements.lock is missing transitive dependencies required by core "
+        f"deps: {missing}. The Docker image installs the lock (not pyproject), "
+        "so the build succeeds and the runtime hits ModuleNotFoundError on "
+        "first import."
+    )
+
+
+@pytest.mark.skipif(tomllib is None, reason="tomllib unavailable")
+def test_requirements_lock_lists_every_pyproject_core_dependency():
+    # Mirrors scripts/ci/check_lock_completeness.py without the subprocess so
+    # the gate is exercised even on runners without an importable repo root.
+    specs = _lock_specs()
+    missing = []
+    for dep in _deps():
+        name = re.split(r"[<>=!~\[; ]", dep.strip(), maxsplit=1)[0]
+        if name and _norm(name) != "setuptools" and _norm(name) not in specs:
+            missing.append(dep)
+    assert not missing, f"core deps absent from requirements.lock: {missing}"
+
+
+def test_lock_completeness_checker_script_is_green():
+    """The exact command the dependency-scan workflow runs must exit 0."""
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, str(LOCK_CHECKER)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, (
+        "check_lock_completeness.py failed (the dependency-scan workflow red):\n"
+        f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    )
