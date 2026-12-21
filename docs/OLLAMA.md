@@ -7,8 +7,11 @@
 > `hardware.preferred_backend: ollama` validates. What is **not** wired yet:
 > no CLI command selects Ollama for a cluster and neither the coordinator nor
 > the cluster worker consults the backend registry — so today the adapter is
-> driven from Python code (`get_backend("ollama")`). See
-> [NOT YET SUPPORTED](#not-yet-supported) for the exact gaps. Every claim
+> driven from Python code (`get_backend("ollama")`). The serving path has no
+> backend-selection seam to plug into; the integration design (where it would
+> plug in, what interface it needs, what tests would prove it) is
+> [`docs/arch/ollama_registry_integration_design.md`](arch/ollama_registry_integration_design.md).
+> See [NOT YET SUPPORTED](#not-yet-supported) for the exact gaps. Every claim
 > below is taken from source; line references are in
 > [Source references](#source-references).
 
@@ -310,7 +313,7 @@ does not invent it.
 | Set `ollama.base_url` / `timeout_s` / `keep_alive` via `config.yaml` or env var | **SUPPORTED.** `OllamaSettings` section `ollama:` in `config.yaml` / `DISTLLM_OLLAMA__BASE_URL`, `DISTLLM_OLLAMA__TIMEOUT_S`, `DISTLLM_OLLAMA__KEEP_ALIVE`; build the adapter with `OllamaBackendConfig.from_settings(settings)`. | `config/_backends.py:84-107`; `config/settings.py:238`; `backends/ollama_backend.py:19-36` |
 | `hardware.preferred_backend: ollama` accepted by config validation | **SUPPORTED (validation only).** The value validates, but no runtime code reads `settings.hardware.preferred_backend` to select a backend — pass the name explicitly to `select_backend(preferred_backend="ollama", require_forward=False)` or `get_backend("ollama")`. | `config/_hardware.py:17,36-42` |
 | CLI command to add an Ollama node / select it as a cluster backend | **NOT YET SUPPORTED.** No CLI command references `ollama` (the only CLI hit is `distllm model search --source ollama`, which searches the online ollama.com library catalogue and does not contact any Ollama server). | `cli/main.py:653-702`; `models/catalog.py:189-233` |
-| Coordinator / worker routing completions to Ollama | **NOT YET SUPPORTED.** No module in `dist/` or `core/` calls `get_backend`/`BackendRegistry`; `WorkerNode.load_model()` builds a `ModelPartitioner` directly. (The cloud scaffold `distllm.cloud.worker_agent.collect_capabilities()` lists registered backend names, including `ollama`, as worker metadata only — it does not route completions.) | `dist/worker.py:75,121-135,223`; `cloud/worker_agent.py:195-201` |
+| Coordinator / worker routing completions to Ollama | **NOT YET SUPPORTED.** No module in `dist/` or `core/` calls `get_backend`/`BackendRegistry`; `WorkerNode.load_model()` builds a `ModelPartitioner` directly. (The cloud scaffold `distllm.cloud.worker_agent.collect_capabilities()` lists registered backend names, including `ollama`, as worker metadata only — it does not route completions.) The serving path has no backend-selection seam — `InferenceEngine` picks among its five in-process strategies and never consults the registry; integration design: [`docs/arch/ollama_registry_integration_design.md`](arch/ollama_registry_integration_design.md). Pinned by [`tests/lint/test_backend_registry_separation.py`](../tests/lint/test_backend_registry_separation.py). | `dist/worker.py:75,121-135,223`; `core/inference_engine.py:375-422`; `cloud/worker_agent.py:195-201` |
 | `distllm benchmark verify run --backend ollama` running through Ollama | **NOT YET SUPPORTED / ignored.** `select_backend(preferred_backend="ollama")` uses the default `require_forward=True`, which filters out generate-only backends and auto-selects another backend; `AccuracyVerifier` always uses `ModelPartitioner` and never reads `_backend_name`. | `cli/verify.py:41`; `verification/runner.py:74-91`; `backends/registry.py:489-511` |
 | `select_backend()` auto-selecting Ollama with default args | **Never** — generate-only backends are filtered unless the caller passes `require_forward=False`. Explicitly requesting it with `require_forward=True` logs a warning and falls back to auto-select. | `backends/registry.py:489-511,627-643` |
 | Health reporting while the server is down | **NOT SUPPORTED.** `health_check()` is not overridden, so the inherited implementation always returns `True`. Use `load_model()` as the real probe. | `backends/protocol.py:210-217` (no override in `ollama_backend.py`) |
@@ -408,4 +411,7 @@ All failure behavior below is the adapter's actual error handling.
   [`tests/integrations/test_ollama_backend_smoke.py`](../tests/integrations/test_ollama_backend_smoke.py)
   (offline stub-server CI smoke test),
   [`tests/config/test_ollama_settings.py`](../tests/config/test_ollama_settings.py)
-  (config section + `from_settings` wiring)
+  (config section + `from_settings` wiring),
+  [`tests/lint/test_backend_registry_separation.py`](../tests/lint/test_backend_registry_separation.py)
+  (pins the current no-registry-consumer separation; see the design doc)
+- Integration design (not yet wired): [`docs/arch/ollama_registry_integration_design.md`](arch/ollama_registry_integration_design.md)
