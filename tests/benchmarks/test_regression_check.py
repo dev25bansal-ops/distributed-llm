@@ -366,9 +366,15 @@ def test_workflow_yaml_keeps_push_main_trigger():
 
 
 # ---------------------------------------------------------------------------
-# benchmark-pr-comment.yml gap (characterization: documents what is broken;
-# does not assert the broken behavior is desirable, so a fix will not break
-# these tests unless it changes the contract)
+# benchmark-pr-comment.yml — fixed state
+#
+# Triggered by the "Benchmark Regression" workflow (pytest-benchmark JSON
+# artifacts), permissions include actions: read for cross-run downloads,
+# baseline comes from the latest successful default-branch run's
+# `benchmark-baseline` artifact (no tracked baseline file exists), the inline
+# script imports benchmarks/regression_check.py's shared adapter instead of
+# duplicating schema logic, and missing data is visible (step summary + PR
+# comment note) instead of silently exiting 0.
 # ---------------------------------------------------------------------------
 
 PR_COMMENT_PATH = (
@@ -381,85 +387,231 @@ def _pr_comment_workflow():
         return yaml.safe_load(f)
 
 
+def _pr_comment_job():
+    return _pr_comment_workflow()["jobs"]["post-delta"]
+
+
 def _pr_comment_step():
-    steps = _pr_comment_workflow()["jobs"]["post-delta"]["steps"]
-    for step in steps:
+    for step in _pr_comment_job()["steps"]:
         if "Compute deltas" in str(step.get("name", "")):
             return step
     raise AssertionError("Compute deltas step missing")
 
 
-def test_pr_comment_workflow_downloads_into_bench_current_dir():
-    wf = _pr_comment_workflow()
-    for step in wf["jobs"]["post-delta"]["steps"]:
-        if str(step.get("uses", "")).startswith("actions/download-artifact"):
-            assert step["with"]["name"] == "benchmark-results"
-            assert step["with"]["path"].rstrip("/") == "bench-current"
-            assert "run-id" in step["with"]
-            return
-    raise AssertionError("download-artifact step missing")
-
-
-def test_pr_comment_workflow_baseline_path_is_untracked_gap():
-    """The inline script reads `benchmarks/baseline.json`, which is gitignored
-    (`.gitignore` `benchmarks/*.json`) and not tracked in git. A fresh
-    actions/checkout therefore never has it, and the script exits 0 with
-    'Missing current or baseline benchmark data; skipping.' without posting.
-
-    This test pins the known state: if the workflow is fixed (e.g. to read a
-    tracked baseline or synthesize one), update this test accordingly.
-    """
-    import subprocess as _sub
-
-    run = _pr_comment_step()["run"]
-    assert 'base_path = "benchmarks/baseline.json"' in run
-    # The script's early-exit branch is what fires when the file is absent.
-    assert "if not (os.path.exists(cur_path) and os.path.exists(base_path)):" in run
-    assert "skipping" in run
-
-    # baseline.json is not in the git index -> fresh checkout lacks it.
-    tracked = _sub.run(
-        ["git", "ls-files", "--error-unmatch", "benchmarks/baseline.json"],
-        capture_output=True, text=True, cwd=REPO_ROOT,
-    )
-    assert tracked.returncode != 0, (
-        "benchmarks/baseline.json is now tracked: the pr-comment workflow may "
-        "no longer skip; re-evaluate this characterization test"
-    )
-
-
-def test_pr_comment_workflow_script_uses_metrics_milestones_only():
-    """The inline script expects {"metrics": {name: {"mean": ...}}} from both
-    sides. The sibling benchmark-regression.yml uploads pytest-benchmark JSON
-    ({"benchmarks": [{"name", "stats": {"mean": ...}}]}) under the same
-    artifact name, and ci.yml's run.py writes a flat BenchmarkResult dict —
-    neither has a top-level "metrics" key, so the .get('metrics', {}) lookups
-    would yield empty dicts even if the baseline were present. Pinned here so
-    a fix updates this test.
-    """
-    run = _pr_comment_step()["run"]
-    assert 'json.load(open(cur_path)).get("metrics", {})' in run
-    assert 'json.load(open(base_path)).get("metrics", {})' in run
-    assert '"mean"' in run  # expects per-metric {"mean": ...} entries
-
-
-def test_pr_comment_workflow_permissions_lack_actions_read():
-    """download-artifact@v4 with `run-id:` needs `actions: read`; the workflow
-    requests only pull-requests: write + contents: read (GitHub defaults the
-    rest to none), so the cross-run download cannot list artifacts."""
-    perms = _pr_comment_workflow().get("permissions", {})
-    assert perms.get("pull-requests") == "write"
-    assert "actions" not in perms or perms.get("actions") != "read"
-
-
-def test_pr_comment_workflow_shell_heredoc_is_not_indented_in_yaml():
-    """The `python - <<'PY'` heredoc inside the `run: |` block must start at
-    column 0 of the script body once YAML strips the block indentation, or
-    bash never sees the terminator. (Documented guard; current file passes.)"""
+def _pr_comment_script() -> str:
+    """Extract the inline python heredoc body from the workflow run step."""
     run = _pr_comment_step()["run"]
     lines = run.split("\n")
-    starts = [i for i, ln in enumerate(lines) if ln.strip() == "python - <<'PY'"]
-    ends = [i for i, ln in enumerate(lines) if ln.strip() == "PY"]
-    assert starts, "heredoc opener missing"
-    assert ends and ends[-1] > starts[0], "heredoc terminator missing"
+    start = lines.index("python - <<'PY'") + 1
+    end = lines.index("PY", start)
+    return "\n".join(lines[start:end])
+
+
+def test_pr_comment_triggers_on_benchmark_regression_workflow():
+    wf = _pr_comment_workflow()
+    on = wf.get("on", wf.get(True))
+    wrun = on["workflow_run"]
+    assert "Benchmark Regression" in wrun["workflows"]
+    assert "completed" in wrun["types"]
+
+
+def test_pr_comment_permissions_include_actions_read():
+    perms = _pr_comment_workflow()["permissions"]
+    assert perms.get("actions") == "read"
+    assert perms.get("pull-requests") == "write"
+    assert perms.get("contents") == "read"
+
+
+def test_pr_comment_downloads_current_artifact_from_triggering_run():
+    steps = _pr_comment_job()["steps"]
+    cur = [
+        s for s in steps
+        if str(s.get("uses", "")).startswith("actions/download-artifact")
+        and "pattern" in (s.get("with") or {})
+    ]
+    assert cur, "current-artifact download step missing"
+    w = cur[0]["with"]
+    assert w["run-id"] == "${{ github.event.workflow_run.id }}"
+    assert w["github-token"] == "${{ github.token }}"
+    assert w["pattern"].startswith("benchmark-results")
+    assert w["path"].rstrip("/") == "bench-current"
+
+
+def test_pr_comment_resolves_and_downloads_baseline_from_default_branch():
+    steps = _pr_comment_job()["steps"]
+    resolve = [s for s in steps if s.get("id") == "baseline"]
+    assert resolve, "baseline resolve step missing"
+    run = resolve[0]["run"]
+    assert "gh run list" in run
+    assert "--workflow benchmark-regression.yml" in run
+    assert "--branch" in run and "default_branch" in run
+    assert "--status success" in run
+    assert "GITHUB_OUTPUT" in run
+    assert "databaseId" in run
+
+    base = [
+        s for s in steps
+        if str(s.get("uses", "")).startswith("actions/download-artifact")
+        and (s.get("with") or {}).get("name") == "benchmark-baseline"
+    ]
+    assert base, "baseline download step missing"
+    w = base[0]["with"]
+    assert w["run-id"] == "${{ steps.baseline.outputs.run_id }}"
+    assert w["github-token"] == "${{ github.token }}"
+    assert w["path"].rstrip("/") == "bench-baseline"
+    assert "outputs.run_id" in str(base[0].get("if", ""))
+
+
+def test_pr_comment_script_imports_shared_adapter():
+    src = _pr_comment_script()
+    assert "from benchmarks.regression_check import" in src
+    assert "adapt_pytest_benchmark" in src
+    assert "check_regression" in src
+    assert "is_pytest_benchmark_doc" in src
+    # No longer depends on the untracked, gitignored benchmarks/baseline.json
+    assert "benchmarks/baseline.json" not in src
+    # Old one-liner `json.load(open(cur_path)).get("metrics", {})` lookup is gone
+    assert 'json.load(open(cur_path)).get("metrics", {})' not in src
+    assert 'json.load(open(base_path)).get("metrics", {})' not in src
+
+
+def test_pr_comment_inline_script_compiles():
+    compile(_pr_comment_script(), "benchmark-pr-comment", "exec")
+
+
+def test_pr_comment_script_has_no_untracked_baseline_dependency():
+    """The script's baseline path must be the downloaded artifact dir, not a
+    tracked file. benchmarks/baseline.json has never been tracked."""
+    src = _pr_comment_script()
+    assert "bench-baseline" in src
+    assert "bench-current" in src
+    assert "benchmarks/baseline.json" not in src
+
+
+# -- behavior tests: exec the inline script with a stubbed `gh` -------------
+
+
+def _exec_pr_comment_script(
+    tmp_path, monkeypatch, *, cur=None, base=None, pr="42", threshold="10",
+):
+    """Run the workflow's inline script in-process; returns dict with exit,
+    stdout, summary (step-summary contents), and recorded subprocess calls."""
+    import contextlib
+    import io
+    from unittest import mock
+
+    script = _pr_comment_script()
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+
+    def _write(rel, doc):
+        p = work / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(doc), encoding="utf-8")
+
+    if cur is not None:
+        # matches download-artifact `pattern:` layout (artifact-name dir)
+        _write("bench-current/benchmark-results-abc123/results.json", cur)
+    if base is not None:
+        _write("bench-baseline/results.json", base)
+
+    summary = tmp_path / "summary.md"
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(REPO_ROOT))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("PR_NUMBER", pr)
+    monkeypatch.setenv("THRESHOLD_PCT", threshold)
+
+    calls = []
+
+    class _Ok:
+        returncode = 0
+
+    def fake_run(cmd, **kw):
+        calls.append(list(cmd))
+        return _Ok()
+
+    buf = io.StringIO()
+    exit_code = 0
+    with mock.patch("subprocess.run", side_effect=fake_run):
+        try:
+            with contextlib.redirect_stdout(buf):
+                exec(compile(script, "<benchmark-pr-comment>", "exec"), {"__name__": "__main__"})
+        except SystemExit as e:
+            exit_code = e.code if e.code is not None else 0
+    return {
+        "exit": exit_code,
+        "calls": calls,
+        "stdout": buf.getvalue(),
+        "summary": summary.read_text(encoding="utf-8") if summary.exists() else "",
+    }
+
+
+_PB_BASELINE = _pytest_bench_doc([("test_a", 0.010, 0.0005), ("test_b", 0.020, 0.001)])
+
+
+def test_pr_comment_script_reports_regression_and_exits_1(tmp_path, monkeypatch):
+    cur = _pytest_bench_doc([("test_a", 0.015, 0.0005), ("test_b", 0.0205, 0.001)])  # +50%
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=cur, base=_PB_BASELINE)
+    assert out["exit"] == 1
+    assert "Benchmark delta vs baseline" in out["stdout"]
+    assert "test_a" in out["stdout"]
+    assert "REGRESSION" in out["stdout"]
+    assert "Benchmark delta vs baseline" in out["summary"]
+    # Posted as a PR comment via gh
+    assert any(c[:3] == ["gh", "pr", "comment"] for c in out["calls"])
+
+
+def test_pr_comment_script_clean_run_exits_0(tmp_path, monkeypatch):
+    cur = _pytest_bench_doc([("test_a", 0.0105, 0.0005), ("test_b", 0.020, 0.001)])  # +5%
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=cur, base=_PB_BASELINE)
+    assert out["exit"] == 0
+    assert "Within 10% threshold" in out["stdout"]
+    assert "REGRESSION" not in out["stdout"]
+
+
+def test_pr_comment_script_missing_baseline_is_visible_not_silent(tmp_path, monkeypatch):
+    cur = _pytest_bench_doc([("test_a", 0.010, 0.0005)])
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=cur, base=None)
+    assert out["exit"] == 0
+    assert "benchmark-baseline" in out["stdout"]
+    assert out["summary"]  # visible in step summary
+    assert any(c[:3] == ["gh", "pr", "comment"] for c in out["calls"])  # note posted
+
+
+def test_pr_comment_script_missing_current_is_visible_not_silent(tmp_path, monkeypatch):
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=None, base=_PB_BASELINE)
+    assert out["exit"] == 0
+    assert "benchmark-results" in out["stdout"]
+    assert out["summary"]
+
+
+def test_pr_comment_script_no_pr_number_skips(tmp_path, monkeypatch):
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=None, base=None, pr="")
+    assert out["exit"] == 0
+    assert out["calls"] == []
+    assert "No PR associated with this run" in out["stdout"]
+
+
+def test_pr_comment_script_accepts_metrics_shape_docs(tmp_path, monkeypatch):
+    base = {"metrics": {"tokens_per_sec": {
+        "value": 100.0, "tolerance_pct": 10.0, "direction": "higher_is_better",
+    }}}
+    cur = {"metrics": {"tokens_per_sec": {"value": 80.0}}}
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=cur, base=base)
+    assert out["exit"] == 1
+    assert "tokens_per_sec" in out["stdout"]
+    assert "REGRESSION" in out["stdout"]
+    # direction was read from the metrics-shape baseline: 80 < 90 floor -> red
+    assert "\U0001f534" in out["stdout"]  # 🔴
+
+
+def test_pr_comment_script_handles_flat_run_py_dict_gracefully(tmp_path, monkeypatch):
+    """A flat BenchmarkResult dict (benchmarks/run.py output) has no metrics
+    table; the script must not crash — just report no comparable metrics."""
+    flat = {"name": "throughput-small", "tokens_per_sec": 169.7, "mode": "cpu"}
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=flat, base=_PB_BASELINE)
+    assert out["exit"] == 0
+    assert "no comparable benchmark metrics" in out["stdout"] or "n/a" in out["stdout"]
+
 

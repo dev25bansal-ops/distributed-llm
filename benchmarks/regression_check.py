@@ -160,23 +160,25 @@ def compare_metric(name: str, baseline_val: float, current_val: float,
                    tolerance_pct: float = 10.0,
                    direction: str = "higher_is_better") -> str | None:
     """Compare a single metric and return a regression message or None."""
+    # %.4g keeps sub-second pytest-benchmark means (e.g. 0.0025 s) legible;
+    # a fixed %.2f printed them as 0.00.
     if direction == "higher_is_better":
         threshold = baseline_val * (1 - tolerance_pct / 100.0)
         if current_val < threshold:
             drop_pct = (baseline_val - current_val) / baseline_val * 100
             return (
-                f"  REGRESSION: {name} = {current_val:.2f} "
-                f"(baseline: {baseline_val:.2f}, dropped {drop_pct:.1f}%, "
-                f"threshold: {threshold:.2f})"
+                f"  REGRESSION: {name} = {current_val:.4g} "
+                f"(baseline: {baseline_val:.4g}, dropped {drop_pct:.1f}%, "
+                f"threshold: {threshold:.4g})"
             )
     else:
         threshold = baseline_val * (1 + tolerance_pct / 100.0)
         if current_val > threshold:
             increase_pct = (current_val - baseline_val) / baseline_val * 100
             return (
-                f"  REGRESSION: {name} = {current_val:.2f} "
-                f"(baseline: {baseline_val:.2f}, increased {increase_pct:.1f}%, "
-                f"threshold: {threshold:.2f})"
+                f"  REGRESSION: {name} = {current_val:.4g} "
+                f"(baseline: {baseline_val:.4g}, increased {increase_pct:.1f}%, "
+                f"threshold: {threshold:.4g})"
             )
     return None
 

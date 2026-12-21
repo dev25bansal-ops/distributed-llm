@@ -1,9 +1,12 @@
 # Benchmark PR Delta Report (§6.6.4)
 #
-# Triggered when the CI benchmark job finishes. Downloads the current
-# benchmark results + the committed baseline, computes the % delta per
-# metric, posts a readable report as a PR comment, and FAILS the run if
-# any metric regresses beyond the allowed threshold (default 10%).
+# Triggered when the "Benchmark Regression" workflow (benchmark-regression.yml)
+# finishes for a PR. Downloads the current pytest-benchmark JSON artifact from
+# that run plus the latest `benchmark-baseline` artifact from a successful
+# default-branch run, computes the per-benchmark % delta via the shared
+# adapter in benchmarks/regression_check.py, posts a readable report as a PR
+# comment, and FAILS the run if any benchmark regresses beyond the allowed
+# threshold (default 10%).
 #
 # This makes performance regressions visible inline on the PR instead of
 # burying them in a job log.
@@ -12,12 +15,13 @@ name: Benchmark PR Delta
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["Benchmark Regression"]
     types: [completed]
 
 permissions:
-  pull-requests: write
+  actions: read
   contents: read
+  pull-requests: write
 
 jobs:
   post-delta:
@@ -26,12 +30,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download benchmark results from the CI run
+      - name: Download benchmark results from the triggering run
+        # benchmark-regression.yml uploads pytest-benchmark JSON
+        # (benchmarks/results.json) as artifact `benchmark-results-<sha>`.
+        # `pattern` avoids guessing whether the suffix is github.sha or
+        # workflow_run.head_sha; its archive root holds results.json.
         uses: actions/download-artifact@v4
         with:
-          name: benchmark-results
+          pattern: benchmark-results-*
           run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
           path: bench-current/
+        continue-on-error: true
+
+      - name: Resolve baseline run (latest successful default-branch push)
+        # No tracked baseline file exists (benchmarks/*.json is gitignored);
+        # the baseline is the `benchmark-baseline` artifact uploaded by
+        # benchmark-regression.yml on default-branch pushes (overwrite: true).
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list \
+            --repo "${{ github.repository }}" \
+            --workflow benchmark-regression.yml \
+            --branch "${{ github.event.repository.default_branch }}" \
+            --event push \
+            --status success \
+            --limit 1 \
+            --json databaseId --jq '.[0].databaseId // ""' || true)
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Download baseline benchmark artifact
+        if: steps.baseline.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: benchmark-baseline
+          run-id: ${{ steps.baseline.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: bench-baseline/
         continue-on-error: true
 
       - name: Compute deltas and post PR comment
@@ -41,41 +78,158 @@ jobs:
           THRESHOLD_PCT: "10"
         run: |
           python - <<'PY'
-          import json, os, subprocess, sys
-          cur_path = "bench-current/benchmarks/results.json"
-          base_path = "benchmarks/baseline.json"
+          import glob
+          import json
+          import os
+          import subprocess
+          import sys
+
+          sys.path.insert(0, os.path.abspath(os.environ.get("GITHUB_WORKSPACE", ".")))
+          from benchmarks.regression_check import (
+              adapt_pytest_benchmark,
+              check_regression,
+              is_pytest_benchmark_doc,
+          )
+
           threshold = float(os.environ.get("THRESHOLD_PCT", "10"))
           pr = os.environ.get("PR_NUMBER", "")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
+
+          def emit(text):
+              """Print + append to the step summary so nothing is silent."""
+              print(text)
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as fh:
+                      fh.write(text + "\n")
+
+          def post_comment(body):
+              if pr:
+                  subprocess.run(["gh", "pr", "comment", pr, "--body", body], check=False)
+
+          def find_results(root):
+              hits = [
+                  p for p in sorted(glob.glob(os.path.join(root, "**", "results.json"), recursive=True))
+                  if os.path.isfile(p)
+              ]
+              return hits[0] if hits else None
+
+          def metric_means(doc):
+              """{name: mean} for pytest-benchmark JSON or the metrics shape.
+
+              Any other document (e.g. a flat benchmarks/run.py BenchmarkResult
+              dict) has no comparable metrics table and yields {}.
+              """
+              if is_pytest_benchmark_doc(doc):
+                  doc = adapt_pytest_benchmark(doc, default_tolerance_pct=threshold)
+              metrics = doc.get("metrics")
+              if not isinstance(metrics, dict):
+                  return {}
+              out = {}
+              for name, spec in metrics.items():
+                  if isinstance(spec, dict):
+                      val = spec.get("value", spec.get("mean"))
+                  else:
+                      val = spec
+                  if isinstance(val, (int, float)):
+                      out[name] = float(val)
+              return out
+
+          def metric_directions(doc):
+              if is_pytest_benchmark_doc(doc):
+                  return {
+                      n: spec["direction"]
+                      for n, spec in adapt_pytest_benchmark(doc)["metrics"].items()
+                  }
+              out = {}
+              for n, spec in doc.get("metrics", {}).items():
+                  if isinstance(spec, dict):
+                      out[n] = spec.get("direction", "higher_is_better")
+              return out
+
           if not pr:
               print("No PR associated with this run; skipping comment.")
               sys.exit(0)
-          if not (os.path.exists(cur_path) and os.path.exists(base_path)):
-              print("Missing current or baseline benchmark data; skipping.")
+
+          cur_path = find_results("bench-current")
+          base_path = find_results("bench-baseline")
+
+          if cur_path is None or base_path is None:
+              notes = ["### Benchmark delta vs baseline", ""]
+              if cur_path is None:
+                  notes.append(
+                      "- No `benchmark-results-*` artifact was found for this run. "
+                      "The Benchmark Regression workflow uploads it with `if: always()`; "
+                      "missing here usually means the run was cancelled or the artifact expired."
+                  )
+              if base_path is None:
+                  notes.append(
+                      "- No `benchmark-baseline` artifact was found: no successful "
+                      "`Benchmark Regression` run on the default branch has uploaded one "
+                      "(or it could not be downloaded). The delta comparison is skipped "
+                      "until then."
+                  )
+              body = "\n".join(notes)
+              emit(body)
+              post_comment(body)
               sys.exit(0)
-          cur = json.load(open(cur_path)).get("metrics", {})
-          base = json.load(open(base_path)).get("metrics", {})
+
+          with open(cur_path, encoding="utf-8") as fh:
+              cur_doc = json.load(fh)
+          with open(base_path, encoding="utf-8") as fh:
+              base_doc = json.load(fh)
+
+          cur = metric_means(cur_doc)
+          base = metric_means(base_doc)
+          directions = metric_directions(base_doc)
+
+          if not cur or not base:
+              notes = ["### Benchmark delta vs baseline", ""]
+              if not cur:
+                  notes.append(
+                      "- Current results contain no comparable benchmark metrics "
+                      "(unexpected artifact shape or an empty pytest-benchmark run); "
+                      "skipping the delta comparison."
+                  )
+              if not base:
+                  notes.append(
+                      "- Baseline contains no comparable benchmark metrics; "
+                      "skipping the delta comparison."
+                  )
+              body = "\n".join(notes)
+              emit(body)
+              post_comment(body)
+              sys.exit(0)
+
           lines = ["### Benchmark delta vs baseline (threshold %.0f%%)" % threshold, ""]
-          worst = 0.0
           for name in sorted(set(cur) | set(base)):
-              cv = (cur.get(name) or {}).get("mean")
-              bv = (base.get(name) or {}).get("mean")
+              cv = cur.get(name)
+              bv = base.get(name)
               if cv is None or bv in (None, 0):
                   lines.append(f"- **{name}**: current={cv}, baseline={bv} (n/a)")
                   continue
               delta = (cv - bv) / abs(bv) * 100.0
-              worst = max(worst, -delta if delta < 0 else 0)
-              mark = "🔴" if delta < -threshold else ("🟢" if delta >= 0 else "🟡")
-              lines.append(f"- {mark} **{name}**: {cv:.2f} vs {bv:.2f} ({delta:+.1f}%)")
+              if directions.get(name, "lower_is_better") == "lower_is_better":
+                  worse = delta > threshold
+                  better = delta < 0
+              else:
+                  worse = delta < -threshold
+                  better = delta > 0
+              mark = "🔴" if worse else ("🟢" if better else "🟡")
+              lines.append(f"- {mark} **{name}**: {cv:.4g} vs {bv:.4g} ({delta:+.1f}%)")
+
+          regressions = check_regression(
+              base_doc, cur_doc, default_tolerance_pct=threshold
+          )
+
           lines.append("")
-          if worst > threshold:
+          if regressions:
               lines.append(f"❌ Regression beyond {threshold:.0f}% on at least one metric.")
+              lines.extend("- " + msg.strip() for msg in regressions)
           else:
               lines.append(f"✅ Within {threshold:.0f}% threshold.")
           body = "\n".join(lines)
-          subprocess.run([
-              "gh", "pr", "comment", pr, "--body", body
-          ], check=False)
-          print(body)
-          if worst > threshold:
+          emit(body)
+          post_comment(body)
+          if regressions:
               sys.exit(1)
           PY
