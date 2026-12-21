@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from distllm.api import server as _server_state
 from distllm.api.auth_deps import require_role
 from distllm.api.errors import error_openapi_entry, error_response_from_request
 
@@ -403,6 +402,14 @@ async def readyz():
 def _get_health_plugin():
     """Resolve HealthPlugin from the plugin system, if loaded."""
     try:
+        # Imported lazily: server.py imports distllm.api.routes at module scope,
+        # so a module-level `from distllm.api import server` here formed a
+        # circular import that only worked when distllm.api was already
+        # initialized (its eager __init__ imported server first). With the
+        # package __init__ now lazy, importing distllm.api.routes directly
+        # must not require server to be mid-import.
+        from distllm.api import server as _server_state
+
         ps = getattr(_server_state, "state", None)
         if ps is None:
             return None

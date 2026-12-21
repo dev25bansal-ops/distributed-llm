@@ -14,10 +14,14 @@ from typing import Any
 
 from loguru import logger
 
+from distllm.core.kv_cache import KVCache
+
 
 # torch is an [self-hosted]-extra dependency; this module is imported by
-# core/coordinator.py on the coordinator startup path. Uses are isinstance
-# checks and cache clearing inside methods, so the import is deferred.
+# core/coordinator.py on the coordinator startup path, so a module-scope torch
+# import made every coordinator import pay torch's ~500 MB import cost. Uses
+# are isinstance checks and cache clearing inside methods, so resolution is
+# deferred to first use via ``_get_torch()``.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -26,12 +30,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
 
-from distllm.core.kv_cache import KVCache
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.cache_manager' has no attribute {name!r}")
 
 # Polynomial rolling hash constants (same as PrefixCache)
 _HASH_BASE = 31337
@@ -361,6 +376,7 @@ class CacheManager:
 
     def _estimate_entry_size(self, kv_data: Any) -> int:
         """Estimate memory footprint of a cache entry."""
+        torch = _get_torch()
         if isinstance(kv_data, torch.Tensor):
             return kv_data.element_size() * kv_data.numel()
         if isinstance(kv_data, dict):
@@ -456,7 +472,6 @@ class CacheManager:
 
         Thread-safe: acquires the cache's internal lock before mutating.
         """
-        import torch
         # Acquire the cache's lock before accessing internals to prevent
         # racing with concurrent update() or get() calls.
         cache_lock = getattr(cache, '_lock', None)
@@ -477,6 +492,7 @@ class CacheManager:
             if cache_lock is not None:
                 cache_lock.release()
         try:
+            torch = _get_torch()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
         except (ImportError, RuntimeError):

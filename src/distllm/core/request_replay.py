@@ -20,10 +20,32 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
 from loguru import logger
+
+
+# torch is an [self-hosted]-extra dependency. This module is imported by
+# core/inference_engine.py (and therefore by core/coordinator.py) on the
+# coordinator startup path, so calling ``optional_import("torch")`` at module
+# scope made every such import pay torch's ~500 MB import cost. torch is used
+# inside DeterministicMode._apply_seed only, so resolution is deferred via
+# ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.request_replay' has no attribute {name!r}")
 
 
 @dataclass
@@ -222,6 +244,7 @@ class DeterministicMode:
 
     def _apply_seed(self) -> None:
         """Set all random seeds for reproducibility."""
+        torch = _get_torch()
         random.seed(self._seed)
         # CPU-side torch sampling (torch.randn, torch.multinomial, ...) draws
         # from the global CPU RNG, so it must be seeded too for reproducible

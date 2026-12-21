@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
-from transformers import AutoConfig
 
 from distllm.security import hf_revision
+
+if TYPE_CHECKING:
+    from transformers import AutoConfig
+
+
+# transformers is an optional ([self-hosted]) dependency. Importing AutoConfig
+# at module scope made every import of this module load all of transformers
+# (and torch) even when only the pure-python helpers were used. Resolution is
+# deferred to first call via `_get_auto_config()`; a torch-free install gets
+# an ImportError at the call site that would have imported transformers.
+def _get_auto_config():
+    """Resolve ``transformers.AutoConfig`` on first use (torch-free import)."""
+    import importlib
+
+    return importlib.import_module("transformers").AutoConfig
 
 __all__ = [
     "partition_model_across_nodes",
@@ -54,7 +68,7 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 def partition_model_across_nodes(model_name: str, num_nodes: int, trust_remote_code: bool | None = None) -> list[tuple[int, int]]:
     """Calculate layer assignments for each node using equal split."""
     trust = _should_trust_remote_code(model_name, trust_remote_code)
-    config = AutoConfig.from_pretrained(
+    config = _get_auto_config().from_pretrained(
         model_name,
         trust_remote_code=trust,
         revision=hf_revision(),
@@ -108,7 +122,7 @@ def partition_model_gpu_aware(
 
         # Get model config for layer memory estimation
         trust = _should_trust_remote_code(model_name, trust_remote_code)
-        config = AutoConfig.from_pretrained(
+        config = _get_auto_config().from_pretrained(
             model_name,
             trust_remote_code=trust,
             revision=hf_revision(),
@@ -211,7 +225,7 @@ def _fallback_equal(
 def get_model_info(model_name: str, trust_remote_code: bool | None = None) -> dict:
     """Get model configuration info."""
     trust = _should_trust_remote_code(model_name, trust_remote_code)
-    config = AutoConfig.from_pretrained(
+    config = _get_auto_config().from_pretrained(
         model_name,
         trust_remote_code=trust,
         revision=hf_revision(),
@@ -271,7 +285,7 @@ def profile_partition_throughput(
         throughput descending.
     """
     trust = _should_trust_remote_code(model_name, trust_remote_code)
-    config = AutoConfig.from_pretrained(
+    config = _get_auto_config().from_pretrained(
         model_name,
         trust_remote_code=trust,
         revision=hf_revision(),
@@ -364,7 +378,7 @@ def find_optimal_partition(
 
     best_start, best_end = profiles[0][0], profiles[0][1]
     # Use proportional allocation: faster layer counts get more layers
-    total_layers = AutoConfig.from_pretrained(
+    total_layers = _get_auto_config().from_pretrained(
         model_name,
         trust_remote_code=_should_trust_remote_code(model_name, trust_remote_code),
         revision=hf_revision(),

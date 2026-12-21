@@ -18,10 +18,53 @@ through :func:`prefix_len` and :func:`accept_token`, so a fix lands once.
 
 from __future__ import annotations
 
-from distllm._optional_deps import optional_import
+from typing import TYPE_CHECKING
 
-torch = optional_import("torch")
-F = optional_import("torch.nn.functional")
+if TYPE_CHECKING:
+    import torch
+
+
+# torch / torch.nn.functional are [self-hosted]-extra dependencies. This module
+# is imported by core/inference_engine.py (and therefore by
+# core/coordinator.py) on the coordinator startup path, so calling
+# ``optional_import("torch")`` at module scope made every such import pay
+# torch's ~500 MB import cost. Both are used inside functions only (annotations
+# are deferred by the future import above), so resolution is deferred via the
+# helpers below.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def _get_functional():
+    """Resolve torch.nn.functional on first use."""
+    cached = globals().get("F")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _f = optional_import("torch.nn.functional")
+    if type(_f).__name__ != "MissingOptionalDependency":
+        globals()["F"] = _f
+    return _f
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    if name == "F":
+        return _get_functional()
+    raise AttributeError(f"module 'distllm.core.spec_verify' has no attribute {name!r}")
+
+
 def prefix_len(prefix: torch.Tensor) -> int:
     """Causal-LM draft index for a ``prefix`` tensor of shape ``(1, L)``.
 
@@ -69,7 +112,9 @@ def accept_token(
     if temperature == 0:
         return int(target_logits[:, pos, :].argmax(dim=-1).item()) == int(token_id)
 
-    target_probs = F.softmax(target_logits[:, pos, :] / temperature, dim=-1)
+    torch = _get_torch()
+    functional = _get_functional()
+    target_probs = functional.softmax(target_logits[:, pos, :] / temperature, dim=-1)
     p = float(target_probs[0, int(token_id)].item())
 
     if draft_prob is not None:
@@ -122,6 +167,8 @@ def accept_tokens_batched(
         Number of leading draft tokens accepted: the first rejection (or
         logits-row exhaustion — C-02 semantics) terminates the count.
     """
+    torch = _get_torch()
+    functional = _get_functional()
     n = draft_tokens.shape[1]
     rows = torch.arange(first_pos, first_pos + n, device=target_logits.device)
     usable = int(min(n, max(0, target_logits.shape[1] - first_pos)))
@@ -136,7 +183,7 @@ def accept_tokens_batched(
         argmaxes = logits_rows.argmax(dim=-1)
         matches = argmaxes == ids
     else:
-        probs = F.softmax(logits_rows / temperature, dim=-1)
+        probs = functional.softmax(logits_rows / temperature, dim=-1)
         p = probs.gather(1, ids.unsqueeze(1)).squeeze(1)
 
         if draft_probs is not None:
@@ -183,7 +230,7 @@ def eos_cutoff(tokens: list[int] | torch.Tensor, eos_token_id: int | None) -> in
     """
     if eos_token_id is None:
         return len(tokens)
-    if isinstance(tokens, torch.Tensor):
+    if isinstance(tokens, _get_torch().Tensor):
         flat = tokens.reshape(-1).tolist()
     else:
         flat = list(tokens)
@@ -303,6 +350,7 @@ def verify_draft_acceptance(
     # Sampled mode: proper rejection sampling min(1, p/q) per position.
     if target_probs is None:
         raise ValueError("target_probs is required when draft_probs is given")
+    torch = _get_torch()
     for j in range(n):
         if j >= len(target_ids):
             # Draft ran past the target span -> rejected.

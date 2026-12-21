@@ -7,11 +7,25 @@ concrete implementations, enabling testability and flexibility.
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from distllm._optional_deps import optional_import
+if TYPE_CHECKING:
+    import torch
 
-torch = optional_import("torch")
+
+# torch is an optional dependency ([self-hosted] extra). Importing it at
+# module scope made every import of this protocol module pay torch's
+# ~500 MB import tax even though torch appears only in deferred annotations
+# (``from __future__ import annotations``). Resolution is deferred via the
+# module ``__getattr__`` hook below.
+def __getattr__(name: str):
+    if name == "torch":
+        from distllm._optional_deps import optional_import
+
+        return optional_import("torch")
+    raise AttributeError(f"module 'distllm.core.protocols' has no attribute {name!r}")
+
+
 @runtime_checkable
 class INodeClient(Protocol):
     """Interface for a gRPC client connecting to a worker node."""

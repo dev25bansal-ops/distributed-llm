@@ -9,6 +9,7 @@ When a node dies mid-generation:
 """
 
 from __future__ import annotations
+
 import asyncio
 import enum
 import json
@@ -22,22 +23,45 @@ from typing import Any
 
 from loguru import logger
 
-# Optional dependency detection for torch
-_TORCH_AVAILABLE: bool
-try:
-    import torch
-    _TORCH_AVAILABLE = True
-except ImportError:
-    _TORCH_AVAILABLE = False
+
+# torch is an [self-hosted]-extra dependency. This module is imported by
+# core/coordinator.py on the coordinator startup path, so a module-scope
+# ``import torch`` made every coordinator import pay torch's ~500 MB import
+# cost. ``_TORCH_AVAILABLE`` and ``_require_torch()`` stay available as
+# lazily-resolved attributes; torch is resolved on first use via
+# ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:
+        return None
+    globals()["torch"] = _t
+    globals()["_TORCH_AVAILABLE"] = True
+    return _t
 
 
 def _require_torch() -> None:
     """Raise a helpful ImportError if torch is not installed."""
-    if not _TORCH_AVAILABLE:
+    if _get_torch() is None:
         raise ImportError(
             "torch is required for checkpoint recovery; "
             "install with pip install distributed-llm[self-hosted]"
         )
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        mod = _get_torch()
+        if mod is None:
+            raise AttributeError("module 'distllm.dist.recovery' has no attribute 'torch'")
+        return mod
+    if name == "_TORCH_AVAILABLE":
+        return _get_torch() is not None
+    raise AttributeError(f"module 'distllm.dist.recovery' has no attribute {name!r}")
 
 
 @dataclass
@@ -66,6 +90,14 @@ class SequenceCheckpoint:
 
 def _tensor_size_bytes(obj: Any) -> int:
     """Recursively accumulate total byte size of all tensors in *obj*."""
+    torch = _get_torch()
+    if torch is None:
+        # torch is not installed: no torch tensors can exist in *obj*.
+        if isinstance(obj, dict):
+            return sum(_tensor_size_bytes(v) for v in obj.values())
+        if isinstance(obj, (list, tuple)):
+            return sum(_tensor_size_bytes(item) for item in obj)
+        return 0
 
     if isinstance(obj, (torch.Tensor, torch.nn.Parameter)):
         return obj.numel() * obj.element_size()
@@ -810,7 +842,8 @@ class NodeRecoveryManager:
             # Save KV cache tensors to companion file
             if include_kv_cache and kv_caches:
                 kv_path = path + ".kv.pt"
-                torch.save(kv_caches, kv_path)
+                _require_torch()
+                _get_torch().save(kv_caches, kv_path)
                 logger.info(f"KV cache saved to {kv_path} ({len(kv_caches)} entries)")
 
             logger.info(f"Checkpoints saved to {path} ({len(data['checkpoints'])} entries)")
@@ -845,7 +878,8 @@ class NodeRecoveryManager:
             kv_caches: dict[str, Any] = {}
             if os.path.exists(kv_path):
                 try:
-                    kv_caches = torch.load(kv_path, map_location="cpu", weights_only=True)
+                    _require_torch()
+                    kv_caches = _get_torch().load(kv_path, map_location="cpu", weights_only=True)
                     logger.info(f"KV cache loaded from {kv_path} ({len(kv_caches)} entries)")
                 except Exception as e:
                     logger.warning(f"Failed to load KV cache from {kv_path}: {e}")
