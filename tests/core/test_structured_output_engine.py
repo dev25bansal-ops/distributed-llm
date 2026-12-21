@@ -23,6 +23,7 @@ from distllm.core.structured_output import (
     StructuredOutputEngine,
     StructuredStreamHandler,
 )
+from distllm.utils.gbnf_grammar import GBNFGrammar
 
 pytestmark = pytest.mark.skipif(
     True,
@@ -39,7 +40,7 @@ class TestGBNFGrammar:
         reason="GBNFGrammar removed from structured_output package",
     )
     def test_empty_grammar(self):
-        pass
+        g = GBNFGrammar()
         assert str(g) == ""
 
     def test_add_rule(self):

@@ -14,6 +14,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from distllm.core.coordinator import Coordinator, CoordinatorConfig
+
 
 # ---------------------------------------------------------------------------
 # Helpers

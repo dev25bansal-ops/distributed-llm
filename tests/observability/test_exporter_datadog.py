@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from collections import deque
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest

@@ -17,6 +17,7 @@ from distllm.api.prompt_injection import (
     InjectionAction,
     InjectionResult,
     MLInjectionClassifier,
+    PromptInjectionMiddleware,
     PromptSanitizer,
     prompt_fingerprint,
 )
