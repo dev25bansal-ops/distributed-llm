@@ -57,4 +57,4 @@ aliases:
 | API | `python -m pytest tests/api -v` |
 | Security | `python -m pytest tests/security tests/security_pkg -v` |
 | CLI/config | `python -m pytest tests/cli tests/config -v` |
-| Full + quality gates | `make test` / `make cov` / `make check` (bandit, coverage, flaky, mutation gates) |
+| Full + quality gates | `make test` / `make test-cov` / `make security`; CI ratchets: `python scripts/ci/bandit_ratchet.py` (quality-gates.yml), `coverage_ratchet.py` (ci.yml, quality-gates.yml, release.yml), `ruff_ratchet.py` (ci.yml, release.yml); `mutation_floor.py` runs via `tests/mutation/test_mutation_floor.py` (quality-gates.yml chunk); the flaky gate (`scripts/ci/run_flaky_check.sh` + `flaky_test_ratchet.py`) is manual-only — not wired into CI |

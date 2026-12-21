@@ -51,7 +51,7 @@ aliases:
 
 ## Operators' tooling
 - **`benchmarks/`** (`run.py` 887, `cluster_benchmark.py`, `scaling_tests.py`, `competitive_benchmark.py`, `run_competitive.py`, `compare.py` vs vLLM/SGLang, `cost_routing_benchmark.py`, `ray_vs_grpc.py`, `regression_check.py`, `run_cpu_benchmarks.py` + `regression_config.json`/`baseline.json` + saved `results/*.json` + `HARDWARE_GUIDE.md`).
-- **`scripts/`** — `install.sh`, Windows `.bat` launchers, `security_audit.py`/`security_scan.sh`, `bench_sla.py` (M13), `sla_tiers.py` (E11), plus `scripts/ci/` ratchet gates: `bandit_ratchet.py`, `coverage_ratchet.py`, `flaky_test_collector.py`/`flaky_test_ratchet.py`, `mutation_floor.py`, `run_correctness_cert.py`, `check_secrets_baseline.py` — each with a committed baseline JSON.
+- **`scripts/`** — `install.sh` (root `install.sh` is a shim), Windows `.bat` launchers, `security_audit.py`/`security_scan.sh`, `bench_sla.py` (M13), `sla_tiers.py` (E11), plus `scripts/ci/` ratchet gates: `bandit_ratchet.py` (`bandit-baseline.json`), `coverage_ratchet.py` (`coverage-ratchet.json`), `ruff_ratchet.py` (`ruff-baseline.json`), `mutation_floor.py` (per-run floor, no baseline file), `run_correctness_cert.py` (`correctness-cert.json`), `check_secrets_baseline.py` (reads `.secrets.baseline`), and the flaky tooling `flaky_test_collector.py`/`flaky_test_ratchet.py`/`run_flaky_check.sh` — manual-only, not wired into CI, and with **no committed baseline JSON** (no `flaky_baseline.json` exists).
 
 ## Notes / dead code
 - `deploy/operator/controller.py` is a **stub** (no k8s API calls — `_list_crs` returns empty unless `DISTLLM_CR_SAMPLE` set).
