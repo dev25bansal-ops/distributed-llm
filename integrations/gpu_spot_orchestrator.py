@@ -427,6 +427,9 @@ class _RunPodProvider:
             "Content-Type": "application/json",
         }
         self._use_sdk = _HAS_RUNPOD and bool(self._api_key)
+        # Set when the last list_instances() call failed; GPUSpotMarket.list_all
+        # uses it to tell "provider unreachable" apart from "empty market".
+        self._last_error: str | None = None
 
     # -- listing -------------------------------------------------------
 
@@ -436,6 +439,7 @@ class _RunPodProvider:
         gpu_type: str | None = None,
     ) -> list[GPUInstance]:
         """Query the RunPod marketplace for available GPU instances."""
+        self._last_error = None
         if self._use_sdk:
             return self._list_via_sdk(region, gpu_type)
         return self._list_via_http(region, gpu_type)
@@ -447,6 +451,7 @@ class _RunPodProvider:
             prices = runpod.get_gpu_prices()  # dict[str, dict]
         except Exception as exc:
             logger.warning("RunPod SDK get_gpu_prices failed: {}", exc)
+            self._last_error = str(exc)
             return []
 
         results: list[GPUInstance] = []
@@ -480,6 +485,7 @@ class _RunPodProvider:
             )
         except Exception as exc:
             logger.warning("RunPod HTTP list_instances failed: {}", exc)
+            self._last_error = str(exc)
             return []
 
         # Expected response: {"gpuPrices": {"gpuType": {...}, ...}}
@@ -651,6 +657,9 @@ class _VastProvider:
         self._headers: dict[str, str] = {
             "Accept": "application/json",
         }
+        # Set when the last list_instances() call failed; GPUSpotMarket.list_all
+        # uses it to tell "provider unreachable" apart from "empty market".
+        self._last_error: str | None = None
 
     # -- listing -------------------------------------------------------
 
@@ -660,10 +669,12 @@ class _VastProvider:
         gpu_type: str | None = None,
     ) -> list[GPUInstance]:
         """Query Vast.ai marketplace for available GPU offers."""
+        self._last_error = None
         try:
             data = _http_get(f"{self._BASE}/bulk_info/", params={"api_key": self._api_key})
         except Exception as exc:
             logger.warning("Vast.ai list_instances failed: {}", exc)
+            self._last_error = str(exc)
             return []
 
         offers = data if isinstance(data, list) else data.get("offers", []) if isinstance(data, dict) else []
@@ -808,6 +819,9 @@ class _SaladProvider:
             "Content-Type": "application/json",
         }
         self._use_sdk = _HAS_SALAD and bool(self._api_key)
+        # Set when the last list_instances() call failed; GPUSpotMarket.list_all
+        # uses it to tell "provider unreachable" apart from "empty market".
+        self._last_error: str | None = None
 
     # -- listing -------------------------------------------------------
 
@@ -816,9 +830,14 @@ class _SaladProvider:
         region: str | None = None,
         gpu_type: str | None = None,
     ) -> list[GPUInstance]:
-        """Query Salad marketplace for available GPU containers."""
-        # Salad does not expose a public marketplace browse endpoint;
-        # list the user's own containers and known GPU node types.
+        """Query Salad marketplace for available GPU containers.
+
+        Salad does not expose a public marketplace browse endpoint, so this
+        lists the user's own containers.  When the API call fails the error
+        is returned as an empty list and recorded in ``_last_error`` -- it is
+        never replaced with made-up listings.
+        """
+        self._last_error = None
         try:
             data = _http_get(
                 f"{self._BASE}/organizations/{self._org}/projects/{self._project}/containers",
@@ -826,7 +845,8 @@ class _SaladProvider:
             )
         except Exception as exc:
             logger.warning("Salad list_instances failed: {}", exc)
-            return self._list_fallback(region, gpu_type)
+            self._last_error = str(exc)
+            return []
 
         containers = data if isinstance(data, list) else data.get("items", []) if isinstance(data, dict) else []
 
@@ -854,40 +874,6 @@ class _SaladProvider:
                     spot=True,
                     on_demand_price=float(container.get("onDemandPrice", 0)),
                     availability_score=0.90,
-                )
-            )
-        return results
-
-    def _list_fallback(
-        self,
-        region: str | None = None,
-        gpu_type: str | None = None,
-    ) -> list[GPUInstance]:
-        """Return known Salad GPU node types when the API is unavailable."""
-        known_gpus: list[dict[str, Any]] = [
-            {"gpu_type": "NVIDIA RTX 4090", "gpu_count": 1, "vram": 24.0, "price": 0.45},
-            {"gpu_type": "NVIDIA RTX 4080", "gpu_count": 1, "vram": 16.0, "price": 0.30},
-            {"gpu_type": "NVIDIA RTX 4070", "gpu_count": 1, "vram": 12.0, "price": 0.22},
-            {"gpu_type": "NVIDIA RTX 3090", "gpu_count": 1, "vram": 24.0, "price": 0.35},
-            {"gpu_type": "NVIDIA A100 80GB", "gpu_count": 1, "vram": 80.0, "price": 2.00},
-            {"gpu_type": "NVIDIA A10G", "gpu_count": 1, "vram": 24.0, "price": 0.70},
-        ]
-        results: list[GPUInstance] = []
-        for entry in known_gpus:
-            if gpu_type and gpu_type.lower() not in entry["gpu_type"].lower():
-                continue
-            results.append(
-                GPUInstance(
-                    provider=Provider.SALAD.value,
-                    instance_id=f"salad-mkp-{entry['gpu_type'].replace(' ', '-')}",
-                    gpu_type=str(entry["gpu_type"]),
-                    gpu_count=int(entry["gpu_count"]),
-                    vram_gb=float(entry["vram"]),
-                    price_per_hour=float(entry["price"]),
-                    region=region or "global",
-                    status=InstanceStatus.AVAILABLE,
-                    spot=True,
-                    on_demand_price=float(entry["price"]) * 1.4,
                 )
             )
         return results
@@ -1132,12 +1118,30 @@ class GPUSpotMarket:
         """
         targets = providers or list(_PROVIDER_MAP)
         result: dict[str, list[GPUInstance]] = {}
+        errors: dict[str, str] = {}
         for prov in targets:
             try:
-                result[prov] = self.list_instances(provider=prov, region=region, gpu_type=gpu_type)
+                instances = self.list_instances(provider=prov, region=region, gpu_type=gpu_type)
+                result[prov] = instances
+                # Providers record list failures instead of raising; treat a
+                # recorded error as a failed query so callers never mistake an
+                # unreachable marketplace for an empty one.
+                err = getattr(self._providers.get(prov.lower()), "_last_error", None)
+                if err:
+                    errors[prov] = err
             except Exception as exc:
                 logger.warning("Failed to list instances from {}: {}", prov, exc)
                 result[prov] = []
+                errors[prov] = str(exc)
+
+        if errors and len(errors) == len(targets):
+            details = "; ".join(f"{prov}: {err}" for prov, err in errors.items())
+            raise RuntimeError(f"All marketplace providers failed to list instances ({details})")
+        if errors:
+            logger.warning(
+                "Marketplace query incomplete -- failed provider(s): {}",
+                ", ".join(sorted(errors)),
+            )
         return result
 
     def bid(self, provider: str, config: dict[str, Any]) -> BidResult:
