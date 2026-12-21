@@ -45,10 +45,10 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 
     # Match model family against allowlist to prevent false positives
     # (e.g., "my-qwen-exploit" has family "my" which won't match "qwen")
-    for trusted in TRUSTED_MODELS_ALLOWLIST:
-        if model_lower == trusted or family == trusted:
-            return True
-    return False
+    return any(
+        model_lower == trusted or family == trusted
+        for trusted in TRUSTED_MODELS_ALLOWLIST
+    )
 
 
 def partition_model_across_nodes(model_name: str, num_nodes: int, trust_remote_code: bool | None = None) -> list[tuple[int, int]]:
@@ -125,9 +125,9 @@ def partition_model_gpu_aware(
         )
 
         # Estimate per-transformer-layer memory (average of all layers)
-        transformer_layers = [l for l in layer_estimates if l.layer_type == "transformer"]
+        transformer_layers = [layer for layer in layer_estimates if layer.layer_type == "transformer"]
         if transformer_layers:
-            per_layer_weight = sum(l.weight_memory_bytes for l in transformer_layers) // len(transformer_layers)
+            per_layer_weight = sum(layer.weight_memory_bytes for layer in transformer_layers) // len(transformer_layers)
         else:
             per_layer_weight = 1024 * 1024 * 100  # 100MB fallback
 
@@ -362,7 +362,14 @@ def find_optimal_partition(
     if not profiles:
         return partition_model_across_nodes(model_name, num_nodes, trust_remote_code)
 
-    best_start, best_end = profiles[0][0], profiles[0][1]
+    # F-106 (open, pre-existing): the profiled throughputs below are keyed by
+    # an equal-split offset but looked up by the running layer cursor, and
+    # the 1.0 default weight dwarfs real throughputs (~1e-12) -- so the
+    # returned partition ignores the profiled optimum and can contain
+    # inverted ranges (start > end) when total_layers % num_nodes != 0.
+    # Documented by tests/models/test_models_lint_cleanup.py (strict xfail);
+    # not fixed in this lint pass. (A dead `best_start, best_end` assignment
+    # previously sat here.)
     # Use proportional allocation: faster layer counts get more layers
     total_layers = AutoConfig.from_pretrained(
         model_name,
