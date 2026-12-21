@@ -266,3 +266,94 @@ class TestProto:
 
     def test_proto_moe(self):
         _check(PROTO, "MoEForwardRequest", "MoEForwardResponse")
+
+
+# ===========================================================================
+# Dockerfile: setuptools re-pin after the last torch-resolving pip step
+# ===========================================================================
+
+DOCKERFILES = [DOCKERFILE, DOCKER_12_1, DOCKER_12_6]
+
+
+def _dockerfile_instructions(path):
+    """Yield (line_no, logical_line) with backslash continuations folded."""
+    raw = path.read_text(encoding="utf-8").splitlines()
+    out = []
+    buf = ""
+    start = None
+    for i, line in enumerate(raw, start=1):
+        s = line.strip()
+        if not buf:
+            start = i
+        if s.endswith("\\"):
+            buf += s[:-1] + " "
+            continue
+        buf += s
+        out.append((start, buf))
+        buf = ""
+    if buf:
+        out.append((start, buf))
+    return out
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.name)
+def test_setuptools_repin_follows_torch_and_transformers_installs(path):
+    """After every pip step that resolves torch's `setuptools<82` cap, the
+    Dockerfile must force setuptools back to the pyproject floor (>=84.1.0).
+
+    torch declares `setuptools<82`, and the transformers/accelerate install
+    depends on torch (re-resolving torch's metadata), so both steps downgrade
+    /install's setuptools to 78.x/81.x. The re-pin must use --no-deps (else
+    pip re-resolves the <82 cap) and --upgrade (so the old dist-info is
+    replaced, not shadowed).
+    """
+    instructions = _dockerfile_instructions(path)
+    torch_idx = None
+    transforms_idx = None
+    repin_idx = None
+    for idx, (_lineno, text) in enumerate(instructions):
+        if text.startswith("RUN pip install") and "torch " in text and "--index-url" in text:
+            torch_idx = idx
+        if text.startswith("RUN pip install") and "transformers>=4.48.0" in text:
+            transforms_idx = idx
+        if (
+            text.startswith("RUN pip install")
+            and "setuptools>=84.1.0" in text
+            and "--no-deps" in text
+            and "--upgrade" in text
+            and "--ignore-installed" not in text
+        ):
+            repin_idx = idx
+
+    assert torch_idx is not None, f"{path.name}: torch install line not found"
+    assert transforms_idx is not None, f"{path.name}: transformers install line not found"
+    assert repin_idx is not None, (
+        f"{path.name}: missing `RUN pip install --no-cache-dir --no-deps --upgrade "
+        '"setuptools>=84.1.0"` re-pin'
+    )
+    assert repin_idx > torch_idx, f"{path.name}: setuptools re-pin must follow the torch install"
+    assert repin_idx > transforms_idx, (
+        f"{path.name}: setuptools re-pin must follow the transformers/accelerate install "
+        "(that install re-resolves torch's setuptools<82 cap and would downgrade it again)"
+    )
+    # Nothing later may run a resolving pip install over the venv: the only
+    # remaining install is `pip install . --no-deps` (build isolation, no
+    # runtime resolution). Find any later `RUN pip install` without --no-deps.
+    for lineno, text in instructions[repin_idx + 1:]:
+        if text.startswith("RUN pip install") and "--no-deps" not in text:
+            raise AssertionError(
+                f"{path.name}:{lineno}: pip install without --no-deps after the "
+                f"setuptools re-pin would re-resolve torch's <82 cap and downgrade it: {text[:100]}"
+            )
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.name)
+def test_setuptools_repin_rejects_ignore_installed(path):
+    """--ignore-installed in a venv leaves the old 78.1.0 dist-info behind
+    (pip reports 78.1.0 while 84.x sits beside it), so the re-pin must not use it."""
+    for _lineno, text in _dockerfile_instructions(path):
+        if "setuptools>=84.1.0" in text and text.startswith("RUN pip install") and "--no-deps" in text:
+            assert "--ignore-installed" not in text, (
+                f"{path.name}: setuptools re-pin uses --ignore-installed, which leaves "
+                "the downgraded dist-info behind in the venv"
+            )
