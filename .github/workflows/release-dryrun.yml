@@ -1,0 +1,108 @@
+# Release Dry-Run — mirror of release.yml build-test; keep in sync.
+#
+# NEW-6: the release gate (build-test in release.yml) only ran on tags,
+# so gate regressions surfaced on release day instead of merge day.
+# This workflow runs the SAME build-test steps on every push to master
+# (and on manual workflow_dispatch) so a broken gate is caught merge-day.
+#
+# Drift is the enemy: the build-test job below is a verbatim copy of
+# release.yml's build-test job (same commands, same order). If you edit
+# build-test in release.yml, apply the identical edit here — or, better,
+# extract both to a reusable workflow / composite action in a follow-up
+# (editing release.yml is out of scope for the change that adds this file).
+# A future ci assertion comparing the two test-step lists is sketched in
+# the NEW-6 report; until it lands, re-check with this parsed-YAML compare
+# (prints True and exits 0 when in sync; avoids sed line-range off-by-ones):
+#   python -c "import yaml,sys; a=yaml.safe_load(open('.github/workflows/release.yml'))['jobs']['build-test']; b=yaml.safe_load(open('.github/workflows/release-dryrun.yml'))['jobs']['build-test']; print('build-test in sync:', a==b); sys.exit(0 if a==b else 1)"
+#
+# No publish jobs: this workflow only runs build-test. Permissions are
+# read-only (release.yml needs contents/packages: write for publishing).
+
+name: Release Dry-Run
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev,testing,cli,observability]"
+      # Whole-tree pytest collection imports tests/sdk/test_stream_parity_f036.py,
+      # which needs distllm_sdk from the separate sdk/ package.
+      - run: pip install -e sdk/
+      # node_pb2*.py are gitignored build products; without generating them
+      # every dist-importing test dies at collection (64 errors in run
+      # 48522760092). CI runs this action in every test job.
+      - uses: ./.github/actions/generate-protobuf
+      # Same ratchet as CI (scripts/ci/ruff_ratchet.py): the tree carries a
+      # known lint backlog that cannot be fixed in one change, so fail only
+      # on new violations. A bare `ruff check src/` here blocked every
+      # publish job forever even though CI was green.
+      - name: Ruff no-new-violation ratchet
+        run: python scripts/ci/ruff_ratchet.py
+      # Non-blocking, mirroring CI: current black reformats 424 files for
+      # zero functional change, and mypy is report-only in CI too.
+      - name: Black (report only)
+        run: black --check src/ || true
+      - name: Mypy (report only)
+        run: mypy src/ || true
+      # Mirrors ci.yml's test job: chunked per top-level test directory
+      # (a single whole-tree process is OOM-killed on the 7 GB runner),
+      # exit 5 ("no tests collected") is not a failure, and there is NO
+      # --cov-fail-under floor — measured whole-tree coverage is 43.4%,
+      # the 80% floor was unreachable, and the real gate is the coverage
+      # ratchet below (scripts/ci/coverage_ratchet.py).
+      - name: Run tests (chunked per directory)
+        shell: bash
+        run: |
+          set +e
+          failed=0
+          chunk_n=0
+          run_chunk() {
+            # Each chunk writes its OWN coverage data file (no --cov-append):
+            # appending forced every chunk to load+copy the accumulated
+            # dataset at save time, and by chunk ~93 coverage.py raised
+            # MemoryError in flush_data with all tests passing (release run
+            # 48554623559). Files are merged once by `coverage combine`.
+            chunk_n=$((chunk_n + 1))
+            COVERAGE_FILE=".coverage.chunk$chunk_n" pytest "$@" -q -p no:cacheprovider \
+              -m "not e2e and not slow and not chaos and not benchmark" \
+              --cov=distllm --cov-report= \
+              --continue-on-collection-errors
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
+              failed=1
+            fi
+            return 0
+          }
+          for g in $(ls -d tests/*/ | sort); do
+            [ -d "$g" ] || continue
+            echo "=== $g ==="
+            if [ "$g" = "tests/regression_high/" ]; then
+              # 70 files / ~520 tests in one coverage-traced process OOM-kills
+              # the 7 GB runner (release run 48528625328, CI leg alike). Split
+              # it so no single process holds the whole directory.
+              for f in tests/regression_high/test_*.py; do
+                run_chunk "$f"
+              done
+            else
+              run_chunk "$g"
+            fi
+          done
+          run_chunk tests/*.py
+          coverage combine || true
+          coverage xml || true
+          exit $failed
+      - name: Coverage ratchet gate
+        run: python scripts/ci/coverage_ratchet.py --coverage-xml coverage.xml --emit-delta
