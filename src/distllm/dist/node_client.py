@@ -403,10 +403,22 @@ def _verify_weight_payload(payload: bytes,
 
     Returns the payload on success, or ``None`` (after logging).
     """
+    # Hostile wire types (None/int/metadata=None) are rejected like any other
+    # invalid transfer rather than raising and aborting the caller.
+    if not isinstance(payload, (bytes, bytearray)):
+        logger.error(f"{context_desc}: weight payload is not bytes — rejecting transfer")
+        return None
+    if not isinstance(metadata_keys, dict):
+        logger.error(f"{context_desc}: weight metadata is not a mapping — rejecting transfer")
+        return None
+    payload = bytes(payload)
     context = f"{context_desc} ({len(payload)} bytes)"
 
     legacy_checksum = metadata_keys.get(LEGACY_CHECKSUM_METADATA_KEY)
     if legacy_checksum:
+        if not isinstance(legacy_checksum, str) or not legacy_checksum.isascii():
+            logger.error(f"{context}: malformed checksum metadata — rejecting corrupted transfer")
+            return None
         actual_checksum = hashlib.sha256(payload).hexdigest()
         if actual_checksum != legacy_checksum:
             logger.error(
@@ -424,6 +436,14 @@ def _verify_weight_payload(payload: bytes,
                 f"{context}: peer sent no {WEIGHTS_HMAC_METADATA_KEY} tag — "
                 "weight transfer rejected (fail-closed). Upgrade the serving "
                 "node to a DistLLM version that signs weight payloads."
+            )
+            return None
+        # hmac.compare_digest raises TypeError on non-str and non-ASCII str
+        # arguments — reject those tags cleanly instead of raising.
+        if not isinstance(expected_hmac, str) or not expected_hmac.isascii():
+            logger.error(
+                f"{context}: malformed {WEIGHTS_HMAC_METADATA_KEY} tag — "
+                "rejecting transfer"
             )
             return None
         computed = compute_weights_hmac(

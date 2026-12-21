@@ -682,7 +682,13 @@ class _StunProtocol:
         Returns:
             ``True`` if MESSAGE-INTEGRITY is present and valid.
         """
-        parsed = _StunProtocol.parse_message(request)
+        # Hostile input is simply "not authentic", never a verifier crash.
+        if not isinstance(request, (bytes, bytearray)) or not isinstance(key, (bytes, bytearray)):
+            return False
+        try:
+            parsed = _StunProtocol.parse_message(request)
+        except (ICEError, struct.error, IndexError, ValueError):
+            return False
         attrs = parsed["attributes"]
         if ATTR_MESSAGE_INTEGRITY not in attrs:
             return False
@@ -692,18 +698,36 @@ class _StunProtocol:
         msg_len = len(request)
         pos = 20
         mi_pos = -1
+        after_mi = 0
         while pos < msg_len:
             if pos + 4 > msg_len:
                 break
             a_type, a_len = struct.unpack_from(">HH", request, pos)
             if a_type == ATTR_MESSAGE_INTEGRITY:
                 mi_pos = pos
+                after_mi = pos + 4 + a_len + ((4 - (a_len % 4)) % 4)
                 break
             pos += 4 + a_len
             pos += (4 - (a_len % 4)) % 4
 
         if mi_pos < 0:
             return False
+
+        # RFC 5389 §15.4: MESSAGE-INTEGRITY must be the last attribute except
+        # for FINGERPRINT.  The HMAC only covers bytes up to MI, yet
+        # parse_message() and the TURN handlers consume every attribute in the
+        # message.  Without this check an attacker could append attributes
+        # after a valid MI (e.g. a duplicate USERNAME, XOR-PEER-ADDRESS, DATA)
+        # which pass authentication while being acted upon by the server.
+        tail = bytes(request[after_mi:])
+        if tail:
+            if len(tail) < 4:
+                return False
+            tail_type, tail_len = struct.unpack_from(">HH", tail, 0)
+            if tail_type != ATTR_FINGERPRINT or tail_len != 4:
+                return False
+            if len(tail) != 8:
+                return False
 
         # Message up to MI attribute (header lengths already correct)
         msg_up_to_mi = request[:mi_pos]
@@ -712,7 +736,10 @@ class _StunProtocol:
         msg_up_to_mi = msg_up_to_mi[:2] + struct.pack(">H", body_len) + msg_up_to_mi[4:]
 
         expected_mi = _StunProtocol._compute_integrity(msg_up_to_mi, key)
-        return hmac.compare_digest(attrs[ATTR_MESSAGE_INTEGRITY], expected_mi)
+        try:
+            return hmac.compare_digest(attrs[ATTR_MESSAGE_INTEGRITY], expected_mi)
+        except TypeError:
+            return False
 
 
 # ── Candidate utility functions ──────────────────────────────────────────────
@@ -2380,6 +2407,10 @@ class TURNServer:
 
     def _verify_auth(self, username: str, realm: str, nonce: str, data: bytes) -> bool:
         """Verify MESSAGE-INTEGRITY on a request."""
+        # Hostile / malformed credential types fail closed instead of raising
+        # (unhashable username/nonce would TypeError in the membership tests).
+        if not isinstance(username, str) or not isinstance(realm, str) or not isinstance(nonce, str):
+            return False
         if username not in self._users:
             return False
         if realm != self._realm:

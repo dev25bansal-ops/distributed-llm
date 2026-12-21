@@ -59,6 +59,9 @@ class TestExchangeGossip:
         proto = MagicMock()
         proto.advertise.return_value = {"node_id": "local", "entries": 5}
         proto.verify_message.return_value = True
+        # Shared key absent: the route returns the advertisement unsigned.
+        # (A bare MagicMock attr is truthy and would trigger response signing.)
+        proto.has_shared_hmac_key = False
         coord._gossip_protocol = proto
 
         resp = client.post("/api/v1/gossip/exchange", json={"node_id": "peer-1", "_hmac": "validhmac"})
