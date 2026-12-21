@@ -10,9 +10,12 @@
 # build-test in release.yml, apply the identical edit here — or, better,
 # extract both to a reusable workflow / composite action in a follow-up
 # (editing release.yml is out of scope for the change that adds this file).
-# A future ci assertion comparing the two test-step lists is sketched in
-# the NEW-6 report; until it lands, re-check with this parsed-YAML compare
-# (prints True and exits 0 when in sync; avoids sed line-range off-by-ones):
+# Drift is guarded in two places: the `parity` job below runs this parsed-YAML
+# compare on every master push, and tests/regression_high/
+# test_new6_release_dryrun_parity.py asserts the same (plus triggers,
+# permissions, and no-publish) inside the build-test pytest chunks. Manual
+# check (prints True and exits 0 when in sync; avoids sed line-range
+# off-by-ones):
 #   python -c "import yaml,sys; a=yaml.safe_load(open('.github/workflows/release.yml'))['jobs']['build-test']; b=yaml.safe_load(open('.github/workflows/release-dryrun.yml'))['jobs']['build-test']; print('build-test in sync:', a==b); sys.exit(0 if a==b else 1)"
 #
 # No publish jobs: this workflow only runs build-test. Permissions are
@@ -106,3 +109,16 @@ jobs:
           exit $failed
       - name: Coverage ratchet gate
         run: python scripts/ci/coverage_ratchet.py --coverage-xml coverage.xml --emit-delta
+
+  # Drift guard: fails the master push if release.yml's build-test job and
+  # this workflow's build-test job diverge (step order, run: bodies, uses:,
+  # with:, runs-on). Separate from build-test so the mirrored block above
+  # stays byte-verbatim; needs only checkout + Python (PyYAML preinstalled
+  # on ubuntu-latest, no pip install).
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assert build-test parity with release.yml
+        run: |
+          python -c "import yaml,sys; a=yaml.safe_load(open('.github/workflows/release.yml'))['jobs']['build-test']; b=yaml.safe_load(open('.github/workflows/release-dryrun.yml'))['jobs']['build-test']; print('build-test in sync:', a==b); sys.exit(0 if a==b else 1)"
