@@ -103,7 +103,13 @@ def _coordinator_with_plugins(
 
 @pytest.fixture(autouse=True)
 def _reset_store():
-    """Reset the singleton key store before each test (re-reads from env)."""
+    """Reset the singleton key store before each test (re-reads from env).
+
+    ``API_KEYS`` is snapshotted and restored so a leaked test key cannot
+    shadow the per-test ``API_KEY`` other modules install later in the
+    same pytest session.
+    """
+    saved = os.environ.get("API_KEYS")
     os.environ["API_KEYS"] = (
         '{"keys": ['
         '{"key": "' + _TEST_ADMIN_KEY + '", "role": "admin", "label": "test-admin-plugin"},'
@@ -112,6 +118,10 @@ def _reset_store():
     )
     reset_api_key_store()
     yield
+    if saved is None:
+        os.environ.pop("API_KEYS", None)
+    else:
+        os.environ["API_KEYS"] = saved
     reset_api_key_store()
 
 

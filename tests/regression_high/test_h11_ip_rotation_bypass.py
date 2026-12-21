@@ -73,10 +73,23 @@ def _load_middleware():
     path = os.path.join(_SRC, "distllm", "api", "middleware.py")
     spec = importlib.util.spec_from_file_location("distllm.api.middleware", path)
     module = importlib.util.module_from_spec(spec)
+    # Install the direct-file copy under its canonical name only while
+    # exec_module() runs, then restore the previous entry (same self-clean
+    # contract as test_c15_ratelimit_keying).  Without the restore the copy
+    # stayed in sys.modules for the whole pytest session and shadowed the
+    # canonical distllm.api.middleware: two distinct module/class objects
+    # existed and isinstance() across the boundary returned False.
+    _prev_mw = sys.modules.get("distllm.api.middleware")
     sys.modules["distllm.api.middleware"] = module
-    spec.loader.exec_module(module)
-    for name in _inserted:
-        sys.modules.pop(name, None)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        for name in _inserted:
+            sys.modules.pop(name, None)
+        if _prev_mw is None:
+            sys.modules.pop("distllm.api.middleware", None)
+        else:
+            sys.modules["distllm.api.middleware"] = _prev_mw
     return module
 
 

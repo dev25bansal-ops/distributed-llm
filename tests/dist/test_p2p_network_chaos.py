@@ -26,7 +26,6 @@ protocol logic.
 
 from __future__ import annotations
 
-import os
 from typing import Callable
 from unittest import mock
 
@@ -50,9 +49,6 @@ HMAC_KEY = "test-hmac-key-for-chaos-tests-minimum"
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-# Silence the "no shared key configured" warning during tests
-os.environ.setdefault("DISTLLM_ALLOW_INSECURE_GOSSIP_KEY", "1")
 
 
 @pytest.fixture
