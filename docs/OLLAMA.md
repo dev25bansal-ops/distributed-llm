@@ -1,12 +1,14 @@
 # Ollama Backend
 
-> **Status: adapter-only (not wired into cluster request routing).**
-> `OllamaBackendAdapter` is a registered DistLLM backend under the name `ollama`,
-> but in the current tree it is reachable only from Python code
-> (`distllm.backends.get_backend("ollama")`). There is no CLI command, no
-> configuration key, and no environment variable that selects it, and neither
-> the coordinator nor the cluster worker consults the backend registry yet.
-> See [NOT YET SUPPORTED](#not-yet-supported) for the exact gaps. Every claim
+> **Status: adapter + config surface (not wired into cluster request routing).**
+> `OllamaBackendAdapter` is a registered DistLLM backend under the name `ollama`.
+> Its settings are configurable from `config.yaml` (`ollama:` section) and
+> environment variables (`DISTLLM_OLLAMA__*`), and
+> `hardware.preferred_backend: ollama` validates. What is **not** wired yet:
+> no CLI command selects Ollama for a cluster and neither the coordinator nor
+> the cluster worker consults the backend registry — so today the adapter is
+> driven from Python code (`get_backend("ollama")`). See
+> [NOT YET SUPPORTED](#not-yet-supported) for the exact gaps. Every claim
 > below is taken from source; line references are in
 > [Source references](#source-references).
 
@@ -40,15 +42,36 @@ is a **generate-only, remote-HTTP adapter** that connects to an
 
 | Field | Default | Meaning | Source |
 |---|---|---|---|
-| `base_url` | `http://localhost:11434` | Ollama server origin. A trailing `/` is stripped when the adapter is constructed, so `http://host:11434/` works the same as `http://host:11434`. | `ollama_backend.py:15,32` |
-| `timeout_s` | `120.0` | Timeout passed to `httpx.AsyncClient` for `generate()` / `generate_stream()`. | `ollama_backend.py:16,112,119` |
-| `keep_alive` | `"5m"` | Value sent as the `keep_alive` field of the `/api/generate` request body (both streaming and non-streaming). | `ollama_backend.py:17,107` |
+| `base_url` | `http://localhost:11434` | Ollama server origin. A trailing `/` is stripped when the adapter is constructed, so `http://host:11434/` works the same as `http://host:11434`. | `ollama_backend.py:15,51` |
+| `timeout_s` | `120.0` | Timeout passed to `httpx.AsyncClient` for `generate()` / `generate_stream()`. | `ollama_backend.py:16,131,138` |
+| `keep_alive` | `"5m"` | Value sent as the `keep_alive` field of the `/api/generate` request body (both streaming and non-streaming). | `ollama_backend.py:17,126` |
+
+The same three fields are also available as a config section, `ollama:` in
+`config.yaml` / `DISTLLM_OLLAMA__*` env vars (`OllamaSettings`,
+`config/_backends.py:84-107`; wired into `DistLLMSettings` at
+`config/settings.py:238`):
+
+| config key | env var | default |
+|---|---|---|
+| `ollama.base_url` | `DISTLLM_OLLAMA__BASE_URL` | `http://localhost:11434` |
+| `ollama.timeout_s` | `DISTLLM_OLLAMA__TIMEOUT_S` | `120.0` |
+| `ollama.keep_alive` | `DISTLLM_OLLAMA__KEEP_ALIVE` | `5m` |
 
 `OllamaBackendAdapter.__init__(config: OllamaBackendConfig | None = None)`
 takes one optional config object; with no argument it uses the defaults above.
-There is no environment variable, YAML key, or config-file entry for any of
-these fields — `DistLLMSettings` has no `ollama` section (its only backend
-sections are `vllm`, `llamacpp`, and `hardware.preferred_backend`).
+To build the adapter config from loaded settings, use
+`OllamaBackendConfig.from_settings(settings)` (`ollama_backend.py:19-36`):
+
+```python
+from distllm.config.settings import DistLLMSettings
+from distllm.backends.ollama_backend import OllamaBackendAdapter, OllamaBackendConfig
+
+settings = DistLLMSettings.from_yaml()          # or DistLLMSettings()
+adapter = OllamaBackendAdapter(OllamaBackendConfig.from_settings(settings))
+```
+
+(`BackendConfig(ollama={...}).to_backend_kwargs("ollama")` also carries the
+per-backend dict, `backends/config.py:46`.)
 
 ### Request shapes actually sent
 
@@ -129,18 +152,55 @@ Expected: JSON with a non-empty `response` field (and `eval_count`).
 
 ### Step 3 — Load the backend adapter (Python API)
 
-There is no CLI/config step to register the adapter — it is already
-registered on import. Select it by name and point it at machine B:
+The adapter is already registered on import; there is no separate registration
+step. You can point it at machine B either from `config.yaml` / environment
+variables (preferred) or by constructing the config directly.
+
+**Option A — from `config.yaml` or env vars** (same three fields):
+
+```yaml
+# config.yaml
+model:
+  name: "HuggingFaceTB/SmolLM-135M"
+ollama:
+  base_url: http://MACHINE_B:11434
+  timeout_s: 120.0
+  keep_alive: 5m
+hardware:
+  preferred_backend: ollama
+```
+
+or the equivalent environment variables:
+
+```bash
+export DISTLLM_OLLAMA__BASE_URL=http://MACHINE_B:11434
+export DISTLLM_OLLAMA__TIMEOUT_S=120.0
+export DISTLLM_OLLAMA__KEEP_ALIVE=5m
+export DISTLLM_HARDWARE__PREFERRED_BACKEND=ollama
+```
 
 ```python
+from distllm.config.settings import DistLLMSettings
 from distllm.backends import get_backend
 from distllm.backends.ollama_backend import OllamaBackendConfig
 
+settings = DistLLMSettings.from_yaml(config_path="config.yaml")  # or from_yaml() for env only
 adapter_cls = get_backend("ollama")          # -> OllamaBackendAdapter
 assert adapter_cls is not None
 assert adapter_cls.display_name() == "Ollama"
 assert adapter_cls.supports_forward() is False   # generate-only
 
+adapter = adapter_cls(OllamaBackendConfig.from_settings(settings))
+assert adapter.config.base_url == "http://MACHINE_B:11434"
+```
+
+**Option B — construct the config directly:**
+
+```python
+from distllm.backends import get_backend
+from distllm.backends.ollama_backend import OllamaBackendConfig
+
+adapter_cls = get_backend("ollama")
 config = OllamaBackendConfig(
     base_url="http://MACHINE_B:11434",       # a trailing "/" is stripped for you
     timeout_s=120.0,                          # optional
@@ -148,6 +208,12 @@ config = OllamaBackendConfig(
 )
 adapter = adapter_cls(config)
 ```
+
+> Note: `hardware.preferred_backend: ollama` is accepted by config validation
+> (`config/_hardware.py:36-42`), but as of this writing nothing in the runtime
+> reads `settings.hardware.preferred_backend` to pick a backend — pass the
+> backend name to `select_backend(..., require_forward=False)` /
+> `get_backend("ollama")` explicitly. See [NOT YET SUPPORTED](#not-yet-supported).
 
 To confirm the adapter is visible to the registry from the CLI, you can list
 available backends (this checks only that `httpx` is installed, **not** that a
@@ -231,16 +297,18 @@ request left through the Ollama native API. Concrete checks:
 4. **Direct comparison:** repeat the curl from Step 2 with the same model tag;
    the model that answers there is the one the adapter is calling.
 
-## NOT YET SUPPORTED
+<a id="not-yet-supported"></a>
+## Capability status (gaps)
 
-These are the steps a "use Ollama as a cluster worker backend" workflow would
-need. None of them exist in the code today — they are listed here so the
-document does not invent them.
+Status of each "use Ollama as a cluster worker backend" capability. The two
+**SUPPORTED** rows are wired (config surface only); everything marked
+**NOT YET SUPPORTED** does not exist in the code — listed here so the document
+does not invent it.
 
 | Capability | Status | Evidence |
 |---|---|---|
-| Select `ollama` via `config.yaml` / `DISTLLM_*` env var | **NOT YET SUPPORTED.** `HardwareSettings.preferred_backend` only accepts `{"auto", "vllm", "pytorch", "llamacpp"}`; setting it to `ollama` fails validation. `DistLLMSettings` has no `ollama` section. | `config/_hardware.py:17,36-42`; `config/settings.py:183-238` |
-| Set Ollama `base_url` / `timeout_s` / `keep_alive` via env var or config file | **NOT YET SUPPORTED.** Only the Python `OllamaBackendConfig` dataclass carries them. | `backends/ollama_backend.py:13-17` |
+| Set `ollama.base_url` / `timeout_s` / `keep_alive` via `config.yaml` or env var | **SUPPORTED.** `OllamaSettings` section `ollama:` in `config.yaml` / `DISTLLM_OLLAMA__BASE_URL`, `DISTLLM_OLLAMA__TIMEOUT_S`, `DISTLLM_OLLAMA__KEEP_ALIVE`; build the adapter with `OllamaBackendConfig.from_settings(settings)`. | `config/_backends.py:84-107`; `config/settings.py:238`; `backends/ollama_backend.py:19-36` |
+| `hardware.preferred_backend: ollama` accepted by config validation | **SUPPORTED (validation only).** The value validates, but no runtime code reads `settings.hardware.preferred_backend` to select a backend — pass the name explicitly to `select_backend(preferred_backend="ollama", require_forward=False)` or `get_backend("ollama")`. | `config/_hardware.py:17,36-42` |
 | CLI command to add an Ollama node / select it as a cluster backend | **NOT YET SUPPORTED.** No CLI command references `ollama` (the only CLI hit is `distllm model search --source ollama`, which searches the online ollama.com library catalogue and does not contact any Ollama server). | `cli/main.py:653-702`; `models/catalog.py:189-233` |
 | Coordinator / worker routing completions to Ollama | **NOT YET SUPPORTED.** No module in `dist/` or `core/` calls `get_backend`/`BackendRegistry`; `WorkerNode.load_model()` builds a `ModelPartitioner` directly. (The cloud scaffold `distllm.cloud.worker_agent.collect_capabilities()` lists registered backend names, including `ollama`, as worker metadata only — it does not route completions.) | `dist/worker.py:75,121-135,223`; `cloud/worker_agent.py:195-201` |
 | `distllm benchmark verify run --backend ollama` running through Ollama | **NOT YET SUPPORTED / ignored.** `select_backend(preferred_backend="ollama")` uses the default `require_forward=True`, which filters out generate-only backends and auto-selects another backend; `AccuracyVerifier` always uses `ModelPartitioner` and never reads `_backend_name`. | `cli/verify.py:41`; `verification/runner.py:74-91`; `backends/registry.py:489-511` |
@@ -265,7 +333,7 @@ All failure behavior below is the adapter's actual error handling.
 | `forward()` raises `NotImplementedError: OllamaBackendAdapter is generate-only and does not support layer-level forward()` | You tried to use the Ollama adapter as a pipeline worker (`forward()` path). | `GenerateOnly.forward()` always raises; `supports_forward() is False`. | Expected — Ollama cannot do layer-level forward. Use `generate()` / `generate_stream()` only. |
 | `select_backend(preferred_backend="ollama")` does not return Ollama | Default `require_forward=True` filters generate-only backends; a warning is logged and auto-select returns another backend. | `registry.py:489-511`. | Call `select_backend(preferred_backend="ollama", require_forward=False)` or `get_backend("ollama")` directly. |
 | `distllm benchmark verify run --backend ollama` still runs on PyTorch | The verify runner ignores the backend for execution and uses `ModelPartitioner`. | `verification/runner.py:74-91`, `_backend_name` is never read. | Not supported — see [NOT YET SUPPORTED](#not-yet-supported). |
-| `hardware.preferred_backend: ollama` rejected at config validation | Validator only allows `auto`, `vllm`, `pytorch`, `llamacpp`. | `config/_hardware.py:36-42` raises `ValueError`. | Not supported — configure the adapter in Python (Step 3). |
+| `settings.hardware.preferred_backend: ollama` does not change what runs | The value validates, but nothing in the runtime reads `settings.hardware.preferred_backend` to select a backend yet. | `config/_hardware.py:36-42` accepts it; no consumer of `settings.hardware` in `src/distllm` outside config. | Pass the name explicitly: `select_backend(preferred_backend="ollama", require_forward=False)` or `get_backend("ollama")` (Step 3). |
 | `distllm model search --source ollama` shows models but nothing works | That command reads the ollama.com library HTML page, not your local server. | `models/catalog.py:189-233` fetches `https://ollama.com/library`. | It is a catalogue search only; use Step 2 curl to check the real server. |
 
 ## 5. Limitations
@@ -274,11 +342,10 @@ All failure behavior below is the adapter's actual error handling.
   hand-off. `supports_forward()` is `False`.
 - **Not connected to cluster routing.** The registry adapter exists, but the
   coordinator/worker path (`distllm cluster start/join`, API server) does not
-  use the backend registry; there is no configuration, CLI, or environment
-  variable that makes an Ollama server serve DistLLM cluster requests.
-- **No configuration-file support.** `base_url`, `timeout_s`, `keep_alive` are
-  Python-only (`OllamaBackendConfig`); `hardware.preferred_backend` rejects
-  `ollama`; `BackendConfig` (`backends/config.py`) has no `ollama` field.
+  use the backend registry; there is no CLI or config setting that makes an
+  Ollama server serve DistLLM cluster requests. `ollama:` settings and
+  `hardware.preferred_backend: ollama` validate, but nothing reads
+  `hardware.preferred_backend` at runtime yet.
 - **No auth support.** `OllamaBackendConfig` has no API key / headers field;
   requests are sent without authentication.
 - **`load_model()` ignores its `model_name` argument** and does not verify the
@@ -306,12 +373,17 @@ All failure behavior below is the adapter's actual error handling.
 ## Source references
 
 - Adapter: [`src/distllm/backends/ollama_backend.py`](../src/distllm/backends/ollama_backend.py)
-  - `OllamaBackendConfig`: lines 13–17 (`base_url` 15, `timeout_s` 16, `keep_alive` 17)
-  - `OllamaBackendAdapter(GenerateOnly)`: lines 19–25 (docstring), `__init__` 27–32
-    (trailing-slash normalisation at 32)
-  - `display_name` 36–38, `version` 40–42, `is_available` 44–58, `priority_for` 60–70
-  - `load_model` 74–81, `shutdown` 83–85
-  - `_build_payload` 94–108, `generate` 110–116, `generate_stream` 117–127
+  - `OllamaBackendConfig`: lines 13–17 (`base_url` 15, `timeout_s` 16, `keep_alive` 17);
+    `from_settings` 19–36
+  - `OllamaBackendAdapter(GenerateOnly)`: lines 38–44 (docstring), `__init__` 46–51
+    (trailing-slash normalisation at 51)
+  - `display_name` 55–57, `version` 59–61, `is_available` 63–77, `priority_for` 79–89
+  - `load_model` 93–100, `shutdown` 102–104
+  - `_build_payload` 113–127, `generate` 129–135, `generate_stream` 136–146
+- Config surface: [`src/distllm/config/_backends.py`](../src/distllm/config/_backends.py)
+  `OllamaSettings` 84–107; [`src/distllm/config/_hardware.py`](../src/distllm/config/_hardware.py)
+  17, 36–42; [`src/distllm/config/settings.py`](../src/distllm/config/settings.py) 238;
+  [`src/distllm/backends/config.py`](../src/distllm/backends/config.py) 46 (`ollama` dict)
 - Capability split: [`src/distllm/backends/protocol.py`](../src/distllm/backends/protocol.py)
   - `supports_forward` default 81–94; `health_check` default 210–217;
     `GenerateOnly.supports_forward` 261–263; `GenerateOnly.forward` 268–279
@@ -322,8 +394,9 @@ All failure behavior below is the adapter's actual error handling.
   - `_BUILTIN_BACKEND_NAMES` 68–81; `select` 463–540 (preferred-backend path 489–504,
     `require_forward` filter 510–511); `get_backend` 622–624; `select_backend` 627–643
 - Config: [`src/distllm/config/_hardware.py`](../src/distllm/config/_hardware.py) 17, 36–42;
-  [`src/distllm/config/settings.py`](../src/distllm/config/settings.py) 183–238;
-  [`src/distllm/backends/config.py`](../src/distllm/backends/config.py) 40–44
+  [`src/distllm/config/_backends.py`](../src/distllm/config/_backends.py) 84–107 (`OllamaSettings`);
+  [`src/distllm/config/settings.py`](../src/distllm/config/settings.py) 15, 238;
+  [`src/distllm/backends/config.py`](../src/distllm/backends/config.py) 46
 - CLI: [`src/distllm/cli/verify.py`](../src/distllm/cli/verify.py) 41, 99–115;
   [`src/distllm/cli/main.py`](../src/distllm/cli/main.py) 469, 480, 653–702
 - Verification runner: [`src/distllm/verification/runner.py`](../src/distllm/verification/runner.py) 65, 72–91
@@ -333,4 +406,6 @@ All failure behavior below is the adapter's actual error handling.
 - Existing tests: [`tests/backends/test_ollama_backend.py`](../tests/backends/test_ollama_backend.py),
   [`tests/backends/test_capability_split.py`](../tests/backends/test_capability_split.py) 96–108,
   [`tests/integrations/test_ollama_backend_smoke.py`](../tests/integrations/test_ollama_backend_smoke.py)
-  (offline stub-server CI smoke test)
+  (offline stub-server CI smoke test),
+  [`tests/config/test_ollama_settings.py`](../tests/config/test_ollama_settings.py)
+  (config section + `from_settings` wiring)

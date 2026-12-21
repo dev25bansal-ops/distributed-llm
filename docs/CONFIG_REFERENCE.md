@@ -456,6 +456,13 @@ Auto-generated from Pydantic models. All fields can be set via:
 | `llamacpp.n_batch` | `int` | `512` | Env: `DISTLLM_LLAMACPP__N_BATCH` |
 | `llamacpp.seed` | `int` | `0` | Env: `DISTLLM_LLAMACPP__SEED` |
 | `llamacpp.verbose` | `bool` | `False` | Env: `DISTLLM_LLAMACPP__VERBOSE` |
+## `ollama`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `ollama.base_url` | `str` | `'http://localhost:11434'` | Env: `DISTLLM_OLLAMA__BASE_URL` |
+| `ollama.timeout_s` | `float` | `120.0` | Env: `DISTLLM_OLLAMA__TIMEOUT_S` |
+| `ollama.keep_alive` | `str` | `'5m'` | Env: `DISTLLM_OLLAMA__KEEP_ALIVE` |
 ## `wide_area`
 
 | Field | Type | Default | Description |

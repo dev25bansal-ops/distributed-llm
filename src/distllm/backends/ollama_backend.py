@@ -16,6 +16,25 @@ class OllamaBackendConfig:
     timeout_s: float = 120.0
     keep_alive: str = "5m"
 
+    @classmethod
+    def from_settings(cls, settings: Any) -> OllamaBackendConfig:
+        """Build from a ``DistLLMSettings`` instance (its ``ollama`` section).
+
+        The section is populated from YAML (``ollama:`` in config.yaml) and
+        environment variables (``DISTLLM_OLLAMA__BASE_URL``,
+        ``DISTLLM_OLLAMA__TIMEOUT_S``, ``DISTLLM_OLLAMA__KEEP_ALIVE``).
+        Falls back to defaults when the section is absent.
+        """
+        section = getattr(settings, "ollama", None)
+        if section is None:
+            return cls()
+        defaults = cls()
+        return cls(
+            base_url=getattr(section, "base_url", defaults.base_url),
+            timeout_s=getattr(section, "timeout_s", defaults.timeout_s),
+            keep_alive=getattr(section, "keep_alive", defaults.keep_alive),
+        )
+
 class OllamaBackendAdapter(GenerateOnly):
     """Remote-HTTP adapter for an Ollama inference server.
 
