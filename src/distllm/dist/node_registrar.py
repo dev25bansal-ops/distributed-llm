@@ -10,9 +10,12 @@ from typing import Any
 
 from loguru import logger
 
-from distllm.models.partitioner import get_model_info, partition_model_gpu_aware
-from distllm.models.partitioner import partition_model_across_nodes
 from distllm.config.settings import NodeRole
+from distllm.models.partitioner import (
+    get_model_info,
+    partition_model_across_nodes,
+    partition_model_gpu_aware,
+)
 
 
 class NodeRegistrar:
@@ -75,14 +78,25 @@ class NodeRegistrar:
             assignments_raw = partition_model_across_nodes(
                 self.model_name, len(nodes_config), self.trust_remote_code,
             )
+            # The allocators omit zero-layer nodes when there are fewer layers
+            # than nodes (no inverted ranges), so iterate the returned ranges
+            # rather than indexing into nodes_config by position.
             assignments = {
                 nodes_config[i].get("node_id", f"node_{i}"): assignments_raw[i]
-                for i in range(len(nodes_config))
+                for i in range(min(len(nodes_config), len(assignments_raw)))
             }
 
         for i, config in enumerate(nodes_config):
             node_id = config.get("node_id", f"node_{i}")
-            start, end = assignments[node_id]
+            assignment = assignments.get(node_id)
+            if assignment is None:
+                logger.warning(
+                    f"Auto-setup: no layers assigned to {node_id} "
+                    f"(fewer layers than nodes, or node reported no GPU info); "
+                    f"skipping registration"
+                )
+                continue
+            start, end = assignment
 
             self.pipeline.register_node(
                 node_id=node_id,
@@ -205,7 +219,7 @@ class NodeRegistrar:
                     start_layer=config.get("start_layer", 0),
                     end_layer=config.get("end_layer", 0),
                     total_layers=config.get("total_layers"),
-                    role=config.get("role", None) or __import__(
+                    role=config.get("role") or __import__(
                         "distllm.config.settings", fromlist=["NodeRole"]
                     ).NodeRole.AUTO,
                     expert_ids=config.get("expert_ids"),

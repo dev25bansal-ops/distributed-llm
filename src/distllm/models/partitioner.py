@@ -75,14 +75,6 @@ def _find_attr(model: Any, candidates: list[str]) -> Any:
     return None
 
 
-def _get_base_prefix(model: Any) -> str:
-    """Get the attribute name used for the base model wrapper."""
-    for attr in ['model', 'transformer', 'encoder']:
-        if hasattr(model, attr):
-            return attr
-    return ""
-
-
 def build_quantization_config(quant_config: QuantizationConfig | None) -> BitsAndBytesConfig | None:
     """Build a BitsAndBytesConfig from QuantizationConfig dataclass."""
     if quant_config.method == "none":
@@ -137,10 +129,10 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 
     # Match model family against allowlist to prevent false positives
     # (e.g., "my-qwen-exploit" has family "my" which won't match "qwen")
-    for trusted in TRUSTED_MODELS_ALLOWLIST:
-        if model_lower == trusted or family == trusted:
-            return True
-    return False
+    return any(
+        model_lower == trusted or family == trusted
+        for trusted in TRUSTED_MODELS_ALLOWLIST
+    )
 
 
 class ModelPartitioner:
@@ -313,7 +305,6 @@ class ModelPartitioner:
         logger.warning("Falling back to full-model load for layer extraction")
         quant_config = build_quantization_config(self.quantization_config) if self.quantization_config else None
 
-        d = torch.device(device)
         model_kwargs = {
             "config": self.config,
             "torch_dtype": torch_dtype,
@@ -417,7 +408,9 @@ class ModelPartitioner:
             state_dict: dict[str, torch.Tensor] = {}
             for shard, path in shard_paths.items():
                 with safe_open(path, framework="pt", device="cpu") as f:
-                    for key in f.keys():
+                    # safe_open is not iterable; its keys() returns a plain list.
+                    tensor_keys = f.keys()
+                    for key in tensor_keys:
                         if key in needed_keys:
                             state_dict[key] = f.get_tensor(key)
 
@@ -442,19 +435,6 @@ class ModelPartitioner:
         except Exception as e:
             logger.warning(f"Selective safetensors loading failed: {e}")
             return False
-
-    def _is_layer_in_range(self, param_key: str, start_layer: int, end_layer: int) -> bool:
-        """Check if a parameter key belongs to one of the target layers.
-
-        Matches keys like ``model.layers.5.self_attn.q_proj.weight``
-        and includes embedding/LM-head keys for first/last node.
-        """
-        import re
-        match = re.search(r'(?:\.layers|\.block|\.h)\.(\d+)\.', param_key)
-        if match:
-            layer_num = int(match.group(1))
-            return start_layer <= layer_num <= end_layer
-        return True  # Non-layer params (embeddings, norm, lm_head) always included
 
     def _try_load_single_safetensors(
         self, partial_model: Any, needed_keys: set[str] | None, device: str, target_device: torch.device, torch_dtype: torch.dtype,
@@ -490,7 +470,9 @@ class ModelPartitioner:
             # Load only the needed tensors
             state_dict = {}
             with safe_open(safetensors_path, framework="pt", device="cpu") as f:
-                for key in f.keys():
+                # safe_open is not iterable; its keys() returns a plain list.
+                tensor_keys = f.keys()
+                for key in tensor_keys:
                     if key in load_keys:
                         state_dict[key] = f.get_tensor(key)
 
@@ -712,8 +694,6 @@ class ModelPartitioner:
                 hidden_states.shape[0], hidden_states.shape[1],
                 device=hidden_states.device, dtype=torch.long
             )
-
-        batch_size = hidden_states.shape[0]
 
         past_len = 0
         if past_key_values and len(past_key_values) > 0:

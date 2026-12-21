@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,34 +46,98 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 
     # Match model family against allowlist to prevent false positives
     # (e.g., "my-qwen-exploit" has family "my" which won't match "qwen")
-    for trusted in TRUSTED_MODELS_ALLOWLIST:
-        if model_lower == trusted or family == trusted:
-            return True
-    return False
+    return any(
+        model_lower == trusted or family == trusted
+        for trusted in TRUSTED_MODELS_ALLOWLIST
+    )
+
+
+def _allocate_layer_counts(total_layers: int, weights: list[float]) -> list[int]:
+    """Split ``total_layers`` layer counts across nodes proportional to ``weights``.
+
+    Uses the largest-remainder (Hamilton) method, matching
+    ``distllm.core.topology_registry.compute_vram_weighted_split``: each
+    node's ideal share is ``total_layers * weight / total_weight``, floors
+    are assigned, and leftover layers go to the largest fractional parts.
+    Every active node is guaranteed at least one layer (a zero-throughput
+    node still runs a layer; a donor with the most layers gives one up).
+    Zero, negative, or non-finite weights are treated as 0; if every
+    weight is 0 the split falls back to an equal split (earlier nodes
+    absorb the remainder). Deterministic: ties break by node order.
+    When there are fewer layers than nodes only ``total_layers`` ranges are
+    returned (zero-layer nodes are omitted, not given inverted ranges -
+    the same convention as ``Rebalancer.compute_new_partition``).
+    """
+    if total_layers <= 0 or not weights:
+        return []
+    active = min(len(weights), total_layers)
+    w = [x if math.isfinite(x) and x > 0 else 0.0 for x in weights[:active]]
+    total_w = sum(w)
+    if total_w <= 0:
+        w = [1.0] * active
+        total_w = float(active)
+
+    # Hamilton / largest-remainder on the full total.
+    shares = [total_layers * x / total_w for x in w]
+    counts = [int(s) for s in shares]
+    leftovers = total_layers - sum(counts)
+    if leftovers > 0:
+        order = sorted(
+            range(active),
+            key=lambda i: (shares[i] - int(shares[i]), -i),
+            reverse=True,
+        )
+        for i in order[:leftovers]:
+            counts[i] += 1
+
+    # Floor of one layer per active node: take from the node with the
+    # most layers (never dropping any node below 1).
+    for i in range(active):
+        if counts[i] == 0:
+            donor = max(range(active), key=lambda j: (counts[j], -j))
+            if counts[donor] > 1:
+                counts[donor] -= 1
+                counts[i] = 1
+    return counts
+
+
+def _ranges_from_counts(counts: list[int]) -> list[tuple[int, int]]:
+    """Turn per-node layer counts into contiguous inclusive ``(start, end)`` ranges."""
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    for count in counts:
+        end = start + count - 1
+        ranges.append((start, end))
+        start = end + 1
+    return ranges
 
 
 def partition_model_across_nodes(model_name: str, num_nodes: int, trust_remote_code: bool | None = None) -> list[tuple[int, int]]:
-    """Calculate layer assignments for each node using equal split."""
+    """Calculate layer assignments for each node using equal split.
+
+    Returns one inclusive ``(start, end)`` range per node, in node order,
+    using the shared largest-remainder allocator (``_allocate_layer_counts``
+    with equal weights, so the remainder goes to the earliest nodes and an
+    equal split matches ``topology_registry.compute_even_split``).
+
+    Degenerate inputs return ``[]``: ``num_nodes <= 0`` (without reading the
+    model config), a model with zero layers, or a config without
+    ``num_hidden_layers``. When there are fewer layers than nodes, only
+    ``num_layers`` single-layer ranges are returned (zero-layer nodes are
+    omitted rather than emitted as an inverted range - the same convention
+    as ``Rebalancer.compute_new_partition``).
+    """
+    if num_nodes <= 0:
+        return []
     trust = _should_trust_remote_code(model_name, trust_remote_code)
     config = AutoConfig.from_pretrained(
         model_name,
         trust_remote_code=trust,
         revision=hf_revision(),
     )
-    total_layers = config.num_hidden_layers
-
-    layers_per_node = total_layers // num_nodes
-    remainder = total_layers % num_nodes
-
-    assignments = []
-    start = 0
-    for i in range(num_nodes):
-        extra = 1 if i < remainder else 0
-        end = start + layers_per_node + extra - 1
-        assignments.append((start, end))
-        start = end + 1
-
-    return assignments
+    total_layers = config.num_hidden_layers or 0
+    counts = _allocate_layer_counts(total_layers, [1.0] * num_nodes)
+    return _ranges_from_counts(counts)
 
 
 def partition_model_gpu_aware(
@@ -85,23 +150,38 @@ def partition_model_gpu_aware(
     """Calculate VRAM-aware layer assignments for each node.
 
     Uses the GPUProfiler to estimate per-layer memory usage for the given
-    model, then assigns layers proportionally to each node's available VRAM.
+    model, then assigns layers proportionally to each node's available VRAM
+    using the shared largest-remainder (Hamilton) allocator
+    (``_allocate_layer_counts``). The returned ranges are valid: contiguous,
+    non-overlapping, covering ``0..total_layers-1`` exactly, with
+    ``start <= end`` for every entry, and every node receives at least one
+    layer when ``total_layers >= len(node_gpus)``. When there are fewer
+    layers than nodes, only the ``total_layers`` nodes with the most VRAM
+    receive a (single-layer) range; zero-layer nodes are omitted from the
+    returned dict rather than given an inverted range - the same convention
+    as ``Rebalancer.compute_new_partition``.
+
+    Degenerate inputs return ``{}``: empty ``node_gpus`` or
+    ``total_layers <= 0``.
 
     Args:
         node_gpus: dict mapping node_id to list of objects with
             ``free_memory_bytes`` and ``total_memory_bytes`` attributes.
-            If empty, falls back to equal partitioning.
+            If empty, returns an empty mapping.
         model_name: HuggingFace model identifier.
         total_layers: total number of transformer layers.
         trust_remote_code: whether to trust remote code.
         safety_margin: fraction of VRAM to leave free (default 0.1 = 10%).
 
     Returns:
-        dict mapping node_id to (start_layer, end_layer) tuple.
+        dict mapping node_id to (start_layer, end_layer) tuple, keyed in
+        sorted node_id order.
     """
     if not node_gpus or total_layers <= 0:
-        logger.warning("No GPU info provided, falling back to equal partitioning")
-        return _fallback_equal(node_gpus, model_name, trust_remote_code)
+        logger.warning(
+            "No GPU info or non-positive layer count; returning no assignments"
+        )
+        return {}
 
     try:
         from distllm.dist.partition.profiles import GPUProfiler
@@ -125,15 +205,17 @@ def partition_model_gpu_aware(
         )
 
         # Estimate per-transformer-layer memory (average of all layers)
-        transformer_layers = [l for l in layer_estimates if l.layer_type == "transformer"]
+        transformer_layers = [layer for layer in layer_estimates if layer.layer_type == "transformer"]
         if transformer_layers:
-            per_layer_weight = sum(l.weight_memory_bytes for l in transformer_layers) // len(transformer_layers)
+            per_layer_weight = sum(layer.weight_memory_bytes for layer in transformer_layers) // len(transformer_layers)
         else:
             per_layer_weight = 1024 * 1024 * 100  # 100MB fallback
 
     except Exception as e:
         logger.warning(f"GPU-aware profiling failed ({e}), falling back to equal partitioning")
-        return _fallback_equal(node_gpus, model_name, trust_remote_code)
+        # total_layers is already known from the caller, so the fallback never
+        # re-reads the model config (which just failed).
+        return _fallback_equal(node_gpus, total_layers)
 
     # Calculate available VRAM per node (apply safety margin)
     node_vram: dict[str, int] = {}
@@ -148,48 +230,26 @@ def partition_model_gpu_aware(
     total_available = sum(node_vram.values())
     if total_available <= 0:
         logger.warning("No available VRAM, falling back to equal partitioning")
-        return _fallback_equal(node_gpus, model_name, trust_remote_code)
+        return _fallback_equal(node_gpus, total_layers)
 
-    # Assign layers proportional to available VRAM
     node_ids = sorted(node_gpus.keys())
-    node_layers: dict[str, int] = {}
-    assigned_total = 0
 
-    for node_id in node_ids:
-        raw_layers = node_vram[node_id] // per_layer_weight if per_layer_weight > 0 else 1
-        node_layers[node_id] = max(1, raw_layers)
-        assigned_total += node_layers[node_id]
+    # With fewer layers than nodes, only the top-VRAM nodes receive layers;
+    # zero-layer nodes are omitted instead of emitting an inverted range.
+    if total_layers < len(node_ids):
+        ranked = sorted(node_ids, key=lambda nid: (-node_vram[nid], nid))
+        chosen = set(ranked[:total_layers])
+        node_ids = [nid for nid in node_ids if nid in chosen]
 
-    # Normalize to match total_layers exactly
-    if assigned_total != total_layers:
-        scale = total_layers / max(assigned_total, 1)
-        scaled_total = 0
-        for node_id in node_ids:
-            scaled = max(1, int(node_layers[node_id] * scale))
-            node_layers[node_id] = scaled
-            scaled_total += scaled
-
-        # Distribute remainder to nodes with most VRAM
-        remainder = total_layers - scaled_total
-        if remainder > 0:
-            sorted_by_vram = sorted(node_ids, key=lambda n: node_vram[n], reverse=True)
-            for i in range(remainder):
-                node_layers[sorted_by_vram[i % len(sorted_by_vram)]] += 1
-        elif remainder < 0:
-            sorted_by_vram = sorted(node_ids, key=lambda n: node_vram[n])
-            for i in range(abs(remainder)):
-                node_layers[sorted_by_vram[i % len(sorted_by_vram)]] = max(
-                    1, node_layers[sorted_by_vram[i % len(sorted_by_vram)]] - 1,
-                )
-
-    # Convert to (start, end) tuples
-    result: dict[str, tuple[int, int]] = {}
-    start = 0
-    for node_id in node_ids:
-        count = node_layers[node_id]
-        end = start + count - 1
-        result[node_id] = (start, end)
-        start = end + 1
+    # VRAM-proportional weights (in units of layers that fit), fed to the
+    # shared Hamilton allocator. Non-positive weights are treated as 0 inside
+    # _allocate_layer_counts (all-zero weights fall back to an equal split).
+    weights = [
+        node_vram[nid] / per_layer_weight if per_layer_weight > 0 else float(node_vram[nid])
+        for nid in node_ids
+    ]
+    counts = _allocate_layer_counts(total_layers, weights)
+    result = dict(zip(node_ids, _ranges_from_counts(counts), strict=True))
 
     logger.info(
         f"GPU-aware partitioning for {model_name}: "
@@ -200,12 +260,21 @@ def partition_model_gpu_aware(
 
 def _fallback_equal(
     node_gpus: dict[str, list],
-    model_name: str,
-    trust_remote_code: bool | None = None,
+    total_layers: int,
 ) -> dict[str, tuple[int, int]]:
-    """Fallback: assign layers equally across all nodes."""
-    assignments = partition_model_across_nodes(model_name, len(node_gpus), trust_remote_code)
-    return {node_id: assignments[i] for i, node_id in enumerate(node_gpus)}
+    """Fallback: assign layers equally across all nodes.
+
+    Uses the caller-supplied ``total_layers`` and never re-reads the model
+    config, so a profiling/AutoConfig failure is logged once and falls back
+    cleanly instead of raising a second time.
+    """
+    node_ids = sorted(node_gpus.keys())
+    # Fewer layers than nodes: only the first nodes get a layer (equal split
+    # has no VRAM signal to rank by); zero-layer nodes are omitted.
+    if total_layers < len(node_ids):
+        node_ids = node_ids[:max(total_layers, 0)]
+    counts = _allocate_layer_counts(total_layers, [1.0] * len(node_ids))
+    return dict(zip(node_ids, _ranges_from_counts(counts), strict=True))
 
 
 def get_model_info(model_name: str, trust_remote_code: bool | None = None) -> dict:
@@ -250,7 +319,7 @@ def profile_partition_throughput(
     seq_len: int = 2048,
     trust_remote_code: bool | None = None,
     gpu_info: dict[str, list] | None = None,
-) -> list[tuple[int, int, float]]:
+) -> list[tuple[int, int, float, float, float, float]]:
     """Profile and find the optimal layer partition for max throughput.
 
     Estimates each partition's throughput by considering:
@@ -267,8 +336,11 @@ def profile_partition_throughput(
         gpu_info: Optional dict of node_id -> list of GPUInfo objects.
 
     Returns:
-        List of (start_layer, end_layer, estimated_throughput) sorted by
-        throughput descending.
+        List of 6-tuples
+        ``(start_layer, end_layer, estimated_throughput, estimated_vram_mb,
+        compute_cost, comm_cost)`` sorted by throughput descending. One entry
+        per (strategy, node) pair. Note: this tuple shape intentionally
+        differs from the ``PartitionProfile`` dataclass.
     """
     trust = _should_trust_remote_code(model_name, trust_remote_code)
     config = AutoConfig.from_pretrained(
@@ -347,7 +419,15 @@ def find_optimal_partition(
 ) -> list[tuple[int, int]]:
     """Find the optimal layer partition maximizing throughput.
 
-    Profiles multiple partition strategies and returns the best one.
+    Profiles multiple partition strategies, then splits the model's layers
+    across nodes proportionally to each node's profiled throughput (a node
+    with a higher profiled throughput receives more layers). The returned
+    ranges are valid, contiguous, and non-overlapping: ``start <= end``,
+    they cover layers ``0..num_layers-1`` exactly, and every node gets at
+    least one layer when ``num_layers >= num_nodes``. When there are fewer
+    layers than nodes, only ``num_layers`` ranges are returned (zero-layer
+    nodes are omitted rather than emitted as an inverted range, matching
+    ``Rebalancer.compute_new_partition``).
 
     Args:
         Same as profile_partition_throughput.
@@ -355,6 +435,8 @@ def find_optimal_partition(
     Returns:
         List of (start_layer, end_layer) tuples for the optimal partition.
     """
+    if num_nodes <= 0:
+        return []
     profiles = profile_partition_throughput(
         model_name, num_nodes, batch_size, seq_len,
         trust_remote_code, gpu_info,
@@ -362,22 +444,28 @@ def find_optimal_partition(
     if not profiles:
         return partition_model_across_nodes(model_name, num_nodes, trust_remote_code)
 
-    best_start, best_end = profiles[0][0], profiles[0][1]
-    # Use proportional allocation: faster layer counts get more layers
     total_layers = AutoConfig.from_pretrained(
         model_name,
         trust_remote_code=_should_trust_remote_code(model_name, trust_remote_code),
         revision=hf_revision(),
-    ).num_hidden_layers
+    ).num_hidden_layers or 32
+    if total_layers <= 0:
+        return []
 
-    throughputs = {i * (total_layers // num_nodes): prof[2] for i, prof in enumerate(profiles[:num_nodes])}
-    total_throughput = sum(throughputs.values()) or 1.0
-    result = []
-    current = 0
-    for i in range(num_nodes):
-        fraction = throughputs.get(current, 1.0) / total_throughput
-        n_layers = max(1, int(total_layers * fraction)) if i < num_nodes - 1 else total_layers - current
-        end = min(current + n_layers - 1, total_layers - 1)
-        result.append((current, end))
-        current = end + 1
+    # Weight each node by the profiled throughput of its range. `profiles` is
+    # sorted by throughput descending and holds one entry per node per
+    # profiled strategy, so the first `num_nodes` entries are the best
+    # per-node scores found across strategies.
+    weights = [p[2] for p in profiles[:num_nodes]]
+    if len(weights) < num_nodes:
+        weights.extend([0.0] * (num_nodes - len(weights)))
+
+    counts = _allocate_layer_counts(total_layers, weights)
+
+    result: list[tuple[int, int]] = []
+    start = 0
+    for count in counts:
+        end = start + count - 1
+        result.append((start, end))
+        start = end + 1
     return result

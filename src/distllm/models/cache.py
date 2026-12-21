@@ -41,7 +41,7 @@ class ModelCache:
             try:
                 with open(meta_path) as f:
                     return json.load(f)
-            except (json.JSONDecodeError, IOError):
+            except (OSError, json.JSONDecodeError):
                 logger.warning("Corrupted cache metadata, rebuilding")
         return {"entries": {}, "total_size_bytes": 0}
 
