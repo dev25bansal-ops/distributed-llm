@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, nullcontext
-from typing import Any
+from typing import Any, NamedTuple
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -204,17 +204,9 @@ app = FastAPI(
     ],
 )
 
-# Security: Configure CORS with explicit allowed origins
-from fastapi.middleware.cors import CORSMiddleware
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_get_cors_origins_lazy(),
-    allow_credentials=False,  # Security: Disable credentials for CORS
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Request-Timeout", "X-Priority"],
-    max_age=CORS_MAX_AGE,  # Cache preflight for 10 minutes
-)
+# Security: CORS allowed origins are configured in MIDDLEWARE_ORDER below
+# (registered through the single ordered table — see "Middleware stack").
+# The import lives there with the other middleware-class imports.
 
 # ── OpenAPI security scheme ───────────────────────────────────────────────────
 #
@@ -334,7 +326,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
-app.add_middleware(SecurityHeadersMiddleware)
+# SecurityHeadersMiddleware is mounted from MIDDLEWARE_ORDER below (near the
+# OUTER edge so every response — including 401/403/413/429/503 rejections and
+# dedup cache hits — carries the security headers).
 
 
 
@@ -428,12 +422,11 @@ state.metrics_exporter = _METRICS_EXPORTER
 class PluginHookMiddleware(BaseHTTPMiddleware):
     """Dispatch plugin hooks around every request.
 
-    Registered before ``AuthMiddleware`` in code so that AuthMiddleware (which
-    is prepended later and therefore runs outermost/first) populates
-    ``request.state`` (api_key_role, api_key_id, tenant...) before the plugin
-    hooks dispatch.  Captures request context, dispatches ``on_request``,
-    delegates to the next handler, then dispatches ``on_response`` or
-    ``on_error`` based on the outcome.
+    Placed in MIDDLEWARE_ORDER inside ``AuthMiddleware`` (which executes
+    earlier/outer) so ``request.state`` (api_key_role, api_key_id, tenant...)
+    is populated before the plugin hooks dispatch.  Captures request context,
+    dispatches ``on_request``, delegates to the next handler, then dispatches
+    ``on_response`` or ``on_error`` based on the outcome.
     """
 
     SKIP_PATHS = {"/health", "/ready", "/live", "/healthz", "/readyz", "/metrics",
@@ -558,9 +551,9 @@ class PluginHookMiddleware(BaseHTTPMiddleware):
 #     (e.g. background loops, model load/unload hooks), use a plugin.
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Request timeout middleware
-# NOTE: Registered BEFORE AuthMiddleware so that AuthMiddleware runs first
-# (FastAPI executes middleware in reverse order of registration).
+# Request timeout middleware — mounted from MIDDLEWARE_ORDER (the innermost
+# user layer, just outside the router; reads request.state.request_timeout
+# set by RequestIDMiddleware, which executes earlier in the table).
 class TimeoutMiddleware(BaseHTTPMiddleware):
     """Cancel requests that exceed the timeout limit."""
 
@@ -603,37 +596,28 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
             )
 
 
-app.add_middleware(TimeoutMiddleware)
-
-# DedupMiddleware — collapses identical concurrent POST requests. Registered
-# BEFORE AuthMiddleware so it runs AFTER auth (add_middleware prepends, so the
-# first-registered middleware executes last/innermost): an unauthenticated
-# replay must never hit a cached response, and the fingerprint is namespaced by
-# the authenticated api_key_id (see dedup.py).
-from distllm.api.dedup import DedupMiddleware
-
-app.add_middleware(DedupMiddleware)
-
-# PluginHookMiddleware runs via its own ASGI dispatch; it must execute
-# AFTER AuthMiddleware populates request.state (auth fingerprint, role,
-# tenant), so it is registered BEFORE AuthMiddleware in code (add_middleware
-# prepends, so the last-registered middleware runs first/outermost and the
-# first-registered runs last/innermost — AuthMiddleware runs before
-# PluginHookMiddleware on the way in).
-app.add_middleware(PluginHookMiddleware)
-
-# QuotaMiddleware — per-tenant quota enforcement (tokens/day, req/min,
-# concurrency) via UsageMeter.  MUST run after auth so request.state carries
-# tenant identity: add_middleware prepends, so registering BEFORE
-# AuthMiddleware makes it INNER — it executes after auth on the way in.
-# Tenant attribution: SSO requests carry request.state.tenant_id; API-key
-# requests fall back to api_key_id (AuthMiddleware sets no tenant_id).
-# Gated by DISTLLM_QUOTA_ENABLED (default "1" = on); only tracked inference
-# paths (/v1/chat/completions, /v1/completions, /v1/embeddings) are metered.
-if os.environ.get("DISTLLM_QUOTA_ENABLED", "1") == "1":
-    from distllm.api.quota_middleware import QuotaMiddleware
-    app.add_middleware(QuotaMiddleware)
-    logger.info("QuotaMiddleware registered (per-tenant quotas active)")
+# All middleware registrations live in the MIDDLEWARE_ORDER table below —
+# none of the layers in this section call app.add_middleware() directly.
+#
+# Invariants for the layers defined/declared below (enforced by the table
+# order and locked by tests/api/test_middleware_order.py):
+#   * DedupMiddleware (dedup.py): collapses identical concurrent POSTs; MUST
+#     execute after AuthMiddleware so its fingerprint is namespaced by the
+#     authenticated api_key_id (an unauthenticated replay must never hit a
+#     cached response).
+#   * PluginHookMiddleware: MUST execute after AuthMiddleware populates
+#     request.state (auth fingerprint, role, tenant).
+#   * QuotaMiddleware: per-tenant quota enforcement (tokens/day, req/min,
+#     concurrency) via UsageMeter; MUST execute after auth so request.state
+#     carries tenant identity (SSO: tenant_id; API-key: api_key_id).  Gated
+#     by DISTLLM_QUOTA_ENABLED (default "1" = on).
+#   * SemanticCacheMiddleware (opt-in DISTLLM_SEMANTIC_CACHE=1): same
+#     "inside Auth" rule as Dedup — an unauthenticated replay must never
+#     receive a cached response.
+#   * ContentModerationMiddleware (opt-in DISTLLM_MODERATION=1): MUST execute
+#     after Auth so request.state is populated, and before route handlers.
+#   * DocsAuthMiddleware: requires admin role on /docs, /redoc, /openapi.json;
+#     MUST execute after AuthMiddleware so request.state.api_key_role is set.
 class DocsAuthMiddleware(BaseHTTPMiddleware):
     """Require admin role to access OpenAPI documentation.
 
@@ -659,70 +643,11 @@ class DocsAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-# DocsAuthMiddleware — requires admin role on /docs, /redoc, /openapi.json
-# add_middleware PREPENDS: the last-registered middleware is OUTERMOST and
-# runs FIRST. DocsAuth must run AFTER AuthMiddleware (it reads
-# request.state.api_key_role that Auth sets), so it must be registered
-# BEFORE AuthMiddleware in code — i.e. it must appear EARLIER in this file
-# than the AuthMiddleware registration below. (A prior fix had this order
-# correct and was later reverted; the middleware-order assertion test
-# re-locks it.)
-app.add_middleware(DocsAuthMiddleware)
-
-# SemanticCacheMiddleware — embedding-based similarity cache for non-streaming
-# POST /v1/chat/completions (PERF-05 indexed search: FAISS IndexIDMap when
-# faiss-cpu is installed, brute-force over pre-stored vectors otherwise).
-# Opt-in via DISTLLM_SEMANTIC_CACHE=1 (default off); per-request opt-in is
-# still required via the X-Semantic-Cache header.  Registered BEFORE
-# AuthMiddleware so it runs AFTER auth (add_middleware prepends) — an
-# unauthenticated replay must never receive a cached response, mirroring the
-# DedupMiddleware ordering rationale above.
-if os.environ.get("DISTLLM_SEMANTIC_CACHE", "0") == "1":
-    from distllm.api.semantic_cache import SemanticCacheMiddleware
-    app.add_middleware(SemanticCacheMiddleware)
-    logger.info("SemanticCacheMiddleware registered (DISTLLM_SEMANTIC_CACHE=1)")
-
-
-# AuthMiddleware registered AFTER PluginHookMiddleware so it runs first
-# (outermost) and populates request.state before plugin hooks dispatch.
-app.add_middleware(AuthMiddleware)
-# CSRF Same-Origin middleware — validates Origin/Referer on state-changing
-# requests to prevent Cross-Site Request Forgery. Runs after CORS and security
-# headers but before AuthMiddleware so CSRF violations are caught early.
-from distllm.api.csrf_middleware import CSRFSameOriginMiddleware
-
-app.add_middleware(CSRFSameOriginMiddleware)
-
-# RequestIDMiddleware registered after AuthMiddleware so it runs before it
-# on incoming requests, ensuring request.state.request_id is set before any
-# middleware that reads it (e.g. AuthMiddleware error responses).
-app.add_middleware(RequestIDMiddleware)
-
-# RequestRateLimitMiddleware — per-IP request rate limiting
-# Registered after RequestIDMiddleware so request.state.request_id is
-# available for rate-limit error responses.
-app.add_middleware(RequestRateLimitMiddleware)
-
-# Prompt Injection Detection Middleware — detects and mitigates prompt
-# injection attacks (BLOCK / SANITIZE / FLAG). Runs after auth so blocked
-# requests don't consume resources, but before the main route handlers.
-from distllm.api.prompt_injection import PromptInjectionMiddleware
-
-app.add_middleware(PromptInjectionMiddleware)
-
-# ContentModerationMiddleware — intercepts requests/responses for toxicity,
-# PII, jailbreak, and topic-policy enforcement.  Enabled when the
-# DISTLLM_MODERATION=1 environment variable is set.
-#
-# Runs after AuthMiddleware so request.state is populated, and before
-# route handlers so blocked requests are rejected early.
-if os.environ.get("DISTLLM_MODERATION", "0") == "1":
-    from distllm.api.middleware import ContentModerationMiddleware
-    app.add_middleware(ContentModerationMiddleware)
-    logger.info("ContentModerationMiddleware registered (DISTLLM_MODERATION=1)")
-
-# Docs auth middleware — requires admin role for OpenAPI documentation pages
-
+# DocsAuthMiddleware — requires admin role on /docs, /redoc, /openapi.json.
+# Mounted from MIDDLEWARE_ORDER; its position there (inside AuthMiddleware)
+# guarantees request.state.api_key_role is already set when it runs.
+# (A prior fix had this order correct and was later reverted; the
+# middleware-order assertion tests re-lock it.)
 
 
 class _RequestTooLarge(Exception):
@@ -793,7 +718,7 @@ class RequestSizeLimitMiddleware:
             return
 
 
-app.add_middleware(RequestSizeLimitMiddleware, max_size=REQUEST_SIZE_LIMIT)
+# RequestSizeLimitMiddleware — mounted from MIDDLEWARE_ORDER.
 
 
 # Backpressure middleware
@@ -884,14 +809,7 @@ class BackpressureMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-app.add_middleware(BackpressureMiddleware)
-
-# CircuitBreakerMiddleware — protects downstream from cascade failures.
-# Registered after BackpressureMiddleware so it runs between
-# BackpressureMiddleware and the route handlers.
-from distllm.api.circuit_breaker_middleware import CircuitBreakerMiddleware
-
-app.add_middleware(CircuitBreakerMiddleware)
+# BackpressureMiddleware — mounted from MIDDLEWARE_ORDER.
 
 
 # ── Plugin system ───────────────────────────────────────────────────────────
@@ -965,41 +883,188 @@ app.include_router(cache_admin_router)
 #   * routes/experiments.py — A/B testing scaffolding; no test, doc, or SDK
 #                             client references it.
 
-# Cost tracking middleware
+# Cost tracking middleware — optional (import may fail if an optional dep is
+# missing); the table predicate skips it in that case.
 try:
     from distllm.api.cost_middleware import CostTrackingMiddleware
-    app.add_middleware(CostTrackingMiddleware)
-except ImportError:
-    pass
+except ImportError:  # pragma: no cover - optional dependency
+    CostTrackingMiddleware = None  # type: ignore[assignment,misc]
 
-# Body cache middleware — outermost, reads request body ONCE and caches it so
-# downstream middlewares (auth, rate-limit, prompt-injection) do not each
-# re-read and re-parse the body independently.
-# Registered after CostTrackingMiddleware so it wraps all inner middleware.
+from fastapi.middleware.cors import CORSMiddleware
+
 from distllm.api.body_cache_middleware import BodyCacheMiddleware
-
-app.add_middleware(BodyCacheMiddleware)
-
-# Tracing middleware — outermost, W3C Trace-Context propagation.
-# Registered LAST so it wraps the entire pipeline and captures the full
-# request lifecycle (auth, rate-limiting, inference phases).
+from distllm.api.circuit_breaker_middleware import CircuitBreakerMiddleware
+from distllm.api.csrf_middleware import CSRFSameOriginMiddleware
+from distllm.api.dedup import DedupMiddleware
+from distllm.api.middleware import ContentModerationMiddleware
+from distllm.api.prompt_injection import PromptInjectionMiddleware
+from distllm.api.quota_middleware import QuotaMiddleware
+from distllm.api.semantic_cache import SemanticCacheMiddleware
 from distllm.api.tracing_middleware import TracingMiddleware
 
-app.add_middleware(TracingMiddleware)
+class _MiddlewareSpec(NamedTuple):
+    """One row of :data:`MIDDLEWARE_ORDER`.
 
-# Observability middleware — records RED (rate/errors/duration) metrics for
-# every request.  Registered outermost so it sees the full lifecycle including
-# auth rejections.
-app.add_middleware(
-    ObservabilityMiddleware,
-    metrics_exporter=state.metrics_exporter,
+    ``name``    stable identifier used by tests / logging.
+    ``cls``     Starlette/FastAPI middleware class.
+    ``kwargs``  constructor keyword arguments for ``app.add_middleware``.
+    ``enabled`` optional predicate evaluated at import time; ``None`` means
+                unconditionally mounted.  Used for the env-gated layers
+                (Quota, SemanticCache, ContentModeration, optional Cost).
+    """
+
+    name: str
+    cls: type
+    kwargs: dict[str, Any]
+    enabled: Callable[[], bool] | None = None
+
+
+def _env_flag_enabled(var: str, default: str) -> Callable[[], bool]:
+    """Predicate: env *var* equals literal "1" (default when unset)."""
+    return lambda: os.environ.get(var, default) == "1"
+
+
+# ── MIDDLEWARE_ORDER — SINGLE SOURCE OF TRUTH ───────────────────────────────
+#
+# Tuple order is EXECUTION order: index 0 is outermost (runs first on the
+# request path, last on the response path).  ``_apply_middleware_order``
+# registers the table in REVERSE (Starlette ``add_middleware`` prepends).
+# ``setup_sso(app)`` runs AFTER the table and mounts ``SsoMiddleware`` as the
+# outermost user layer (it also includes the /v1/auth/* router).
+#
+# Placement rationale (locked by tests/api/test_middleware_order.py and
+# tests/api/test_middleware_order_assertion.py):
+#   * Observability/Tracing outside everything: see every request including
+#     auth rejections.
+#   * CORS + SecurityHeaders OUTSIDE Auth/RateLimit/CSRF/PromptInjection/
+#     RequestSizeLimit/Backpressure/CircuitBreaker and outside Dedup, so
+#     every rejection response (401/403/413/429/503) and every dedup/semantic
+#     cache hit carries Access-Control-* and CSP/X-Frame-Options headers.
+#     CORS MUST stay outside Auth so OPTIONS preflight is answered without
+#     credentials.
+#   * RequestID outside Auth so 401 error bodies carry request_id, and
+#     outside RequestRateLimit so 429 error bodies carry it too.
+#   * CSRF outside Auth: forged cross-site requests are rejected early.
+#   * Auth outside RateLimit/PromptInjection/ContentModeration/DocsAuth/
+#     Quota/SemanticCache/PluginHook/Dedup: all of those read
+#     request.state.{api_key_id,api_key_role,tenant_id} populated by Auth,
+#     and unauthenticated callers must never reach the injection classifier,
+#     the caches, or plugin hooks.
+#   * RateLimit outside PromptInjection: cheap limiter rejects before the
+#     classifier runs.
+#   * Dedup innermost: only after all gating/identity work.
+#   * Timeout innermost (just outside the router): cancels only handler work
+#     and reads request.state.request_timeout set by RequestID.
+MIDDLEWARE_ORDER: tuple[_MiddlewareSpec, ...] = (
+    _MiddlewareSpec(
+        "observability",
+        ObservabilityMiddleware,
+        {"metrics_exporter": state.metrics_exporter},
+    ),
+    _MiddlewareSpec("tracing", TracingMiddleware, {}),
+    _MiddlewareSpec("security_headers", SecurityHeadersMiddleware, {}),
+    _MiddlewareSpec(
+        "cors",
+        CORSMiddleware,
+        {
+            "allow_origins": _get_cors_origins_lazy(),
+            "allow_credentials": False,  # Security: Disable credentials for CORS
+            "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            "allow_headers": [
+                "Authorization",
+                "Content-Type",
+                "X-Request-ID",
+                "X-Request-Timeout",
+                "X-Priority",
+            ],
+            "max_age": CORS_MAX_AGE,  # Cache preflight for 10 minutes
+        },
+    ),
+    _MiddlewareSpec("body_cache", BodyCacheMiddleware, {}),
+    _MiddlewareSpec(
+        "cost_tracking",
+        CostTrackingMiddleware,  # type: ignore[arg-type]
+        {},
+        lambda: CostTrackingMiddleware is not None,
+    ),
+    _MiddlewareSpec("circuit_breaker", CircuitBreakerMiddleware, {}),
+    _MiddlewareSpec("backpressure", BackpressureMiddleware, {}),
+    _MiddlewareSpec(
+        "request_size_limit",
+        RequestSizeLimitMiddleware,
+        {"max_size": REQUEST_SIZE_LIMIT},
+    ),
+    _MiddlewareSpec("request_id", RequestIDMiddleware, {}),
+    _MiddlewareSpec("csrf", CSRFSameOriginMiddleware, {}),
+    _MiddlewareSpec("auth", AuthMiddleware, {}),
+    # ── Inside Auth: request.state carries api_key_id / api_key_role ────
+    _MiddlewareSpec("request_rate_limit", RequestRateLimitMiddleware, {}),
+    _MiddlewareSpec("prompt_injection", PromptInjectionMiddleware, {}),
+    _MiddlewareSpec(
+        "content_moderation",
+        ContentModerationMiddleware,
+        {},
+        _env_flag_enabled("DISTLLM_MODERATION", "0"),
+    ),
+    _MiddlewareSpec("docs_auth", DocsAuthMiddleware, {}),
+    _MiddlewareSpec(
+        "quota",
+        QuotaMiddleware,
+        {},
+        _env_flag_enabled("DISTLLM_QUOTA_ENABLED", "1"),
+    ),
+    _MiddlewareSpec(
+        "semantic_cache",
+        SemanticCacheMiddleware,
+        {},
+        _env_flag_enabled("DISTLLM_SEMANTIC_CACHE", "0"),
+    ),
+    _MiddlewareSpec("plugin_hook", PluginHookMiddleware, {}),
+    _MiddlewareSpec("dedup", DedupMiddleware, {}),
+    _MiddlewareSpec("timeout", TimeoutMiddleware, {}),
 )
+
+_GATED_MIDDLEWARE_LOG: dict[str, str] = {
+    "quota": "QuotaMiddleware registered (per-tenant quotas active)",
+    "semantic_cache": "SemanticCacheMiddleware registered (DISTLLM_SEMANTIC_CACHE=1)",
+    "content_moderation": "ContentModerationMiddleware registered (DISTLLM_MODERATION=1)",
+}
+
+
+def _apply_middleware_order(
+    application: FastAPI,
+    order: tuple[_MiddlewareSpec, ...],
+) -> list[str]:
+    """Register *order* (outermost first) on *application*.
+
+    Starlette ``add_middleware`` prepends, so the table is registered in
+    reverse to make table index 0 the outermost layer.  Returns the names of
+    the layers actually mounted (in outermost-first order) for tests/logs.
+    """
+    mounted: list[str] = []
+    for spec in reversed(order):
+        if spec.enabled is not None and not spec.enabled():
+            continue
+        application.add_middleware(spec.cls, **spec.kwargs)
+        mounted.append(spec.name)
+    mounted.reverse()
+    for name in mounted:
+        message = _GATED_MIDDLEWARE_LOG.get(name)
+        if message:
+            logger.info(message)
+    return mounted
+
+
+APPLIED_MIDDLEWARE: list[str] = _apply_middleware_order(app, MIDDLEWARE_ORDER)
 
 # SSO middleware — outer SSO/JWT authentication that falls through to
 # API-key auth (AuthMiddleware) when no valid SSO token is present.
 # Enables POST /v1/auth/{token,refresh,revoke}; a no-op unless DISTLLM_SSO_*
-# env vars configure a provider. Registered after tracing so it runs first,
-# matching AuthMiddleware's `request.state.auth_method == "sso"` skip path.
+# env vars configure a provider.  Mounted AFTER the MIDDLEWARE_ORDER table so
+# ``add_middleware`` prepends it as the OUTERMOST user layer (runs before
+# Observability/Tracing and matches AuthMiddleware's
+# ``request.state.auth_method == "sso"`` skip path).  It also mounts the
+# /v1/auth/* router — keep this call as the final middleware step.
 from distllm.api.sso_middleware import setup_sso
 
 setup_sso(app)
