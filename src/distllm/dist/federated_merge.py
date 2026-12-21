@@ -161,20 +161,37 @@ class FederatedMergeCoordinator:
             return state
 
     def unregister_node(self, node_id: str) -> None:
-        """Remove a node from federated training."""
+        """Remove a node from federated training.
+
+        SECURITY: also drop the node's registered public key so a removed
+        (or later re-registered) node does not silently retain its old
+        credential.
+        """
         with self._lock:
             self._nodes.pop(node_id, None)
+            self._node_public_keys.pop(node_id, None)
 
-    def register_node_public_key(self, node_id: str, public_key: Any) -> None:
+    def register_node_public_key(self, node_id: str, public_key: Any) -> bool:
         """Register a node's Ed25519 public key for submission verification.
 
         Once a key is registered, ``submit_node_adapter`` REQUIRES a valid
         signature from that node (fail closed), so a submission cannot be
         forged or tampered with.  Accepts an Ed25519 key object, raw bytes, or
         the base64 string produced by ``distllm.dist.byzantine``.
+
+        Re-registering replaces the stored key cleanly (rotation): the old
+        key stops verifying immediately.  Returns True if an existing key
+        was replaced, False if this is the node's first key.
         """
         with self._lock:
+            replaced = node_id in self._node_public_keys
             self._node_public_keys[node_id] = _decode_public_key(public_key)
+            if replaced:
+                logger.warning(
+                    f"Node {node_id}: public key replaced (rotation) — "
+                    "previous key no longer verifies submissions"
+                )
+            return replaced
 
     # ── Round Management ────────────────────────────────────────────────
 

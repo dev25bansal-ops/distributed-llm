@@ -88,7 +88,9 @@ class TestRegisterPublicKeyRoute:
             headers=_auth(admin_key),
         )
         assert resp.status_code == 200, resp.text
-        assert resp.json() == {"status": "registered", "node_id": "n1"}
+        assert resp.json() == {
+            "status": "registered", "node_id": "n1", "replaced": False
+        }
         # Key is really in the coordinator.
         assert "n1" in coord._node_public_keys
 
