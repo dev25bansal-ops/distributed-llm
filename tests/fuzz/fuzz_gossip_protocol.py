@@ -57,10 +57,10 @@ _FUZZ_SETTINGS = dict(
     ],
 )
 
-# Make sure dev/insecure mode is enabled so we can instantiate the protocol
-# without a pre-configured shared key. The fuzzer never needs to perform a
-# real network exchange; the protocol object itself is the system under test.
-os.environ.setdefault("DISTLLM_DEV_MODE", "1")
+# Every GossipProtocol above is constructed with an explicit ``hmac_key``
+# (see ``_make_protocol``), so no module-level insecure-mode env override is
+# needed — and a module-level ``DISTLLM_DEV_MODE`` set at import time leaked
+# into every later test in the same pytest session.
 
 from distllm.dist.p2p.gossip import (  # noqa: E402
     GossipProtocol,

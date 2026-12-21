@@ -96,7 +96,14 @@ class _CoordinatorMock:
 
 @pytest.fixture(autouse=True)
 def _reset_store():
-    """Reset the singleton key store and configure a test admin key."""
+    """Reset the singleton key store and configure a test admin key.
+
+    ``API_KEYS`` is snapshotted and restored: leaving it set after this
+    module ran makes ``ApiKeyStore._load`` prefer this test key over the
+    per-test ``API_KEY`` other modules install, and every later request
+    401'd when files ran in the same session (e.g. tests/api/test_batch.py).
+    """
+    saved = os.environ.get("API_KEYS")
     os.environ["API_KEYS"] = (
         '{"keys": ['
         '{"key": "' + _TEST_ADMIN_KEY + '", "role": "admin", "label": "test-scheduler-admin"},'
@@ -105,6 +112,10 @@ def _reset_store():
     )
     reset_api_key_store()
     yield
+    if saved is None:
+        os.environ.pop("API_KEYS", None)
+    else:
+        os.environ["API_KEYS"] = saved
     reset_api_key_store()
 
 

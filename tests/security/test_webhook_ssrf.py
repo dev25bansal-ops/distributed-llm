@@ -51,6 +51,22 @@ def _isolate_env(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _reset_api_key_store():
+    """Reset the global ApiKeyStore singleton around each test.
+
+    ``test_full_stack_low_priv_key_gets_403_on_register`` calls
+    ``get_api_key_store().add_key(...)`` on the process-wide singleton;
+    without a reset those keys persist for every later test in the same
+    pytest session.
+    """
+    from distllm.core.api_key_store import reset_api_key_store
+
+    reset_api_key_store()
+    yield
+    reset_api_key_store()
+
+
 @pytest.fixture()
 def webhook_store(tmp_path, monkeypatch):
     """Point PersistentStore at a temp dir and reset the module cache."""
