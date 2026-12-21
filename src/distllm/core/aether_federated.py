@@ -31,6 +31,8 @@ from typing import Any
 
 from loguru import logger
 
+from distllm.dist.federated_merge import SecureAggregator
+
 # ---------------------------------------------------------------------------
 # Optional torch
 # ---------------------------------------------------------------------------
@@ -85,12 +87,22 @@ class FederatedConfig:
         local_batch_size: Batch size for local training.
         learning_rate: Learning rate for local SGD.
         aggregation: Aggregation strategy -- ``"fedavg"``, ``"secure"``,
-            or ``"robust"``.
+            or ``"robust"``.  ``"secure"`` requires ``pairwise_keys`` (see
+            below); without them secure aggregation fails loudly
+            (ValueError) instead of silently returning the fedavg mean.
         robust_f: Number of Byzantine workers to tolerate (for robust
             trimmed-mean aggregation).
         min_clients: Minimum number of clients required per round.
         timeout: Maximum seconds to wait for client gradients per round.
         seed: Random seed for reproducibility.
+        pairwise_keys: Optional ``dict[(client_a, client_b) -> 32-byte
+            key]`` symmetric key material for :class:`SecureAggregator`.
+            Required when ``aggregation == "secure"``: clients mask their
+            gradients with ``SecureAggregator.split_gradients`` and the
+            server sums the masked shares with
+            ``SecureAggregator.aggregate_received_shares`` (masks cancel,
+            recovering the exact plain mean).  Missing keys for any pair
+            makes construction raise ValueError.
     """
     num_rounds: int = 10
     local_epochs: int = 1
@@ -101,6 +113,7 @@ class FederatedConfig:
     min_clients: int = 2
     timeout: float = 300.0
     seed: int = 42
+    pairwise_keys: dict[tuple[str, str], bytes] | None = None
 
 
 @dataclass
@@ -506,7 +519,7 @@ class GradientAggregator:
 
         Returns a 3-D structure ``masks[i][j]`` = mask that client *i*
         should **add** for the pair *(i, j)*.  Client *j* will **subtract**
-        the same mask, so they cancel in the sum.
+        the same mask values, so they cancel in the sum.
 
         Usage::
 
@@ -515,10 +528,25 @@ class GradientAggregator:
             # client 1:  masked_1 = [g - masks[1][0] + masks[1][2] for g in grads_1]
             # client 2:  masked_2 = [g - masks[2][0] - masks[2][1] for g in grads_2]
 
+        Security notes (SEC-5):
+          * Each unordered pair (i, j) draws from its OWN independent RNG
+            stream keyed by the pair, not one shared stream, so masks for
+            different pairs are independent.
+          * ``masks[i][j]`` and ``masks[j][i]`` hold independent tensor
+            copies (``.clone()``) with identical values — never the same
+            tensor object.  Aliasing let a client subtract the exact tensor
+            object it added; the two directions are separate storage now.
+          * The seed is deterministic by design (reproducibility); for real
+            privacy derive the per-pair seed from shared secret key material
+            (as :class:`SecureAggregator` does) rather than passing a public
+            seed.  This helper is a test/utility shim, not the production
+            masking path.
+
         Args:
             num_clients: Number of clients.
             ref_gradients: Reference gradient list (used for shapes / dtypes).
-            seed: Base random seed.
+            seed: Base random seed (pair masks are derived from
+                ``seed`` mixed with the pair index).
             device: Device for generated masks.
 
         Returns:
@@ -526,20 +554,22 @@ class GradientAggregator:
             lists and should be ignored).
         """
         _require_torch()
-        rng = torch.Generator(device=device).manual_seed(seed)
         masks: list[list[list[torch.Tensor]]] = [
             [[] for _ in range(num_clients)] for _ in range(num_clients)
         ]
         for i in range(num_clients):
             for j in range(i + 1, num_clients):
+                # Independent stream per unordered pair (i, j).
+                pair_seed = (seed * 1_000_003 + i * 9_176 + j * 31_337 + 1) % (2**63 - 1)
+                rng = torch.Generator(device=device).manual_seed(pair_seed)
                 pair_masks: list[torch.Tensor] = []
                 for ref in ref_gradients:
                     m = torch.zeros_like(ref, device=device, dtype=ref.dtype)
                     m.normal_(generator=rng)
                     pair_masks.append(m)
                 masks[i][j] = pair_masks
-                # Client j subtracts the same mask.
-                masks[j][i] = pair_masks
+                # Client j subtracts the same VALUES, from an independent copy.
+                masks[j][i] = [m.clone() for m in pair_masks]
         return masks
 
     # ------------------------------------------------------------------
@@ -646,6 +676,81 @@ class FederatedTrainer:
 
         # Convergence
         self._best_loss: float = float("inf")
+
+    # ------------------------------------------------------------------
+    # Secure aggregation (SEC-5): real SecureAggregator, fail-loud
+    # ------------------------------------------------------------------
+    def _secure_aggregate(
+        self,
+        client_grads: list[list[torch.Tensor]],
+        client_ids: list[str],
+        round_nonce: bytes,
+    ) -> list[torch.Tensor]:
+        """Aggregate client gradients with SecureAggregator (masks cancel).
+
+        Each client masks its gradients with
+        ``SecureAggregator.split_gradients`` using the pairwise keys from
+        ``FederatedConfig.pairwise_keys``; the server-side collector sums
+        the masked shares with ``aggregate_received_shares`` and divides by
+        the participant count, recovering the exact plain mean.
+
+        Raises:
+            ValueError: If ``pairwise_keys`` is not configured — a ``secure``
+                aggregation without keys is a silent no-op and must fail
+                loudly instead.
+        """
+        keys = self._config.pairwise_keys
+        if not keys:
+            raise ValueError(
+                "aggregation='secure' requires pairwise_keys; masks cannot "
+                "be generated"
+            )
+        if len(client_ids) != len(client_grads):
+            raise ValueError(
+                f"client_ids ({len(client_ids)}) and client_grads "
+                f"({len(client_grads)}) length mismatch"
+            )
+        if len(client_ids) == 1:
+            return [g.detach().clone() for g in client_grads[0]]
+
+        masked_by_client: dict[str, dict[str, list[torch.Tensor]]] = {}
+        for cid, grads in zip(client_ids, client_grads):
+            peers = [c for c in client_ids if c != cid]
+            agg = SecureAggregator(
+                node_id=cid,
+                peer_ids=peers,
+                pairwise_keys=keys,
+                round_nonce=round_nonce,
+            )
+            masked_by_client[cid] = agg.split_gradients(grads)
+
+        collector = client_ids[0]
+        received = {
+            cid: masked_by_client[cid][collector] for cid in client_ids[1:]
+        }
+        collector_agg = SecureAggregator(
+            node_id=collector,
+            peer_ids=client_ids[1:],
+            pairwise_keys=keys,
+            round_nonce=round_nonce,
+        )
+        summed = collector_agg.aggregate_received_shares(
+            client_grads[0], received
+        )
+        num_clients = len(client_ids)
+        return [t / num_clients for t in summed]
+
+    def _secure_client_ids(self, num_clients: int) -> list[str]:
+        """Client ids used for secure aggregation in train/train_lora.
+
+        Registered client ids are used when exactly ``num_clients`` clients
+        are registered (the server's view); otherwise stable synthetic ids
+        ``client-0 .. client-{n-1}`` are used.  ``pairwise_keys`` must be
+        keyed by these ids.
+        """
+        if len(self._clients) == num_clients:
+            return list(self._clients.keys())
+        return [f"client-{i}" for i in range(num_clients)]
 
     # ------------------------------------------------------------------
     # Client registration (server)
@@ -766,7 +871,11 @@ class FederatedTrainer:
             if agg_strategy == "fedavg":
                 averaged = self._aggregator.fedavg(client_grads)
             elif agg_strategy == "secure":
-                averaged = self._aggregator.secure_aggregate(client_grads)
+                averaged = self._secure_aggregate(
+                    client_grads,
+                    self._secure_client_ids(len(client_grads)),
+                    round_nonce=f"aether-train-round-{round_idx + 1}".encode(),
+                )
             elif agg_strategy == "robust":
                 averaged = self._aggregator.robust_aggregate(
                     client_grads, self._config.robust_f
@@ -934,7 +1043,11 @@ class FederatedTrainer:
             if agg_strategy == "fedavg":
                 averaged = self._aggregator.fedavg(client_grads)
             elif agg_strategy == "secure":
-                averaged = self._aggregator.secure_aggregate(client_grads)
+                averaged = self._secure_aggregate(
+                    client_grads,
+                    self._secure_client_ids(len(client_grads)),
+                    round_nonce=f"aether-lora-round-{round_idx + 1}".encode(),
+                )
             elif agg_strategy == "robust":
                 averaged = self._aggregator.robust_aggregate(
                     client_grads, self._config.robust_f
@@ -1035,7 +1148,14 @@ class FederatedTrainer:
         if agg_strategy == "fedavg":
             averaged = self._aggregator.fedavg(grad_list)
         elif agg_strategy == "secure":
-            averaged = self._aggregator.secure_aggregate(grad_list)
+            averaged = self._secure_aggregate(
+                grad_list,
+                list(client_gradients.keys()),
+                round_nonce=(
+                    f"aether-aggregate-"
+                    f"{len(self._round_stats) + 1}".encode()
+                ),
+            )
         elif agg_strategy == "robust":
             averaged = self._aggregator.robust_aggregate(
                 grad_list, self._config.robust_f

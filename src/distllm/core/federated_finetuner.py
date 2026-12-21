@@ -22,7 +22,14 @@ Privacy (honest contract — audit A-C2):
   Gaussian noise calibrated to that round's share of the (epsilon, delta)
   budget, spend accumulates in ``stats["dp_cumulative_epsilon"]``, and
   ``run()`` stops when the budget is exhausted.
-- Secure aggregation via additive secret sharing (see federated_merge.py)
+- Secure aggregation via additive secret sharing (see federated_merge.py):
+  pass ``pairwise_keys`` (one 32-byte symmetric key per unordered peer
+  pair) to mask local gradients with ``SecureAggregator.split_gradients``
+  before broadcast and to aggregate received masked shares with
+  ``SecureAggregator.aggregate_received_shares`` — the pairwise masks cancel
+  so the recovered sum equals the plain sum of gradients.  Without
+  ``pairwise_keys`` the legacy behaviour is kept UNCHANGED and a WARNING is
+  logged each round that gradients are broadcast unmasked.
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ from typing import Any
 
 from distllm._optional_deps import optional_import
 from distllm.core.federated_incentives import CreditLedger
+from distllm.dist.federated_merge import SecureAggregator
 
 torch = optional_import("torch")
 from loguru import logger
@@ -101,7 +109,12 @@ class FederatedFineTuner:
         lora_adapter: Callable returning LoRA parameters.
         apply_gradients: Callable to apply merged gradients to LoRA weights.
         gossip_broadcast: Callable to send data to peers.
-        gossip_receive: Callable to receive data from peers.
+        gossip_receive: Callable ``gossip_receive(timeout=30.0)`` returning
+            one peer message dict (``{"peer_id", "gradients", "round",
+            "masked"?}``) or ``None`` when the queue is empty.  It is called
+            repeatedly (at most once per configured peer, stopping early on
+            ``None`` or once every configured peer has reported) so a
+            multi-peer round can deliver one message per peer.
         local_steps: Training steps per round.
         num_rounds: Total federated rounds.
         learning_rate: SGD learning rate for gradient updates.
@@ -121,6 +134,15 @@ class FederatedFineTuner:
         dp_noise_multiplier: Explicit noise multiplier (> 0).  When left at
             0.0, sigma is auto-derived from the per-round share of
             (dp_epsilon, dp_delta).
+        pairwise_keys: Optional ``dict[(peer_a, peer_b) -> 32-byte key]``
+            pairwise key material for :class:`SecureAggregator`.  When
+            given, this node masks its gradients with
+            ``SecureAggregator.split_gradients`` before broadcasting (payload
+            carries ``"masked": True``) and aggregates received masked shares
+            with ``SecureAggregator.aggregate_received_shares``, so pairwise
+            masks cancel and the recovered mean equals the plain mean.  When
+            ``None`` (default), gradients are broadcast unmasked and a
+            WARNING is logged each round.
     """
 
     def __init__(
@@ -142,6 +164,7 @@ class FederatedFineTuner:
         fedprox_mu: float = 0.0,
         global_model_params: list[torch.Tensor] | None = None,
         credit_ledger: CreditLedger | None = None,
+        pairwise_keys: dict[tuple[str, str], bytes] | None = None,
     ):
         self._node_id = node_id
         # Federated incentive ledger (M14): credited per successful round.
@@ -153,6 +176,9 @@ class FederatedFineTuner:
         self._local_steps = local_steps
         self._num_rounds = num_rounds
         self._lr = learning_rate
+        # Secure aggregation (SEC-5): pairwise key material for
+        # SecureAggregator; None = legacy unmasked broadcast (+ WARNING).
+        self._pairwise_keys = pairwise_keys
 
         self._round = 0
         self._lock = threading.Lock()
@@ -163,6 +189,11 @@ class FederatedFineTuner:
         # sent by legacy peers without a ``round`` field) are treated as
         # belonging to the current round.
         self._received_rounds: dict[str, int] = {}
+        # SEC-5 masked shares (received when pairwise_keys is configured) and
+        # the round they belong to — consumed by the secure aggregate step,
+        # not by plain averaging.
+        self._received_masked: dict[str, list[torch.Tensor]] = {}
+        self._received_masked_rounds: dict[str, int] = {}
 
         # Algorithm selection
         self._algorithm = algorithm.lower()
@@ -383,8 +414,16 @@ class FederatedFineTuner:
             if stored_round != self._round
         ]
         for pid in stale_peers:
-            del self._received_grads[pid]
+            self._received_grads.pop(pid, None)
             del self._received_rounds[pid]
+        stale_masked = [
+            pid
+            for pid, stored_round in self._received_masked_rounds.items()
+            if stored_round != self._round
+        ]
+        for pid in stale_masked:
+            del self._received_masked[pid]
+            del self._received_masked_rounds[pid]
 
         # Step 1: Local training
         local_grads = local_train_fn(self._local_steps)
@@ -398,54 +437,166 @@ class FederatedFineTuner:
             local_grads = self._add_dp_noise(local_grads)
 
         # Step 2: Broadcast gradients to peers
+        #
+        # SEC-5 secure aggregation: when pairwise_keys were configured, mask
+        # the (DP-processed) local gradients with SecureAggregator before
+        # they leave the node.  Without pairwise keys the legacy behaviour
+        # is kept byte-for-byte, but the unmasked broadcast is called out
+        # loudly so nobody mistakes the docstring for a guarantee.
+        masked_payload: list[torch.Tensor] | None = None
+        if self._pairwise_keys is not None and self._peers:
+            aggregator = SecureAggregator(
+                node_id=self._node_id,
+                peer_ids=sorted(self._peers),
+                pairwise_keys=self._pairwise_keys,
+                round_nonce=f"round-{self._round}".encode(),
+            )
+            # split_gradients returns one copy per peer; every peer receives
+            # the same masked vector (the node's own mask), so use any one.
+            first_peer = sorted(self._peers)[0]
+            masked_payload = aggregator.split_gradients(local_grads)[first_peer]
+            send_grads = masked_payload
+        elif self._pairwise_keys is None and self._peers and self._broadcast is not None:
+            logger.warning(
+                f"[{self._node_id}] pairwise_keys not configured: "
+                f"broadcasting UNMASKED gradients to {sorted(self._peers)} "
+                f"— secure aggregation is NOT in effect for round "
+                f"{self._round}"
+            )
+            send_grads = local_grads
+        else:
+            send_grads = local_grads
+
         if self._broadcast is not None:
+            payload: dict[str, Any] = {"gradients": send_grads, "round": self._round}
+            if masked_payload is not None:
+                payload["masked"] = True
             for peer_id in self._peers:
                 try:
-                    self._broadcast(peer_id, {"gradients": local_grads, "round": self._round})
+                    self._broadcast(peer_id, payload)
                     self._stats["peers_contacted"] += 1
                 except Exception as e:
                     logger.warning(f"Failed to broadcast to {peer_id}: {e}")
 
         # Step 3: Receive peer gradients (with timeout)
+        #
+        # Drain the gossip queue: receive() returns ONE message per call (or
+        # None when empty).  Call it repeatedly — at most once per configured
+        # peer (or once when no peers are configured) — stopping on None or
+        # once every configured peer has reported.  Previously it was called
+        # exactly once per round, so a 2+-peer round ingested only one peer's
+        # message (the next queued one was consumed a round later and dropped
+        # as stale).
         if self._receive is not None:
-            try:
-                peer_data = self._receive(timeout=30.0)
-                if peer_data and "gradients" in peer_data:
+            max_messages = max(1, len(self._peers))
+            for _ in range(max_messages):
+                peer_data = None
+                try:
+                    peer_data = self._receive(timeout=30.0)
+                except Exception:
+                    # CQ-08: best-effort: failure is non-fatal (optional
+                    # capability / telemetry / cleanup).
+                    break
+                if not peer_data:
+                    break
+                try:
+                    if not isinstance(peer_data, dict) or "gradients" not in peer_data:
+                        if (
+                            self._peers
+                            and all(
+                                p in self._received_grads or p in self._received_masked
+                                for p in self._peers
+                            )
+                        ):
+                            break
+                        continue
                     msg_round = peer_data.get("round")
                     # Round-version guard (audit F-018): only accept
                     # gradients produced for the round in progress.
                     # Messages without a ``round`` field (legacy senders)
                     # are treated as current-round.
-                    if msg_round is None or msg_round == self._round:
-                        peer_id = peer_data.get("peer_id", "unknown")
-                        grads_payload = peer_data["gradients"]
-                        # Structural guard: a peer-supplied payload that is
-                        # not a list/tuple of tensors used to crash
-                        # _average_gradients (len()/shape TypeError) outside
-                        # this try-block.  Drop it loudly instead.
-                        if isinstance(grads_payload, (list, tuple)) and all(
-                            isinstance(g, torch.Tensor) for g in grads_payload
-                        ):
-                            self._received_grads[peer_id] = grads_payload
-                            self._received_rounds[peer_id] = self._round
-                        else:
-                            logger.warning(
-                                f"Ignoring malformed gradients payload from "
-                                f"{peer_id}: expected a list of tensors, got "
-                                f"{type(grads_payload).__name__}"
-                            )
-                    else:
+                    if msg_round is not None and msg_round != self._round:
                         logger.warning(
                             f"Dropping stale gradients from "
                             f"{peer_data.get('peer_id', 'unknown')}: message "
                             f"round {msg_round} != current round {self._round}"
                         )
-            except Exception:
-                # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
-                pass
+                        continue
+                    # Unknown-peer rejection: a message's peer_id must be a
+                    # configured peer (SecureAggregator has the same rule —
+                    # unknown peer ids raise); a missing peer_id is dropped
+                    # too (previously stored under the literal 'unknown').
+                    peer_id = peer_data.get("peer_id")
+                    if peer_id is None:
+                        logger.warning(
+                            "Dropping peer message with missing peer_id: "
+                            "cannot attribute gradients to a configured peer"
+                        )
+                        continue
+                    try:
+                        is_known = peer_id in self._peers
+                    except TypeError:
+                        is_known = False
+                    if not is_known:
+                        logger.warning(
+                            f"Dropping gradients from unknown peer_id "
+                            f"{peer_id!r}: not in configured peers "
+                            f"{sorted(self._peers)}"
+                        )
+                        continue
+                    grads_payload = peer_data["gradients"]
+                    # Structural guard: a peer-supplied payload that is not a
+                    # list/tuple of tensors used to crash _average_gradients
+                    # (len()/shape TypeError) outside this try-block.
+                    if not (
+                        isinstance(grads_payload, (list, tuple))
+                        and all(isinstance(g, torch.Tensor) for g in grads_payload)
+                    ):
+                        logger.warning(
+                            f"Ignoring malformed gradients payload from "
+                            f"{peer_id}: expected a list of tensors, got "
+                            f"{type(grads_payload).__name__}"
+                        )
+                        continue
+                    if self._pairwise_keys is not None:
+                        # SEC-5: peer shares are masked; record them
+                        # separately so the secure aggregation step can sum
+                        # them with SecureAggregator (masks cancel with our
+                        # own masked vector).  Fall back to legacy storage
+                        # if the peer did not mark its payload as masked.
+                        if peer_data.get("masked"):
+                            self._received_masked[peer_id] = grads_payload
+                            self._received_masked_rounds[peer_id] = self._round
+                            # Tracked separately from _received_rounds:
+                            # masked shares go to _secure_aggregate_gradients,
+                            # never to the plain _average_gradients path.
+                        else:
+                            logger.warning(
+                                f"Peer {peer_id} sent an unmasked payload "
+                                f"while pairwise_keys are configured; "
+                                f"treating it as legacy plain gradients"
+                            )
+                            self._received_grads[peer_id] = grads_payload
+                            self._received_rounds[peer_id] = self._round
+                    else:
+                        self._received_grads[peer_id] = grads_payload
+                        self._received_rounds[peer_id] = self._round
+                except Exception:
+                    continue
+                if (
+                    self._peers
+                    and all(
+                        p in self._received_grads or p in self._received_masked
+                        for p in self._peers
+                    )
+                ):
+                    break
 
-        # Step 4: Average gradients
-        merged = self._average_gradients(local_grads)
+        # Step 4: Average gradients (or secure aggregate when keys are set)
+        if self._pairwise_keys is not None and self._received_masked:
+            merged = self._secure_aggregate_gradients(local_grads)
+        else:
+            merged = self._average_gradients(local_grads)
 
         # Step 5: Apply merged gradients
         if self._apply_gradients is not None:
@@ -466,9 +617,49 @@ class FederatedFineTuner:
             "round": self._round,
             "local_steps": self._local_steps,
             "peers": len(self._peers),
-            "gradients_received": len(self._received_grads),
+            "gradients_received": len(self._received_grads)
+            + len(self._received_masked),
+            "secure_aggregation": self._pairwise_keys is not None
+            and len(self._received_masked) == len(self._peers)
+            and len(self._peers) > 0,
             "elapsed_s": round(elapsed, 2),
         }
+
+    def _secure_aggregate_gradients(
+        self, local_grads: list[torch.Tensor]
+    ) -> list[torch.Tensor]:
+        """Aggregate masked peer shares via SecureAggregator (SEC-5).
+
+        Requires full participation: every configured peer must have
+        delivered a masked share for the current round (otherwise dead-edge
+        mask terms cannot cancel and the result would be residual-shifted).
+        With full participation the pairwise masks cancel and the returned
+        list is the MEAN over all participants (own + peers), matching the
+        FedAvg denominator.
+        """
+        peers = sorted(self._peers)
+        received = {
+            pid: shares
+            for pid, shares in self._received_masked.items()
+            if self._received_masked_rounds.get(pid, self._round) == self._round
+        }
+        if not peers or len(received) < len(peers):
+            missing = [p for p in peers if p not in received]
+            logger.warning(
+                f"[{self._node_id}] incomplete secure aggregation: missing "
+                f"masked share(s) from {missing}; falling back to local "
+                f"gradients only (secure aggregate requires full participation)"
+            )
+            return local_grads
+        aggregator = SecureAggregator(
+            node_id=self._node_id,
+            peer_ids=peers,
+            pairwise_keys=self._pairwise_keys,
+            round_nonce=f"round-{self._round}".encode(),
+        )
+        summed = aggregator.aggregate_received_shares(local_grads, received)
+        num_participants = len(peers) + 1
+        return [t / num_participants for t in summed]
 
     def mark_round_failure(self, node_id: str) -> None:
         """Record a failed/abandoned round for *node_id* (M14 reputation)."""
