@@ -48,6 +48,11 @@ class SharedCacheEntry:
     created_at: float = field(default_factory=time.time)
     access_count: int = 0
     last_accessed: float = field(default_factory=time.time)
+    # Monotonic tiebreaker for LRU eviction. On platforms with a coarse
+    # time.time() (Windows CI ticks ~15.6 ms), store()+lookup() in the same
+    # tick produce equal last_accessed values, so min() over the timestamp
+    # alone picked an arbitrary victim. This counter orders ties exactly.
+    last_access_seq: int = 0
 
 
 class CrossModelPrefixSharing:
@@ -69,6 +74,7 @@ class CrossModelPrefixSharing:
         self._max_entries = max_entries
         self._default_ttl = default_ttl
         self._lock = threading.Lock()
+        self._access_seq = 0
 
         self._stats = {
             "cross_model_hits": 0,
@@ -127,6 +133,8 @@ class CrossModelPrefixSharing:
         with self._lock:
             if len(self._cache) >= self._max_entries:
                 self._evict_lru()
+            self._access_seq += 1
+            entry.last_access_seq = self._access_seq
             self._cache[f"{model_id}:{prefix_hash}"] = entry
 
         return prefix_hash
@@ -165,6 +173,8 @@ class CrossModelPrefixSharing:
             if entry and entry.token_ids == token_ids and not self._is_expired(entry):
                 entry.access_count += 1
                 entry.last_accessed = time.time()
+                self._access_seq += 1
+                entry.last_access_seq = self._access_seq
                 return entry
 
             # 2. Base model match
@@ -179,6 +189,8 @@ class CrossModelPrefixSharing:
                         if shared > 0:
                             entry.access_count += 1
                             entry.last_accessed = time.time()
+                            self._access_seq += 1
+                            entry.last_access_seq = self._access_seq
                             self._stats["cross_model_hits"] += 1
                             self._stats["entries_shared"] += 1
                             return self._result_with_shared(entry, shared)
@@ -201,6 +213,8 @@ class CrossModelPrefixSharing:
                         if shared > 0:
                             entry.access_count += 1
                             entry.last_accessed = time.time()
+                            self._access_seq += 1
+                            entry.last_access_seq = self._access_seq
                             self._stats["cross_model_hits"] += 1
                             self._stats["entries_shared"] += 1
                             return self._result_with_shared(entry, shared)
@@ -214,14 +228,17 @@ class CrossModelPrefixSharing:
         return h.hexdigest()[:16]
 
     def _is_expired(self, entry: SharedCacheEntry) -> bool:
-        return time.time() > entry.created_at + self._default_ttl
+        return time.time() >= entry.created_at + self._default_ttl
 
     def _evict_lru(self) -> None:
         if not self._cache:
             return
         oldest_key = min(
             self._cache,
-            key=lambda k: self._cache[k].last_accessed,
+            key=lambda k: (
+                self._cache[k].last_accessed,
+                self._cache[k].last_access_seq,
+            ),
         )
         del self._cache[oldest_key]
 

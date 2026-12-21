@@ -491,7 +491,7 @@ class PricingManager:
     def get_all_pricing(self, force_refresh: bool = False) -> list[InstancePricing]:
         """Get pricing from all providers, using cache if fresh."""
         now = time.time()
-        if force_refresh or not self._cache or (now - self._last_refresh) > self._cache_ttl:
+        if force_refresh or not self._cache or (now - self._last_refresh) >= self._cache_ttl:
             self.refresh()
         return list(self._cache)
 
@@ -574,5 +574,5 @@ class PricingManager:
 
     @property
     def is_stale(self) -> bool:
-        return (time.time() - self._last_refresh) > self._cache_ttl
+        return (time.time() - self._last_refresh) >= self._cache_ttl
 
