@@ -154,7 +154,6 @@ class ModelHub:
         # --- 1. Download & parse the index ---
         from distllm.models.safetensors_index import SafetensorsIndex
 
-        last_error = None
         index: SafetensorsIndex | None = None
         for attempt in range(self.max_retries):
             try:
@@ -165,7 +164,6 @@ class ModelHub:
                 index = SafetensorsIndex.from_hub(model_name, revision, token)
                 break
             except Exception as e:
-                last_error = e
                 wait = 2**attempt
                 logger.warning(f"Index fetch failed: {e}. Retrying in {wait}s...")
                 from time import sleep
@@ -485,11 +483,12 @@ class ModelHub:
         )
 
     def _verify_download_integrity(self, download_path: str) -> None:
-        """Verify SHA-256 integrity of downloaded model files.
+        """Record SHA-256 digests of downloaded ``.safetensors`` files.
 
-        Checks .safetensors files against their SHA-256 hashes.
-        Logs warnings for files that don't match but doesn't fail
-        (HuggingFace Hub already verifies during download).
+        Hashes each ``.safetensors`` file and logs its digest at debug
+        level. There is no expected hash to compare against here
+        (HuggingFace Hub verifies checksums during download), so this
+        never fails the download.
         """
         import hashlib
         from pathlib import Path
