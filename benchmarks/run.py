@@ -143,8 +143,16 @@ class BenchmarkResult:
 # ── GPU Optimizations ──────────────────────────────────────────────────────────
 
 def _enable_gpu_optimizations():
-    """Enable TF32 matmul and cuDNN autotune for maximum GPU throughput."""
-    import torch
+    """Enable TF32 matmul and cuDNN autotune for maximum GPU throughput.
+
+    No-op when torch is not installed: the CPU-compatible benchmarks
+    (kv-cache-hit-rate, network-util, throughput-dist) must be runnable on
+    a runner that only has the base/dev deps (no torch).
+    """
+    try:
+        import torch
+    except ImportError:
+        return
     torch.backends.cuda.matmul.allow_tf32 = True
     if hasattr(torch.backends, "cudnn"):
         torch.backends.cudnn.benchmark = True

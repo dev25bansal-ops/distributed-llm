@@ -51,11 +51,16 @@ jobs:
       - name: Compare with baseline
         id: compare
         run: |
+          # --threshold 0.15 is read as a fraction (15%); --tolerance is a
+          # percentage so 0.15 would have meant 0.15%. The compare output is
+          # teed to the report path read by the "Post regression report" step
+          # (--output only applies together with --run); pipefail keeps the
+          # gate's non-zero exit status through tee.
+          set -o pipefail
           python -m benchmarks.regression_check \
             --current benchmarks/results/throughput_$(date +%Y%m%d).json \
             --baseline benchmarks/baseline.json \
-            --tolerance 0.15 \
-            --output benchmarks/results/regression_$(date +%Y%m%d).md
+            --threshold 0.15 2>&1 | tee benchmarks/results/regression_${{ github.run_id }}.md
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
@@ -93,8 +98,10 @@ jobs:
 
       - name: Run pipeline throughput benchmarks
         run: |
+          # "tiny" is not a MODEL_REGISTRY key; smol135m (SmolLM-135M) is the
+          # tiny model.
           python -m benchmarks.cluster_benchmark \
-            --models tiny \
+            --models smol135m \
             --clusters 1 2 \
             --format json \
             --output benchmarks/results/pipeline_$(date +%Y%m%d).json

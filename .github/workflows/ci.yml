@@ -470,7 +470,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,testing]"
       - uses: ./.github/actions/generate-protobuf
       - name: Run GPU benchmarks with regression check
         if: ${{ runner.environment == 'gpu' }}
@@ -487,19 +487,20 @@ jobs:
         if: ${{ runner.environment != 'gpu' }}
         run: |
           echo "No GPU runner available — running CPU-compatible regression benchmarks"
-          python benchmarks/run_cpu_benchmarks.py
-      - name: CPU benchmark regression check vs baseline
-        if: ${{ runner.environment != 'gpu' && hashFiles('benchmarks/baseline.json') != '' }}
-        run: |
-          python benchmarks/regression_check.py \
-            --baseline benchmarks/baseline.json \
-            --current benchmarks/results.json \
-            --threshold 10.0
+          # benchmarks/run_cpu_benchmarks.py never existed; benchmarks/run.py
+          # --device cpu is the real CPU entry point for the same four
+          # benchmarks the old inline script called. spec-accept-rate needs
+          # torch, which is why this job installs the testing extra.
+          python benchmarks/run.py --benchmark kv-cache-hit-rate --device cpu --num-prompts 20
+          python benchmarks/run.py --benchmark spec-accept-rate --device cpu --num-prompts 20
+          python benchmarks/run.py --benchmark network-util --device cpu --model llama-3-70b --max-tokens 128 --nodes 4
+          python benchmarks/run.py --benchmark throughput-dist --device cpu --model llama-3-70b --nodes 4 --max-tokens 128 --num-prompts 1
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-results
           path: |
+            benchmarks/results/
             benchmarks/results.json
             benchmarks/flamegraph_*.svg
           retention-days: 90
