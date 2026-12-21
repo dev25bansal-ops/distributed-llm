@@ -28,13 +28,13 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum, auto
+from enum import StrEnum, auto
 from typing import Any
 
 from loguru import logger
 
 
-class MigrationState(str, Enum):
+class MigrationState(StrEnum):
     """State of a layer migration."""
     IDLE = "idle"
     DRAINING = "draining"          # Stop sending new requests to source

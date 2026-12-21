@@ -17,14 +17,14 @@ Usage::
 
 from __future__ import annotations
 
-import enum
 import threading
 import time
+from enum import StrEnum
 
 from loguru import logger
 
 
-class CoordinatorRole(str, enum.Enum):
+class CoordinatorRole(StrEnum):
     """Roles a coordinator can assume in the cluster."""
 
     INIT = "init"

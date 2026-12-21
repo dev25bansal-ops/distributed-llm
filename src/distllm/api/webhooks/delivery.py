@@ -8,7 +8,6 @@ queuing, and thread-safe in-memory storage.
 from __future__ import annotations
 
 import asyncio
-import enum
 import hashlib
 import hmac
 import json
@@ -18,6 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
+from enum import StrEnum
 from threading import RLock
 from typing import Any
 
@@ -34,7 +34,7 @@ from distllm.core.webhook_manager import is_safe_webhook_url
 # Event types
 # ---------------------------------------------------------------------------
 
-class WebhookEvent(str, enum.Enum):
+class WebhookEvent(StrEnum):
     """Standard event types the webhook system can emit."""
 
     JOB_COMPLETED = "job.completed"

@@ -53,7 +53,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
@@ -121,7 +121,7 @@ class BatchResponse(BaseModel):
 
 # ─── New background-batch models ───────────────────────────────────────────
 
-class BatchItemStatus(str, Enum):
+class BatchItemStatus(StrEnum):
     """Status of a single batch item."""
     PENDING = "pending"
     RUNNING = "running"
@@ -131,7 +131,7 @@ class BatchItemStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-class BatchStatus(str, Enum):
+class BatchStatus(StrEnum):
     """Status of an entire batch."""
     PENDING = "pending"
     RUNNING = "running"

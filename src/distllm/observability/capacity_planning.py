@@ -41,7 +41,7 @@ import warnings
 from collections import deque
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta, timezone
-from enum import Enum
+from enum import StrEnum
 from typing import IO, Any, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
@@ -177,7 +177,7 @@ class TrendResult:
     forecast_90d: float
 
 
-class RecommendationPriority(str, Enum):
+class RecommendationPriority(StrEnum):
     """Priority level for a scaling recommendation."""
 
     CRITICAL = "critical"
@@ -186,7 +186,7 @@ class RecommendationPriority(str, Enum):
     LOW = "low"
 
 
-class RecommendationType(str, Enum):
+class RecommendationType(StrEnum):
     """Category of scaling recommendation."""
 
     SCALE_UP = "scale_up"

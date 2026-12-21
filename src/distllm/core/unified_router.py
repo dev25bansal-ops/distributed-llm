@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 from loguru import logger
@@ -331,7 +331,7 @@ class UnifiedRouter:
         return dict(self._stats)
 
 
-class RequestPhase(str, Enum):
+class RequestPhase(StrEnum):
     """Phase of a request lifecycle."""
     PREFILL = "prefill"   # Compute-bound: process prompt tokens
     DECODE = "decode"     # Memory-bound: generate tokens one-by-one

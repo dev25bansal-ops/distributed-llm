@@ -25,7 +25,7 @@ import dataclasses
 import threading
 import time
 from datetime import UTC, datetime, timedelta, timezone
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Dict, List, Optional
 
 # ---------------------------------------------------------------------------
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional
 # ---------------------------------------------------------------------------
 
 
-class IncidentSeverity(str, Enum):
+class IncidentSeverity(StrEnum):
     """Severity levels for incidents."""
     CRITICAL = "critical"
     HIGH = "high"
@@ -41,7 +41,7 @@ class IncidentSeverity(str, Enum):
     LOW = "low"
 
 
-class IncidentStatus(str, Enum):
+class IncidentStatus(StrEnum):
     """Lifecycle status for an incident."""
     FIRING = "firing"
     ACKNOWLEDGED = "acknowledged"
@@ -49,7 +49,7 @@ class IncidentStatus(str, Enum):
     RESOLVED = "resolved"
 
 
-class RunbookScenario(str, Enum):
+class RunbookScenario(StrEnum):
     """Predefined runbook scenarios."""
     NODE_FAILURE = "node_failure"
     COORDINATOR_FAILURE = "coordinator_failure"
@@ -58,7 +58,7 @@ class RunbookScenario(str, Enum):
     CERTIFICATE_EXPIRY = "certificate_expiry"
 
 
-class NotificationChannel(str, Enum):
+class NotificationChannel(StrEnum):
     """Supported notification channels for on-call paging."""
     PAGERDUTY = "pagerduty"
     SLACK = "slack"

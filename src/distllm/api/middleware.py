@@ -692,13 +692,13 @@ class RequestRateLimitMiddleware(BaseHTTPMiddleware):
 
 # ── ContentModerationMiddleware ──────────────────────────────────────────
 
-import enum as _enum
+from enum import StrEnum
 
 from distllm.security.content_moderation.base import ModerationResult
 from distllm.security.content_moderation.pipeline import ContentModerationPipeline
 
 
-class ModerationAction(str, _enum.Enum):
+class ModerationAction(StrEnum):
     """Action to take when moderation is triggered."""
 
     BLOCK = "block"
@@ -706,7 +706,7 @@ class ModerationAction(str, _enum.Enum):
     FLAG = "flag"
 
 
-class ModerationScope(str, _enum.Enum):
+class ModerationScope(StrEnum):
     """Scope of moderation checking."""
 
     INPUTS = "inputs"

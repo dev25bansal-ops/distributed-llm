@@ -23,7 +23,7 @@ import hashlib
 import time
 import uuid
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from distllm.core.persistence import StorageBackend
 
 
-class PromptLicense(str, Enum):
+class PromptLicense(StrEnum):
     """Prompt licensing model."""
     FREE = "free"               # Open source, no restrictions
     ATTRIBUTION = "attribution" # Free with attribution required
@@ -41,7 +41,7 @@ class PromptLicense(str, Enum):
     ENTERPRISE = "enterprise"   # Custom pricing
 
 
-class PromptStatus(str, Enum):
+class PromptStatus(StrEnum):
     """Prompt publication status."""
     DRAFT = "draft"
     PUBLISHED = "published"

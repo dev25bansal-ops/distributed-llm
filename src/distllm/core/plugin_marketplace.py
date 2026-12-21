@@ -28,7 +28,7 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -126,7 +126,7 @@ def get_distribution_backend(name: str | None = None) -> PluginDistributionBacke
     raise ValueError(f"unknown plugin distribution backend: {name!r}")
 
 
-class PluginCategory(str, Enum):
+class PluginCategory(StrEnum):
     """Plugin category types."""
     BACKEND = "backend"           # Inference backend (vLLM, TRT-LLM, etc.)
     ROUTING = "routing"           # Model routing strategy

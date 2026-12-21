@@ -5,10 +5,10 @@ the codebase to avoid duplication and improve maintainability.
 """
 
 import os
-from enum import Enum
+from enum import StrEnum
 
 
-class DType(str, Enum):
+class DType(StrEnum):
     """Common torch dtypes used in model configuration."""
     FLOAT16 = "float16"
     FLOAT32 = "float32"
@@ -17,7 +17,7 @@ class DType(str, Enum):
     FLOAT = "float"
 
 
-class Device(str, Enum):
+class Device(StrEnum):
     """Common device targets for model execution."""
     CUDA = "cuda"
     CPU = "cpu"
@@ -27,7 +27,7 @@ class Device(str, Enum):
     XPU = "xpu"
 
 
-class DeviceFamily(str, Enum):
+class DeviceFamily(StrEnum):
     """GPU architecture families for heterogeneous scheduling."""
     NVIDIA = "nvidia"
     AMD = "amd"
@@ -55,7 +55,7 @@ DEVICE_FAMILY: dict[str, DeviceFamily] = {
 }
 
 
-class Provider(str, Enum):
+class Provider(StrEnum):
     """Supported inference provider names."""
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
