@@ -249,7 +249,9 @@ class EdgeFederationManager:
         if node.transport == "webrtc":
             return self._send_via_webrtc(node, prompt, max_tokens)
         elif node.transport == "websocket":
-            return self._send_via_websocket(node, prompt, max_tokens)
+            # The 'websocket' transport label is legacy; the actual wire
+            # protocol is HTTP POST to the node's OpenAI-compatible endpoint.
+            return self._send_via_http(node, prompt, max_tokens)
         else:
             raise ValueError(f"Unsupported edge transport: {node.transport}")
 
@@ -323,42 +325,63 @@ class EdgeFederationManager:
             logger.warning(f"WebRTC inference failed for {node.node_id}: {e}")
             raise
 
-    def _send_via_websocket(
+    @staticmethod
+    def _edge_http_base_url(node_id: str) -> str:
+        """Resolve the HTTP(S) base URL for an edge node.
+
+        ``node_id`` is a bare ``host:port`` in the common case (legacy behaviour:
+        plain HTTP), or may carry an explicit scheme.  TLS schemes map onto
+        HTTPS — ``https://`` (and ``wss://``) always stay HTTPS; an explicit
+        ``https://`` endpoint is never silently downgraded to ``http://``.
+        """
+        raw = (node_id or "").strip().rstrip("/")
+        scheme, sep, rest = raw.partition("://")
+        if not sep:
+            return f"http://{raw}"
+        scheme = scheme.lower()
+        if scheme in ("https", "wss"):
+            return f"https://{rest}"
+        if scheme in ("http", "ws"):
+            return f"http://{rest}"
+        raise ValueError(f"Unsupported edge node endpoint scheme: {scheme!r}")
+
+    def _send_via_http(
         self, node: EdgeNodeProfile, prompt: str, max_tokens: int,
     ) -> str:
-        """Send inference request via WebSocket.
+        """Send an inference request over HTTP POST.
 
-        Connects to the edge node's WebSocket endpoint, sends the
-        prompt as a JSON message, and streams the response back.
+        The legacy ``transport="websocket"`` label is kept for configuration
+        compatibility, but the wire protocol has always been a plain HTTP POST
+        to the node's OpenAI-compatible ``/v1/chat/completions`` endpoint —
+        there is no WebSocket handshake here.  The URL scheme honours the
+        configured endpoint (``https://`` endpoints stay HTTPS) and TLS
+        verification is explicitly enabled.
         """
-        logger.debug(f"WebSocket inference to {node.node_id} (session={node.session_id})")
+        logger.debug(f"HTTP inference to {node.node_id} (session={node.session_id})")
+        base_url = self._edge_http_base_url(node.node_id)
+        http_url = f"{base_url}/v1/chat/completions"
+
         try:
             import asyncio
-            import json
+
             import httpx
 
-            # Build payload
-            payload = {
-                "prompt": prompt,
-                "max_tokens": max_tokens,
-                "stream": False,
-            }
-
-            async def _do_ws_inference() -> str:
-                # Use httpx to POST to the edge node's endpoint
-                # The edge node exposes a simple HTTP endpoint for inference
-                async with httpx.AsyncClient(timeout=float(
-                    os.environ.get("DISTLLM_EDGE_TIMEOUT", "30.0")
-                )) as client:
+            async def _do_http_inference() -> str:
+                timeout = float(os.environ.get("DISTLLM_EDGE_TIMEOUT", "30.0"))
+                # verify=True: never disable TLS certificate verification for
+                # edge endpoints.  follow_redirects stays off (httpx default)
+                # so an HTTPS endpoint cannot be redirected to plain HTTP.
+                async with httpx.AsyncClient(
+                    timeout=timeout,
+                    verify=True,
+                    follow_redirects=False,
+                ) as client:
                     try:
-                        ws_url = f"ws://{node.node_id}/infer"
-                        # For HTTP-based fallback:
-                        http_url = f"http://{node.node_id}/v1/chat/completions"
                         resp = await client.post(
                             http_url,
                             json={"messages": [{"role": "user", "content": prompt}],
                                   "max_tokens": max_tokens},
-                            timeout=float(os.environ.get("DISTLLM_EDGE_TIMEOUT", "30.0")),
+                            timeout=timeout,
                         )
                         if resp.status_code == 200:
                             data = resp.json()
@@ -368,20 +391,21 @@ class EdgeFederationManager:
                                 f"Edge node returned {resp.status_code}: {resp.text[:200]}"
                             )
                     except Exception as e:
-                        raise ConnectionError(f"WebSocket edge inference failed: {e}")
+                        raise ConnectionError(f"Edge HTTP inference failed: {e}")
 
             # Run async in a new event loop (this method is sync)
+            loop = asyncio.new_event_loop()
             try:
-                loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
-                result = loop.run_until_complete(_do_ws_inference())
-                loop.close()
-                return result
-            except Exception as e:
-                raise ConnectionError(f"WebSocket inference failed: {e}")
+                return loop.run_until_complete(_do_http_inference())
+            finally:
+                try:
+                    asyncio.set_event_loop(None)
+                finally:
+                    loop.close()
 
         except Exception as e:
-            logger.warning(f"WebSocket inference failed for {node.node_id}: {e}")
+            logger.warning(f"HTTP inference failed for {node.node_id}: {e}")
             raise
 
     # ── Health Checks ────────────────────────────────────────────────────

@@ -8,7 +8,9 @@ Provides:
 
 Usage::
 
-    transport = QuicTransport(node_id="node-1")
+    # Peer verification is on by default: point ca_file (or DISTLLM_QUIC_CA)
+    # at the CA bundle that signed the peers' certificates.
+    transport = QuicTransport(node_id="node-1", ca_file="/etc/distllm/quic-ca.pem")
     await transport.listen("localhost", 50053)
 
     # Client side
@@ -556,7 +558,9 @@ if HAS_AIOQUIC:
 
         Usage::
 
-            transport = QuicTransport(node_id="node-1")
+            # Peer verification is on by default (ca_file or DISTLLM_QUIC_CA);
+            # without a CA, construction raises unless allow_insecure=True.
+            transport = QuicTransport(node_id="node-1", ca_file="/etc/distllm/quic-ca.pem")
             await transport.listen("localhost", 50053)
 
             # Outgoing connection
@@ -578,23 +582,38 @@ if HAS_AIOQUIC:
             key_file: str | None = None,
             session_ticket_dir: str | None = None,
             ca_file: str | None = None,
+            allow_insecure: bool = False,
         ):
             self._node_id = node_id
             self._cert_file = cert_file or os.environ.get("DISTLLM_QUIC_CERT")
             self._key_file = key_file or os.environ.get("DISTLLM_QUIC_KEY")
             self._session_ticket_dir = session_ticket_dir
-            # CA bundle used to verify peer certificates (client side).  Without
-            # it, P2P self-signed certs cannot be verified and the client falls
-            # back to the (MITM-able) CERT_NONE mode — warned loudly below.
+            # CA bundle used to verify peer certificates (client side).  Peer
+            # verification is the default: without a CA (or an explicit
+            # insecure opt-out) construction fails instead of silently
+            # accepting MITM-able CERT_NONE connections.
             self._ca_file = ca_file or os.environ.get("DISTLLM_QUIC_CA")
+            env_insecure = os.environ.get(
+                "DISTLLM_QUIC_ALLOW_INSECURE", ""
+            ).strip().lower() in ("1", "true", "yes")
+            self._allow_insecure = bool(allow_insecure) or env_insecure
             if self._ca_file:
                 logger.warning(
                     "QuicTransport: verifying peer certificates against CA "
                     f"{self._ca_file} (CERT_REQUIRED)"
                 )
+            elif not self._allow_insecure:
+                raise ValueError(
+                    "QuicTransport: no CA configured for peer certificate "
+                    "verification. Set DISTLLM_QUIC_CA (or pass ca_file=...) "
+                    "to a PEM CA bundle — or, to explicitly disable peer "
+                    "verification (insecure, MITM-able), pass "
+                    "allow_insecure=True or set DISTLLM_QUIC_ALLOW_INSECURE=1."
+                )
             else:
                 logger.warning(
-                    "QuicTransport: NO CA configured (set DISTLLM_QUIC_CA) — "
+                    "QuicTransport: INSECURE mode explicitly enabled "
+                    "(allow_insecure=True / DISTLLM_QUIC_ALLOW_INSECURE=1): "
                     "outgoing QUIC connections will NOT verify the peer "
                     "certificate (CERT_NONE) and are vulnerable to MITM."
                 )
@@ -636,9 +655,16 @@ if HAS_AIOQUIC:
                     config.load_verify_locations(self._ca_file)
                     config.verify_mode = ssl.CERT_REQUIRED
                 else:
-                    # P2P: self-signed certs are the norm; without a CA we
-                    # cannot verify, so fall back to CERT_NONE (warned loudly at
-                    # construction).  Configure DISTLLM_QUIC_CA to verify peers.
+                    # Insecure mode was explicitly opted into (allow_insecure
+                    # or DISTLLM_QUIC_ALLOW_INSECURE).  Keep CERT_NONE for
+                    # backward compatibility, but make the downgrade loud on
+                    # every client config build.
+                    logger.error(
+                        "QuicTransport: client peer certificate verification "
+                        "DISABLED (CERT_NONE, allow_insecure=true) — "
+                        "connection is vulnerable to MITM. Configure "
+                        "DISTLLM_QUIC_CA to verify peers."
+                    )
                     config.verify_mode = ssl.CERT_NONE
             else:
                 # Servers present their own certificate but never verify
@@ -877,6 +903,8 @@ else:
             cert_file: str | None = None,
             key_file: str | None = None,
             session_ticket_dir: str | None = None,
+            ca_file: str | None = None,
+            allow_insecure: bool = False,
         ) -> None:
             self._node_id = node_id
 

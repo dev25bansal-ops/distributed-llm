@@ -428,7 +428,9 @@ def get_optimal_transport():
 
         TransportCls = get_optimal_transport()
         if quic_available():
-            transport = TransportCls(node_id="node-1")
+            # QuicTransport verifies peers by default: pass ca_file=... (or
+            # set DISTLLM_QUIC_CA), or allow_insecure=True to opt out.
+            transport = TransportCls(node_id="node-1", ca_file="/etc/distllm/quic-ca.pem")
             await transport.connect("peer", 50053)
         else:
             transport = TransportCls(
