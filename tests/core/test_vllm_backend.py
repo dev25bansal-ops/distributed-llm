@@ -1,8 +1,9 @@
 """Tests for VLLMNodeAdapter using real objects via load_module pattern.
 
 NOTE: vLLM is not installed in the test env, so ``is_available()`` returns
-False and ``load_model()`` raises ``ImportError``.  We test construction,
-metadata methods, and error paths that exercise real code paths.
+False and ``load_model()`` raises ``ModelLoadError`` (the documented adapter
+error contract).  We test construction, metadata methods, and error paths
+that exercise real code paths.
 """
 
 from __future__ import annotations
@@ -92,9 +93,14 @@ class TestVLLMNodeAdapterConstruction:
         assert adapter.state == BackendState.UNINITIALIZED
 
     def test_load_model_raises_import_error(self) -> None:
+        # NEW-4: absent vllm SDK must surface as the documented adapter error
+        # (ModelLoadError), not a bare ModuleNotFoundError escaping load_model.
+        from distllm.errors import ModelLoadError
+
         adapter = VLLMNodeAdapter(model_name="org/model")
-        with pytest.raises((ImportError, ModuleNotFoundError)):
+        with pytest.raises(ModelLoadError, match="vllm"):
             adapter.load_model()
+        assert adapter.state.value == "error"
 
     def test_shutdown_idempotent(self) -> None:
         adapter = VLLMNodeAdapter(model_name="org/model")

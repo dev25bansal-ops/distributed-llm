@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import time
@@ -263,6 +264,10 @@ class NimNodeAdapter(BackendAdapter):
                 "Install with: pip install httpx",
             ) from e
         except ModelLoadError:
+            # Failed-load path: release the HTTP client created above so a
+            # later health_check()/generate() cannot observe a half-connected
+            # session after load_model() raised.
+            self._close_session()
             raise
         except Exception as e:
             self._session = None
@@ -708,15 +713,22 @@ class NimNodeAdapter(BackendAdapter):
 
     # ── Shutdown ─────────────────────────────────────────────────────
 
+    def _close_session(self) -> bool:
+        """Close and drop the HTTP session, if one exists (best-effort).
+
+        Returns True when a session was actually closed.
+        """
+        if self._session is None:
+            return False
+        with contextlib.suppress(Exception):
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
+            self._session.close()
+        self._session = None
+        return True
+
     def shutdown(self) -> None:
         """Close the HTTP session and release resources."""
-        if self._session is not None:
-            try:
-                self._session.close()
-            except Exception:
-                # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
-                pass
-            self._session = None
+        if self._close_session():
             logger.info(f"[NIM] Session closed for {self.api_url}")
 
         # Release CUDA Graph resources
@@ -743,6 +755,22 @@ class NimNodeAdapter(BackendAdapter):
         return "NVIDIA NIM"
 
     @classmethod
+    def supports_forward(cls) -> bool:
+        """NIM is generate-only at the class level (remote HTTP API).
+
+        NIM's HTTP API exposes only top_logprobs for the generated token and
+        per-layer access is impossible, so ``forward()`` raises
+        ``NotImplementedError`` unless the adapter was constructed with an
+        explicit ``local_model=``.  ``registry.select()`` consults this
+        classmethod without an instance, so it must report the remote
+        (default) capability as False — otherwise a pipeline node could be
+        handed an adapter whose ``forward()`` always raises.  A directly
+        constructed ``NimNodeAdapter(local_model=...)`` still serves
+        ``forward()`` when called (instance-level capability).
+        """
+        return False
+
+    @classmethod
     def is_available(cls) -> bool:
         try:
             import httpx  # noqa: F401
@@ -752,9 +780,10 @@ class NimNodeAdapter(BackendAdapter):
 
     @classmethod
     def priority_for(cls, device_type: str) -> int:
-        # NIM is designed for NVIDIA GPUs; works well on CUDA.
+        # NIM is designed for NVIDIA GPUs; works well on CUDA. Protocol caps
+        # priority at 10 (best-in-class); clamp so callers can assume 0..10.
         if device_type == "cuda":
-            return 11
+            return 10
         if device_type == "rocm":
             return 5
         return 0

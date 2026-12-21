@@ -6,8 +6,9 @@ B5 — TGI backend never registered
     ``src/distllm/backends/tgi_backend.py`` defines ``TGIBackendAdapter`` but
     it is still absent from ``backends/__init__._BACKEND_MODULES``, so it is
     not selectable by name via the registry. Its adapter interface is safe to
-    import: ``is_available()`` returns ``False`` when the optional
-    ``text_generation`` client is missing, so registration could never crash.
+    import: ``is_available()`` reflects the HTTP client it actually uses
+    (``httpx``; NEW-4 changed it from the unused ``text_generation`` package),
+    so registration could never crash.
     The tests below pin the registered behaviour (B5 landed: "tgi" is in
     the builtin registry and selectable by name).
 
@@ -35,14 +36,19 @@ from distllm.backends.registry import BackendRegistry, list_backends
 
 
 def test_tgi_backend_adapter_import_safe():
+    import importlib.util
+
     from distllm.backends.tgi_backend import TGIBackendAdapter
 
     # Adapter class exists and is a BackendAdapter.
     assert issubclass(TGIBackendAdapter, BackendAdapter)
 
-    # The optional TGI client ('text_generation') is not installed in the
-    # test env, so is_available() must return False gracefully (no raise).
-    assert TGIBackendAdapter.is_available() is False
+    # NEW-4: TGI's runtime dependency is httpx (imported at tgi_backend.py:17),
+    # not the unused text_generation client. is_available() tracks httpx.
+    if importlib.util.find_spec("httpx") is not None:
+        assert TGIBackendAdapter.is_available() is True
+    else:
+        assert TGIBackendAdapter.is_available() is False
     # Required protocol classmethods must exist and be callable.
     assert TGIBackendAdapter.display_name() == "TGI"
     assert isinstance(TGIBackendAdapter.priority_for("cpu"), int)
@@ -54,6 +60,12 @@ def test_tgi_in_builtin_registration():
     # under "tgi" and selectable by name. This test previously pinned its
     # *absence* while registration was still TODO.
     from distllm.backends.registry import get_backend
+
+    if not list_backends():
+        # Order independence: another module (e.g.
+        # tests/backends/test_capability_split.py) may have called
+        # BackendRegistry.reset() in teardown. Re-register built-ins.
+        importlib.import_module("distllm.backends")._register_builtins()
 
     names = {p.name for p in list_backends()}
     assert "tgi" in names

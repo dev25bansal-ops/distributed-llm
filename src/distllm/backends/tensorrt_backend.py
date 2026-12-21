@@ -371,5 +371,5 @@ class TensorRTLLMAdapter(BackendAdapter):
     @classmethod
     def priority_for(cls, device_type: str) -> int:
         if device_type == "cuda":
-            return 15  # Highest priority on CUDA (best performance)
+            return 10  # Highest priority on CUDA (best performance); protocol caps at 10
         return 0

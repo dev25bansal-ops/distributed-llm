@@ -928,9 +928,10 @@ class TritonNodeAdapter(BackendAdapter):
     @classmethod
     def priority_for(cls, device_type: str) -> int:
         # Triton is ideal for GPU-backed production deployments with
-        # multiple frameworks (TensorRT, ONNX, PyTorch).
+        # multiple frameworks (TensorRT, ONNX, PyTorch). Protocol caps
+        # priority at 10 (best-in-class); clamp so callers can assume 0..10.
         if device_type in ("cuda", "rocm"):
-            return 12
+            return 10
         return 0
 
     # ── Internal helpers ─────────────────────────────────────────────

@@ -67,11 +67,10 @@ CLASS_FOR_BACKEND = {reg_name: cls_name for _mod, cls_name, reg_name in BACKEND_
 NETWORK_BACKENDS = [n for n in ALL_BACKENDS if n in {"nim", "triton", "ollama", "tgi"}]
 
 # Modules each adapter needs at import/construct/call time BEYOND the entries
-# in ``backends._OPTIONAL_ENGINE_SDKS``.  Several of these are conformance
-# gaps in that table (pytorch has no entry; triton maps only tritonclient
-# while importing numpy at module scope; ollama/tgi map to '' while importing
-# httpx at module scope).  The skip logic uses the union, so a missing
-# environment dependency can never fail a test.
+# in ``backends._OPTIONAL_ENGINE_SDKS`` (e.g. pytorch's partitioner needs torch
+# even though the registration-time blocking dependency is transformers;
+# nim's HTTP path needs httpx but imports it lazily).  The skip logic uses the
+# union, so a missing environment dependency can never fail a test.
 _EXTRA_REQUIRED_MODULES = {
     "pytorch": ("torch", "transformers"),
     "triton": ("numpy", "torch"),
@@ -85,10 +84,22 @@ _EXTRA_REQUIRED_MODULES = {
 _UNREACHABLE_URL = "http://distllm-conformance.invalid:9"
 
 
+def _sdk_modules(name: str) -> tuple[str, ...]:
+    """Normalise an ``_OPTIONAL_ENGINE_SDKS`` row to a tuple of module names.
+
+    Values are tuples of module paths (a backend may import more than one
+    optional dependency at module scope).  The normaliser also tolerates a
+    plain string (including ``""``) so an older/simpler table still works.
+    """
+    value = backends_pkg._OPTIONAL_ENGINE_SDKS.get(name, ())
+    if isinstance(value, str):
+        return (value,) if value else ()
+    return tuple(value)
+
+
 def _required_modules(name: str) -> tuple[str, ...]:
     """Modules whose absence makes the adapter unusable on this host."""
-    sdk = backends_pkg._OPTIONAL_ENGINE_SDKS.get(name, "")
-    mods: list[str] = [sdk] if sdk else []
+    mods: list[str] = list(_sdk_modules(name))
     mods.extend(_EXTRA_REQUIRED_MODULES.get(name, ()))
     return tuple(dict.fromkeys(mods))
 
@@ -327,9 +338,10 @@ def test_metadata_classmethods(backend):
     for device in ("cuda", "rocm", "cpu", "mps", "xpu", "webgpu"):
         priority = cls.priority_for(device)
         assert isinstance(priority, int) and not isinstance(priority, bool)
-        assert priority >= 0, (
+        assert 0 <= priority <= 10, (
             f"{cls.__name__}.priority_for({device!r}) returned {priority}; "
-            "protocol says 0 = unsupported, never negative"
+            "protocol.py:177-187 documents 0 = unsupported, 1 = fallback, "
+            "5 = good, 10 = best-in-class — priority must stay in 0..10"
         )
 
 
@@ -404,14 +416,20 @@ def test_is_available_reflects_runtime_dependencies(backend):
             "this host; is_available() is expected False and is not asserted"
         )
     if not cls.is_available():
+        # A backend that deliberately reports unavailable despite all of its
+        # runtime modules being importable must say so in its docstring, and
+        # must not claim availability for forwarding (the WebGPU placeholder
+        # is the one legitimate case: is_available() is False until real
+        # worker dispatch exists).
+        if name == "webgpu":
+            doc = inspect.getdoc(cls.is_available) or ""
+            assert "placeholder" in doc.lower() or "not implemented" in doc.lower(), (
+                "WebGPUNodeAdapter.is_available() is False but its docstring "
+                "does not explain that it is a deliberate placeholder gate"
+            )
+            return
         pytest.xfail(
-            f"contract gap: {cls.__name__}.is_available() is False even though "
-            f"its runtime module(s) {_required_modules(name)} are installed — "
-            "availability checks a dependency the adapter does not use "
-            "(tgi_backend.py:55-70 tests 'text_generation' while the adapter "
-            "actually imports httpx at :17)"
-            if name == "tgi"
-            else f"contract gap: {cls.__name__}.is_available() is False although "
+            f"contract gap: {cls.__name__}.is_available() is False although "
             f"{_required_modules(name)} are importable"
         )
 
@@ -509,11 +527,13 @@ def test_load_model_with_absent_sdk_raises_model_load_error(backend):
     host; the other backends are SKIPPED (environment).
     """
     name, cls = backend
-    sdk = backends_pkg._OPTIONAL_ENGINE_SDKS.get(name, "")
-    if not sdk or importlib.util.find_spec(sdk) is not None:
+    sdk_modules = _sdk_modules(name)
+    if not sdk_modules or all(
+        importlib.util.find_spec(m) is not None for m in sdk_modules
+    ):
         pytest.skip(
-            f"{name}: engine SDK {sdk!r} is installed (or the adapter is "
-            "HTTP-only); absent-SDK behaviour is not applicable here"
+            f"{name}: engine SDK(s) {sdk_modules!r} are installed (or the "
+            "adapter is HTTP-only); absent-SDK behaviour is not applicable here"
         )
     inst = _instance(name, cls)
     try:
@@ -527,21 +547,19 @@ def test_load_model_with_absent_sdk_raises_model_load_error(backend):
         # bypasses the adapter's try/except ModelLoadError wrapper.
         pytest.xfail(
             f"contract gap: {cls.__name__}.load_model() with absent SDK "
-            f"{sdk!r} raised bare {type(exc).__name__} ({exc}) instead of the "
-            "documented distllm.errors.ModelLoadError — e.g. "
-            "vllm_backend.py:107 imports vllm before the try/except that "
-            "wraps failures (vllm_backend.py:116-124)"
+            f"{sdk_modules!r} raised bare {type(exc).__name__} ({exc}) instead "
+            "of the documented distllm.errors.ModelLoadError"
         )
     except Exception as exc:  # noqa: BLE001
         pytest.fail(
-            f"{cls.__name__}.load_model() with absent SDK {sdk!r} raised "
+            f"{cls.__name__}.load_model() with absent SDK {sdk_modules!r} raised "
             f"{type(exc).__name__}: {exc} — expected ModelLoadError"
         )
     else:
         pytest.xfail(
             f"contract gap: {cls.__name__}.load_model() with absent SDK "
-            f"{sdk!r} returned without raising — absent-SDK loads should "
-            "raise ModelLoadError (or return False for bool-annotated "
+            f"{sdk_modules!r} returned without raising — absent-SDK loads "
+            "should raise ModelLoadError (or return False for bool-annotated "
             "HTTP adapters); silent no-op hides the missing dependency"
         )
 
@@ -684,11 +702,12 @@ def test_registry_protection_covers_every_builtin_backend():
 def test_all_adapters_that_claim_forward_are_not_placeholders():
     """Adapters selected for forward() must actually be able to serve it.
 
-    Static guard against the WebGPU situation: ``is_available()`` is True and
-    ``priority_for('webgpu') == 10`` (webgpu_backend.py:243-257), so
-    ``select(device_type='webgpu')`` returns ``WebGPUNodeAdapter`` on this
-    host, yet ``forward()``/``generate()`` always raise NotImplementedError
-    (webgpu_backend.py:202-206, :219-224 "placeholder").
+    Static guard against the WebGPU situation: ``WebGPUNodeAdapter`` forwards
+    through ``_forward_via_workers()`` / ``generate()`` which always raise
+    NotImplementedError ("placeholder"), so it must not advertise
+    ``is_available() == True`` — otherwise ``select(device_type='webgpu')``
+    could hand a pipeline node an adapter that can only fail.  WebGPU now
+    reports ``is_available() == False`` until real worker dispatch exists.
     """
     offenders = []
     for name in ALL_BACKENDS:
@@ -703,13 +722,183 @@ def test_all_adapters_that_claim_forward_are_not_placeholders():
             continue
         if "NotImplementedError" in src and "placeholder" in src.lower():
             offenders.append(name)
-    if offenders:
-        pytest.xfail(
-            f"contract gap: available forward-capable backend(s) {offenders} "
-            "only implement a NotImplementedError placeholder dispatch "
-            "(webgpu_backend.py:190-224), yet advertise is_available()=True "
-            "and high priority_for(), so registry.select() can pick them"
+    assert not offenders, (
+        f"available forward-capable backend(s) {offenders} only implement a "
+        "NotImplementedError placeholder dispatch, so registry.select() can "
+        "pick an adapter whose forward() always fails"
+    )
+
+
+def test_webgpu_placeholder_is_not_selectable():
+    """WebGPU's stub dispatch must keep it out of ``select()``.
+
+    Until ``_forward_via_workers()``/``generate()`` are real, the adapter
+    must report unavailable and a webgpu-device ``select()`` must not return
+    it.  Runs only where aiortc is installed (the formerly misleading case).
+    """
+    webgpu_cls = get_backend("webgpu")
+    assert webgpu_cls is not None, "webgpu builtin failed to register"
+    if importlib.util.find_spec("aiortc") is None:
+        # On hosts without aiortc availability was always False; still assert
+        # the adapter can never be chosen.
+        assert webgpu_cls.is_available() is False
+        return
+    assert webgpu_cls.is_available() is False, (
+        "WebGPUNodeAdapter.is_available() must be False while its worker "
+        "dispatch is a NotImplementedError placeholder"
+    )
+    assert BackendRegistry.select(device_type="webgpu") is not webgpu_cls
+
+
+def test_webgpu_not_returned_as_preferred_backend():
+    """``preferred_backend='webgpu'`` must also refuse (is_available False)."""
+    webgpu_cls = get_backend("webgpu")
+    assert webgpu_cls is not None
+    assert BackendRegistry.select(
+        device_type="webgpu", preferred_backend="webgpu"
+    ) is not webgpu_cls
+
+
+def test_nim_supports_forward_reflects_remote_api_reality():
+    """NIM's class-level capability is False (remote HTTP, no layer access)."""
+    nim_cls = get_backend("nim")
+    assert nim_cls is not None
+    assert nim_cls.supports_forward() is False
+    # select(require_forward=True) therefore never picks NIM, even with a
+    # preferred_backend override... the preferred path falls back to
+    # auto-select when the preferred one is generate-only.
+    chosen = BackendRegistry.select(
+        device_type="cuda", preferred_backend="nim", require_forward=True
+    )
+    assert chosen is not nim_cls
+
+
+def test_nim_load_model_failure_releases_session(monkeypatch):
+    """A failed load_model() must not leak the partially-built httpx.Client."""
+    nim_cls = get_backend("nim")
+    if nim_cls is None or _missing_modules("nim"):
+        pytest.skip("nim (httpx) unavailable on this host")
+    closed = []
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def close(self):
+            closed.append(True)
+
+        def request(self, *args, **kwargs):  # pragma: no cover - not reached
+            raise AssertionError("request should not be used by this stub")
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    # Both health probes report not-ready/not-live so load_model raises
+    # ModelLoadError; _verify_model_available is never reached.
+    monkeypatch.setattr(nim_cls, "_check_endpoint", lambda self, kind: False)
+    inst = nim_cls(
+        model_name="org/model",
+        api_url=_UNREACHABLE_URL + "/v1",
+        timeout=0.25,
+        max_retries=1,
+    )
+    assert inst._session is None
+    with pytest.raises(ModelLoadError):
+        inst.load_model()
+    assert inst._session is None, (
+        "NimNodeAdapter.load_model() raised ModelLoadError but left "
+        "self._session pointing at a client that was never connected"
+    )
+    assert closed == [True], (
+        "the failed-load path must close the httpx.Client it created"
+    )
+
+
+def test_nim_shutdown_closes_session(monkeypatch):
+    """shutdown() closes an existing session and is idempotent."""
+    nim_cls = get_backend("nim")
+    if nim_cls is None or _missing_modules("nim"):
+        pytest.skip("nim (httpx) unavailable on this host")
+    closed = []
+
+    class _FakeSession:
+        def close(self):
+            closed.append(True)
+
+    inst = nim_cls(model_name="org/model", api_url="http://localhost:8000/v1")
+    inst._session = _FakeSession()
+    inst.shutdown()
+    inst.shutdown()
+    assert closed == [True]
+    assert inst._session is None
+
+
+def test_onnx_forward_before_load_uses_model_load_error():
+    """ONNX's __init__ initialises _session so unloaded forward() is clean."""
+    from distllm.backends.onnx_backend import ONNXNodeAdapter
+    from distllm.errors import ModelLoadError as _MLE
+
+    inst = ONNXNodeAdapter(model_name="org/model")
+    assert hasattr(inst, "_session") and inst._session is None
+    with pytest.raises(_MLE):
+        inst.forward(input_ids=object())
+    with pytest.raises(_MLE):
+        inst.generate("hello")
+
+
+def test_tgi_load_model_accepts_zero_args_and_tracks_httpx(monkeypatch):
+    """TGI's load_model() is callable with no args; is_available() tracks httpx."""
+    import httpx
+
+    from distllm.backends.tgi_backend import TGIBackendAdapter, TGIBackendConfig
+
+    sig = inspect.signature(TGIBackendAdapter.load_model)
+    sig.bind(None)  # raises TypeError if a required arg remains
+    expected = importlib.util.find_spec("httpx") is not None
+    assert TGIBackendAdapter.is_available() is expected
+    # And with httpx "absent" (real lookup mocked) availability flips False.
+    real_find_spec = importlib.util.find_spec
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            importlib.util,
+            "find_spec",
+            lambda n, package=None: None
+            if n.split(".")[0] == "httpx"
+            else real_find_spec(n, package),
         )
+        assert TGIBackendAdapter.is_available() is False
+
+    inst = TGIBackendAdapter(
+        TGIBackendConfig(base_url=_UNREACHABLE_URL, timeout_s=0.25)
+    )
+
+    class _Refuse:
+        status_code = 599
+
+    # Never touch the real network: a non-200 response maps to bool False.
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _Refuse())
+    assert inst.load_model() is False
+    assert inst.load_model("org/model") is False
+    assert inst.load_model(model_name="org/model") is False
+
+    # Transport failure (connection refused) maps to False, not an exception.
+    def _boom(*a, **k):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "get", _boom)
+    assert inst.load_model() is False
+
+
+def test_registry_register_rejects_overwriting_ollama_and_tgi():
+    """Protected built-in names include the HTTP adapters ollama and tgi."""
+    from distllm.backends.registry import _PROTECTED_BACKEND_NAMES
+
+    for name in ("ollama", "tgi"):
+        assert name in _PROTECTED_BACKEND_NAMES, (
+            f"built-in backend name {name!r} is not in _PROTECTED_BACKEND_NAMES"
+        )
+        with pytest.raises(ValueError):
+            BackendRegistry.register(BackendAdapter, name=name, force=True)
 
 
 # ── Clean-subprocess import / laziness checks ───────────────────────────
@@ -722,7 +911,12 @@ _CONFORMANCE_IMPORT_SCRIPT = textwrap.dedent(
     import json
 
     BLOCKED = sorted(
-        {v for v in __MAP__.values() if v}
+        {
+            m
+            for v in __MAP__.values()
+            for m in ((v,) if isinstance(v, str) else v)
+            if m
+        }
         | {"torch", "transformers", "httpx", "numpy", "text_generation"}
     )
     attempted = []
@@ -817,11 +1011,13 @@ def test_import_emits_optional_sdk_imports_failopen(import_attempt_report):
     if lost:
         pytest.xfail(
             f"contract gap: with every optional SDK absent, import exits 0 but "
-            f"built-ins {lost} fail to register (WARNING 'failed to register') "
-            "because backends/__init__.py:_OPTIONAL_ENGINE_SDKS lacks "
-            "'pytorch', maps triton→'tritonclient' only (numpy imported at "
-            "triton_backend.py:28) and maps ollama/tgi to '' although both "
-            "import httpx at module scope (ollama_backend.py:8, tgi_backend.py:17)"
+            f"built-ins {lost} fail to register: their adapter modules import "
+            "an optional dependency at module scope, so `import "
+            "distllm.backends` silently drops them (the missing-SDK error is "
+            "now classified as expected via _OPTIONAL_ENGINE_SDKS, but the "
+            "registration itself is still lost) — ollama_backend.py:8 / "
+            "tgi_backend.py:17 (httpx), triton_backend.py:28 (numpy), "
+            "pytorch_backend.py:15→partition_planner.py:9 (transformers)"
         )
 
 
@@ -833,15 +1029,17 @@ def test_import_does_not_eagerly_import_optional_engine_sdks(import_attempt_repo
     are the two module-scope guarded imports onnx_backend.py:42-47 and
     exllama_backend.py:39-46.
     """
-    mapped = {m for m in backends_pkg._OPTIONAL_ENGINE_SDKS.values() if m}
+    mapped = {m for n in ALL_BACKENDS for m in _sdk_modules(n)}
     attempted = set(import_attempt_report["attempted"])
     offenders = sorted(mapped & attempted)
     if offenders:
         pytest.xfail(
             f"contract gap: `import distllm.backends` eagerly imports optional "
-            f"engine SDK(s) {offenders} despite lazy registration "
-            "(backends/__init__.py:178-194) — module-scope guarded imports at "
-            "onnx_backend.py:42-47 and exllama_backend.py:39-46"
+            f"dependency module(s) {offenders} despite lazy registration "
+            "(backends/__init__.py:184-230) — module-scope imports at "
+            "onnx_backend.py:42-47, exllama_backend.py:39-46, "
+            "pytorch_backend.py:15→partition_planner.py:9, "
+            "triton_backend.py:28, ollama_backend.py:8, tgi_backend.py:17"
         )
     # Everything else stays deferred.
     deferred = {"vllm", "llama_cpp", "tensorrt_llm", "tritonclient", "mlx", "aiortc"}

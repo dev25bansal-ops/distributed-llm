@@ -103,15 +103,34 @@ class VLLMNodeAdapter(BackendAdapter):
         self.state = BackendState.UNINITIALIZED
 
     def load_model(self):
-        """Initialize the vLLM engine. Must be called before any forward pass."""
-        from vllm import LLM
+        """Initialize the vLLM engine. Must be called before any forward pass.
 
+        Raises ``ModelLoadError`` when the ``vllm`` package is not installed
+        or when the engine fails to initialise (``OOMError`` on OOM signals).
+        """
         self.state = BackendState.LOADING
 
         logger.info(
             f"[VLLM] Loading model {self.model_name} "
             f"{f'(layers {self.layer_start}-{self.layer_end})' if self._is_pipeline_mode else '(full model)'}"
         )
+
+        # Import inside the load path: a missing optional SDK is a load
+        # failure like any other and must surface as the documented
+        # ModelLoadError, not as a bare ModuleNotFoundError escaping the
+        # adapter contract.
+        try:
+            from vllm import LLM
+        except ImportError as e:
+            self._llm = None
+            self._tokenizer = None
+            self.state = BackendState.ERROR
+            logger.error(f"[VLLM] vllm package not installed: {e}")
+            raise ModelLoadError(
+                self.model_name,
+                "vllm package is not installed — install the vllm extra "
+                f"(pip install 'distllm[vllm]') to use the vLLM backend: {e}",
+            ) from e
 
         try:
             self._llm = LLM(model=self.model_name, **self._config)
