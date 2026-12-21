@@ -22,7 +22,7 @@
 # canonical file in that case.
 set -e
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 if [ ! -f "$SCRIPT_DIR/scripts/install.sh" ]; then
     echo "This is the shim; the real installer is scripts/install.sh (not found next to this file)." >&2
