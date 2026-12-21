@@ -251,7 +251,7 @@ def _check_network_latency(hosts: list[str] | None = None) -> list[dict[str, Any
                     sock.connect((host, port))
                     elapsed = (time.time() - start) * 1000
                     latencies.append(elapsed)
-                except (socket.timeout, ConnectionRefusedError):
+                except (TimeoutError, ConnectionRefusedError):
                     latencies.append(-1)
                 finally:
                     sock.close()

@@ -106,7 +106,7 @@ class AsyncConnectionPool:
             )
             self._stats.creates += 1
             return reader, writer
-        except (OSError, asyncio.TimeoutError) as e:
+        except (TimeoutError, OSError) as e:
             self._stats.errors += 1
             raise
 

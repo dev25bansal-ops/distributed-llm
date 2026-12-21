@@ -759,7 +759,7 @@ async def _stream_events(
             try:
                 await asyncio.wait_for(state._changed.wait(), timeout=15.0)
                 state._changed.clear()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # Send keepalive to prevent proxy timeouts
                 yield b"event: keepalive\ndata: {}\n\n"
 
@@ -949,7 +949,7 @@ async def _process_single_background_item(
         item_state.status = BatchItemStatus.COMPLETED
         item_state.cost = _estimate_cost(prompt_tokens, completion_tokens)
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(
             f"Batch item {item_state.request_id} timed out "
             f"after {batch_state.item_timeout}s"

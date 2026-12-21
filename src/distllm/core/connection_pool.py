@@ -154,7 +154,7 @@ class ConnectionPool:
             self._configure_socket(sock)
             self._stats.creates += 1
             return sock
-        except (OSError, socket.timeout) as e:
+        except (TimeoutError, OSError) as e:
             self._stats.errors += 1
             raise
 

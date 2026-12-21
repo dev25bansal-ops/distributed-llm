@@ -32,7 +32,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from loguru import logger
@@ -121,7 +121,7 @@ class AllowDeny:
 
 def _day_bounds(ts: float | None = None) -> tuple[float, float]:
     """Return [start, end) epoch seconds for the UTC day containing ``ts``."""
-    now = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=timezone.utc)
+    now = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=UTC)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     start_ts = start.timestamp()
     return start_ts, start_ts + 86400.0
@@ -129,7 +129,7 @@ def _day_bounds(ts: float | None = None) -> tuple[float, float]:
 
 def _month_bounds(ts: float | None = None) -> tuple[float, float]:
     """Return [start, end) epoch seconds for the UTC month containing ``ts``."""
-    now = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=timezone.utc)
+    now = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=UTC)
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     if start.month == 12:
         nxt = start.replace(year=start.year + 1, month=1)
@@ -139,7 +139,7 @@ def _month_bounds(ts: float | None = None) -> tuple[float, float]:
 
 
 def _month_label(ts: float | None = None) -> str:
-    now = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=timezone.utc)
+    now = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=UTC)
     return now.strftime("%Y-%m")
 
 

@@ -374,7 +374,7 @@ class MediaStreamRouter:
                     frame = await asyncio.wait_for(
                         session["audio_queue"].get(), timeout=0.5,
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
 
                 response = await self._pipeline.process_audio_frame(frame)

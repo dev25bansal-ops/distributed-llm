@@ -260,7 +260,7 @@ class PipelineExecutor:
                     self._run_step(step, current_input),
                     timeout=step.timeout_s,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 error = f"Step '{step.name}' timed out after {step.timeout_s}s"
                 logger.warning(error)
                 if step.fallback:
@@ -352,7 +352,7 @@ class PipelineExecutor:
                         self._run_step(step, current_input),
                         timeout=step.timeout_s,
                     )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 error = f"Step '{step.name}' timed out after {step.timeout_s}s"
                 logger.warning(error)
                 if step.fallback:
@@ -484,7 +484,7 @@ class PipelineExecutor:
                 timeout=fallback_step.timeout_s,
             )
             return True, output
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.error(
                 "Fallback for step '{}' also timed out after {}s",
                 failed_step.name,

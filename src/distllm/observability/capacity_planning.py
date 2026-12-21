@@ -40,7 +40,7 @@ import threading
 import warnings
 from collections import deque
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from enum import Enum
 from typing import IO, Any, Dict, List, Optional, Tuple
 
@@ -275,7 +275,7 @@ class CapacityPlanReport:
 
 def _now() -> datetime:
     """Return the current UTC datetime."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _to_timestamp_seconds(dt: datetime) -> float:
@@ -284,7 +284,7 @@ def _to_timestamp_seconds(dt: datetime) -> float:
     Ensures the datetime is timezone-aware and normalised to UTC.
     """
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt.timestamp()
 
 
