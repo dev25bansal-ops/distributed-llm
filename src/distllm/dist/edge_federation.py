@@ -1,24 +1,27 @@
 """Edge Inference Federation — connect lightweight devices for small model inference.
 
-Allows mobile devices, browsers (via WebRTC), and IoT devices to participate
-in the cluster as lightweight inference nodes. Only small models (1B-3B params)
-are routed to edge nodes — larger models still run on the GPU cluster.
+Allows mobile devices, browsers, and IoT devices to participate in the cluster
+as lightweight inference nodes. Only small models (1B-3B params) are routed to
+edge nodes — larger models still run on the GPU cluster.
 
 Architecture:
-    Browser ──WebRTC──┐
-    Mobile  ──WebSocket┼── EdgeFederationManager ──► Cluster Coordinator
-    IoT     ──MQTT────┘          │
-                                 ├── Routes small models (1B-3B) to edge
-                                 ├── Falls back to cluster for large models
-                                 └── Tracks latency/reliability per device
+    Edge devices ──HTTP(S) POST── EdgeFederationManager ──► Cluster Coordinator
+                                      │
+                                      ├── Routes small models (1B-3B) to edge
+                                      ├── Falls back to cluster for large models
+                                      └── Tracks latency/reliability per device
 
-NAT traversal via WebRTC ICE/STUN/TURN (existing infrastructure).
+Edge nodes are reached with an HTTP(S) POST to the node's OpenAI-compatible
+``/v1/chat/completions`` endpoint.  The ``transport`` field on a node profile
+is a legacy routing label: ``'webrtc'`` (default) and ``'websocket'`` both
+dispatch to the HTTP transport — no WebRTC data-channel or WebSocket protocol
+is implemented (a WebRTC-labelled send logs a WARNING and falls back to
+HTTP).  Other labels (for example ``'mqtt'``) are rejected with a
+``ValueError``.
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
 import os
 import threading
 import time
@@ -35,6 +38,11 @@ from distllm.api.routes.webrtc import WebRTCSessionManager
 # Edge nodes are assumed to have limited compute (phone CPU, browser WASM)
 EDGE_MODEL_SIZE_LIMIT = 3_000_000_000  # 3B parameters
 
+# Transport labels accepted by ``_send_to_edge_node``.  Both are legacy
+# labels for the HTTP inference transport (no WebRTC/WebSocket wire protocol
+# exists); anything else raises ValueError.
+_SUPPORTED_EDGE_TRANSPORTS = ("webrtc", "websocket")
+
 
 @dataclass
 class EdgeNodeProfile:
@@ -49,8 +57,9 @@ class EdgeNodeProfile:
         avg_latency_ms: Rolling average latency in milliseconds.
         last_seen: Timestamp of last successful health check.
         is_online: Whether the node is currently connected and available.
-        transport: Connection transport ('webrtc', 'websocket', 'mqtt').
-        session_id: WebRTC or WebSocket session ID.
+        transport: Routing label ('webrtc' or 'websocket' — both dispatch to
+            the HTTP POST transport; no WebRTC/WebSocket protocol exists).
+        session_id: Session ID assigned when the node registered.
         total_requests_served: Counter for requests handled.
         total_errors: Counter for errors encountered.
     """
@@ -87,13 +96,15 @@ class EdgeFederationManager:
     ):
         self._coordinator = coordinator
         self._model_size_limit = model_size_limit
+        # Kept for API compatibility; the WebRTCSessionManager is a signaling
+        # session metadata store and is not used for edge inference (no
+        # WebRTC data-channel protocol is implemented here — see
+        # ``_send_to_edge_node``).
         self._webrtc_manager = webrtc_manager or WebRTCSessionManager()
         self._node_timeout = node_timeout_seconds
 
         # node_id -> EdgeNodeProfile
         self._nodes: dict[str, EdgeNodeProfile] = {}
-        # M-03: Persistent WebRTC connection pool to avoid RTCPeerConnection per call
-        self._webrtc_connections: dict[str, Any] = {}
         self._lock = threading.Lock()
 
         # Stats
@@ -247,83 +258,26 @@ class EdgeFederationManager:
         Raises on connection/failure — caller handles fallback.
         """
         if node.transport == "webrtc":
-            return self._send_via_webrtc(node, prompt, max_tokens)
+            # No WebRTC data-channel inference protocol exists — the old
+            # implementation built an RTCPeerConnection from a sync method
+            # with no event loop, no signalling/ICE, and returned an
+            # un-awaited coroutine.  Fall back to the HTTP transport loudly
+            # (never silently) so the default transport label does something
+            # that works.
+            logger.warning(
+                "WebRTC transport not implemented for edge inference "
+                f"(node={node.node_id}); falling back to HTTP transport"
+            )
+            return self._send_via_http(node, prompt, max_tokens)
         elif node.transport == "websocket":
             # The 'websocket' transport label is legacy; the actual wire
             # protocol is HTTP POST to the node's OpenAI-compatible endpoint.
             return self._send_via_http(node, prompt, max_tokens)
         else:
-            raise ValueError(f"Unsupported edge transport: {node.transport}")
-
-    def _send_via_webrtc(
-        self, node: EdgeNodeProfile, prompt: str, max_tokens: int,
-    ) -> str:
-        """Send inference request via WebRTC data channel.
-
-        Uses aiortc to establish a data channel to the browser/node
-        and sends the prompt as a JSON message. The response is
-        received asynchronously via the data channel.
-        """
-        logger.debug(f"WebRTC inference to {node.node_id} (session={node.session_id})")
-        try:
-            import asyncio
-            import json
-
-            # Build the inference request payload
-            payload = json.dumps({
-                "type": "inference",
-                "prompt": prompt,
-                "max_tokens": max_tokens,
-                "request_id": getattr(self, '_request_id', ''),
-            })
-
-            # Try aiortc data channel if available
-            try:
-                from aiortc import RTCPeerConnection, RTCSessionDescription
-                # M-03: Reuse persistent WebRTC connections instead of per-call
-                pc = self._webrtc_connections.get(node.node_id)
-                if pc is None:
-                    pc = RTCPeerConnection()
-                    self._webrtc_connections[node.node_id] = pc
-                channel = pc.createDataChannel("inference")
-
-                # Set up channel events
-                result_future: asyncio.Future = asyncio.Future()
-
-                @channel.on("message")
-                def on_message(message):
-                    if not result_future.done():
-                        result_future.set_result(message)
-
-                @channel.on("error")
-                def on_error(err):
-                    if not result_future.done():
-                        result_future.set_exception(
-                            ConnectionError(f"WebRTC data channel error: {err}")
-                        )
-
-                # Send prompt
-                channel.send(payload)
-                channel.send("__END__")
-
-                # Wait for response with timeout
-                import asyncio as _asyncio
-                try:
-                    result = _asyncio.wait_for(
-                        asyncio.shield(result_future),
-                        timeout=float(os.environ.get("DISTLLM_EDGE_TIMEOUT", "30.0")),
-                    )
-                    return str(result)
-                except _asyncio.TimeoutError:
-                    raise TimeoutError("WebRTC inference timed out")
-
-            except ImportError:
-                logger.warning("aiortc not installed — WebRTC edge inference unavailable")
-                raise ConnectionError("aiortc not available")
-
-        except Exception as e:
-            logger.warning(f"WebRTC inference failed for {node.node_id}: {e}")
-            raise
+            raise ValueError(
+                f"Unsupported edge transport: {node.transport!r}. "
+                f"Supported transports: {', '.join(_SUPPORTED_EDGE_TRANSPORTS)}"
+            )
 
     @staticmethod
     def _edge_http_base_url(node_id: str) -> str:

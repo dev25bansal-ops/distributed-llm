@@ -163,3 +163,70 @@ class TestSendViaHttp:
         mgr.register_node("10.0.0.5:8080", transport="websocket")
         assert mgr.route_inference("hi", "m", fallback_fn=lambda p, m, t: "fb") == "routed"
         assert mgr.get_node("10.0.0.5:8080").total_errors == 0
+
+
+class TestWebrtcDefaultTransport:
+    """The default transport='webrtc' label falls back to HTTP loudly."""
+
+    def test_default_transport_sends_over_http_not_broken_coroutine(
+        self, monkeypatch
+    ) -> None:
+        """Default (webrtc) transport works via HTTP; never raises RuntimeError
+        ("no current event loop") or returns a coroutine."""
+        handler, seen = _ok_handler("webrtc-fallback-ok")
+        _install_mock_httpx(monkeypatch, handler)
+
+        mgr = EdgeFederationManager()
+        node = mgr.register_node("10.0.0.5:8080")  # default transport="webrtc"
+        assert node.transport == "webrtc"
+        result = mgr._send_to_edge_node(node, "hi", 8)
+        assert result == "webrtc-fallback-ok"
+        assert not isinstance(result, type(None))
+        assert str(seen[0].url) == "http://10.0.0.5:8080/v1/chat/completions"
+
+    def test_webrtc_fallback_is_logged_as_warning(self, monkeypatch) -> None:
+        handler, _ = _ok_handler()
+        _install_mock_httpx(monkeypatch, handler)
+
+        from loguru import logger as loguru_logger
+
+        records: list[dict] = []
+
+        def _sink(message) -> None:
+            records.append(message.record)
+
+        handler_id = loguru_logger.add(_sink, level="WARNING")
+        try:
+            mgr = EdgeFederationManager()
+            node = mgr.register_node("10.0.0.5:8080")
+            mgr._send_to_edge_node(node, "hi", 4)
+        finally:
+            loguru_logger.remove(handler_id)
+
+        assert any(
+            "WebRTC transport not implemented" in r["message"]
+            and "falling back to HTTP" in r["message"]
+            for r in records
+        ), records
+
+    def test_route_inference_default_transport_end_to_end(self, monkeypatch) -> None:
+        handler, _ = _ok_handler("default-routed")
+        _install_mock_httpx(monkeypatch, handler)
+
+        mgr = EdgeFederationManager()
+        mgr.register_node("10.0.0.5:8080")  # default transport="webrtc"
+        assert mgr.route_inference("hi", "m", fallback_fn=lambda p, m, t: "fb") == "default-routed"
+        assert mgr.get_node("10.0.0.5:8080").total_errors == 0
+        assert mgr.get_node("10.0.0.5:8080").is_online is True
+
+
+class TestUnsupportedTransportLabels:
+    @pytest.mark.parametrize("label", ["mqtt", "bluetooth", "", "grpc"])
+    def test_unsupported_transport_raises_actionable_error(self, label) -> None:
+        mgr = EdgeFederationManager()
+        node = mgr.register_node("10.0.0.5:8080", transport=label)
+        with pytest.raises(ValueError) as exc:
+            mgr._send_to_edge_node(node, "hi", 4)
+        msg = str(exc.value)
+        assert label in msg
+        assert "webrtc" in msg and "websocket" in msg
