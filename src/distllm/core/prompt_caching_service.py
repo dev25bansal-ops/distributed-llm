@@ -34,7 +34,9 @@ class CachedPrompt:
 
     @property
     def is_expired(self) -> bool:
-        return time.time() - self.created_at > self.ttl_seconds
+        # >= not >: a zero TTL (or exact-boundary expiry) must expire even in
+        # the same clock tick the entry was created (coarse Windows timer).
+        return time.time() - self.created_at >= self.ttl_seconds
 
 
 class PromptCachingService:

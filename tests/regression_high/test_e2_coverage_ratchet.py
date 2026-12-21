@@ -117,7 +117,9 @@ def test_no_hard_cov_fail_under_in_ci(wf):
     We assert no *pytest invocation* still passes ``--cov-fail-under``.
     (Explanatory comments mentioning the old flag are allowed.)
     """
-    text = open(os.path.join(REPO_ROOT, ".github", "workflows", wf), encoding="utf-8").read()
+    text = open(
+        os.path.join(REPO_ROOT, ".github", "workflows", wf), encoding="utf-8"
+    ).read()
     assert "pytest" in text.lower()
     # A real usage would be a `run:` line invoking pytest with --cov-fail-under.
     import re

@@ -10,10 +10,6 @@ on:
     - cron: '0 2 * * 0'
   workflow_dispatch:
     inputs:
-      duration:
-        description: 'Test duration in seconds'
-        default: '3600'
-        type: string
       scenarios:
         description: 'Comma-separated scenario names (or "all")'
         default: 'all'
@@ -23,11 +19,19 @@ env:
   PYTHON_VERSION: '3.11'
   DISTLLM_LOG_LEVEL: 'DEBUG'
 
+# Publish-test-results (check-runs + PR comments) and issue creation need
+# write scopes; with the default read-only token both steps fail with 403.
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+  issues: write
+
 jobs:
   chaos-test:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,28 +43,22 @@ jobs:
           cache: 'pip'
 
       - name: Install dependencies
-        run: |
-          pip install -e ".[test,chaos]"
-          pip install pytest-asyncio pytest-html
+        run: pip install -e ".[dev,testing]"
+
+      # node_pb2*.py are gitignored build products; without them collection
+      # dies with "ImportError: cannot import name 'node_pb2'".
+      - uses: ./.github/actions/generate-protobuf
 
       - name: Run chaos scenarios
         id: chaos
         # Blocking gate (E1): no continue-on-error — a failing chaos run
         # must fail the job on push/PR, not pass silently.
+        # Same invocation as ci.yml's chaos-tests job: tests/chaos plus the one
+        # chaos-marked file outside it, scoped to -m chaos. The old
+        # tests/chaos/run_all.py script never existed.
         run: |
-          python tests/chaos/run_all.py \
-            --duration ${{ github.event.inputs.duration || '3600' }} \
-            --scenarios ${{ github.event.inputs.scenarios || 'all' }} \
-            --output chaos-report.json \
-            --junit chaos-results.xml
-
-      - name: Generate report
-        if: always()
-        run: |
-          python tests/chaos/report.py \
-            --input chaos-report.json \
-            --output chaos-report.html \
-            --format html
+          pytest tests/chaos tests/test_routing_chaos.py -m chaos -v --tb=short \
+            --junitxml=chaos-results.xml
 
       - name: Upload results
         if: always()
@@ -68,8 +66,6 @@ jobs:
         with:
           name: chaos-report-${{ github.run_number }}
           path: |
-            chaos-report.json
-            chaos-report.html
             chaos-results.xml
           retention-days: 30
 
@@ -86,29 +82,16 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const fs = require('fs');
-            let report = {};
-            try {
-              report = JSON.parse(fs.readFileSync('chaos-report.json', 'utf8'));
-            } catch (e) {}
-            
             const body = `## Chaos Engineering Failure
-            
+
             **Run:** ${context.runId}
-            **Duration:** ${{ github.event.inputs.duration || '3600' }}s
             **Scenarios:** ${{ github.event.inputs.scenarios || 'all' }}
-            
-            ### Results
-            - Total: ${report.total || 'N/A'}
-            - Passed: ${report.passed || 'N/A'}
-            - Failed: ${report.failed || 'N/A'}
-            
-            ### Failed Scenarios
-            ${(report.failures || []).map(f => `- ${f.scenario}: ${f.error}`).join('\n') || 'See workflow logs for details'}
-            
+
+            See the run log and the chaos-results.xml artifact for failing tests.
+
             [View full report](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})
             `;
-            
+
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,

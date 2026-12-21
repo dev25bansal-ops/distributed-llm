@@ -295,6 +295,12 @@ jobs:
             docker compose -f tests/dist/integration/docker-compose.yml logs --no-color --tail=200
             exit 1
           fi
+      # node_pb2*.py are gitignored build products, so the host checkout has
+      # no distllm.dist.node_pb2 and collection dies with
+      # "ImportError: cannot import name 'node_pb2' from 'distllm.dist'"
+      # (distllm.dist.cross_cluster imports it at module scope). The containers
+      # generate it at build time; the host checkout needs the same step.
+      - uses: ./.github/actions/generate-protobuf
       - name: Run integration tests against cluster
         run: |
           # Two install requirements, each learned from a distinct failure:

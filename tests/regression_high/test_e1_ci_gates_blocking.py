@@ -23,6 +23,8 @@ WORKFLOWS = os.path.join(REPO_ROOT, ".github", "workflows")
 
 
 def _load(path):
+    # encoding="utf-8": the workflow YAML is UTF-8 (non-ASCII arrows/comments);
+    # on Windows the locale default is cp1252 and open() raised UnicodeDecodeError.
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
     # PyYAML 1.1 parses the YAML `on:` key as the boolean True.

@@ -195,3 +195,39 @@ class TestTuneBatchMixedResults:
         # Default target latency (500 ms) is met by the fake ~20 ms probes:
         # the highest-throughput viable probe (largest batch size) wins.
         assert data["optimal_batch_size"] == 4
+
+
+class TestTuneBatchZeroWidthSample:
+    """A probe whose measured latency is 0.0 s (same clock tick on both ends)
+    must not crash the command with ZeroDivisionError.
+
+    Windows CI's time.monotonic() ticks at ~15.6 ms; a fast (or mocked) POST
+    returned within one tick produced avg_s == 0.0 and `(32 * bs) / avg_s`
+    raised ZeroDivisionError. The code now uses time.perf_counter() and guards
+    the division so the probe records throughput_tok_s = null.
+    """
+
+    def test_zero_width_sample_records_null_throughput_without_crashing(self, tmp_path):
+        out = tmp_path / "tune-zero.json"
+        console = MagicMock()
+
+        inst = MagicMock()
+        inst.post.return_value = MagicMock()  # raise_for_status() is a no-op
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=inst)
+        ctx.__exit__ = MagicMock(return_value=False)
+
+        # Every latency measurement reads the identical clock value, forcing
+        # avg_s == 0.0 the way a coarse Windows tick did.
+        with patch("httpx.Client", return_value=ctx), patch(
+            "distllm.cli.tune.time.perf_counter", return_value=1234.5
+        ):
+            _run(console, str(out), max_batch=1)
+
+        assert out.exists()
+        data = _strict_loads(out.read_text(encoding="utf-8"))
+        probe = data["probe_results"][0]
+        assert probe["avg_latency_ms"] == 0.0
+        assert probe["throughput_tok_s"] is None
+        assert data["expected_throughput_tok_s"] is None
+        assert data["expected_latency_ms"] == 0.0

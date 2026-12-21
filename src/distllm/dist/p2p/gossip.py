@@ -222,6 +222,17 @@ class GossipState:
     _max_metadata_ts: float = 0.0
     _max_tombstone_ts: float = 0.0
 
+    # Change-sequence tracking for delta advertisements. Wall-clock metadata
+    # timestamps tie on coarse clocks (Windows CI ticks at ~15.6 ms): a write
+    # performed right after advertise() gets the SAME timestamp as
+    # last_exchange_time and was silently dropped from every later delta
+    # (`meta.timestamp > cutoff` false forever until rewritten). A strictly
+    # increasing local counter cannot tie, so delta selection is exact.
+    _change_seq: int = 0
+    _last_exchange_seq: int = 0
+    _entry_seq: dict[str, int] = field(default_factory=dict)
+    _tombstone_seq: dict[str, int] = field(default_factory=dict)
+
 class GossipProtocol:
     def __init__(self, node_id: str, max_peers: int = 16, cache_ttl: float = 300.0,
                  hmac_key: str | None = None,
@@ -396,16 +407,26 @@ class GossipProtocol:
             self.state.vector_clock.increment(self.state.node_id)
 
             now = time.time()
+            updated = False
             if prefix_hash not in self.state.entry_metadata:
                 self.state.entry_metadata[prefix_hash] = LWWRegister(
                     value=entry_ref, timestamp=now, writer_id=self.state.node_id
                 )
+                updated = True
             else:
                 reg = self.state.entry_metadata[prefix_hash]
-                if now > reg.timestamp:
+                # `>=` (not `>`): on a coarse clock (Windows ~15.6 ms ticks) a
+                # local write in the same tick as the last observed write used
+                # to lose the tie and was silently dropped, even though it is
+                # the newest write. A strictly older timestamp (clock
+                # rollback / time travel) still does not overwrite.
+                if now >= reg.timestamp:
                     reg.value = entry_ref
                     reg.timestamp = now
                     reg.writer_id = self.state.node_id
+                    updated = True
+            if updated:
+                self._bump_entry_seq(prefix_hash)
 
             if prefix_hash not in self.state.cache_index:
                 self.state.cache_index[prefix_hash] = []
@@ -436,14 +457,18 @@ class GossipProtocol:
         now = time.time()
 
         if delta_only and self.state.last_exchange_time > 0:
-            # Only include entries modified since last exchange
-            cutoff = self.state.last_exchange_time
+            # Only include entries modified since last exchange. Selection is
+            # by the strictly-increasing local change sequence, not by wall
+            # timestamp: on a coarse clock a write right after the previous
+            # advertise() carries the SAME timestamp as last_exchange_time and
+            # `meta.timestamp > cutoff` dropped it from every later delta.
+            cutoff_seq = self.state._last_exchange_seq
             prefixes = []
             entry_metadata = {}
             for prefix_hash, meta in self.state.entry_metadata.items():
                 if prefix_hash in self.state.tombstones:
                     continue
-                if meta.timestamp > cutoff:
+                if self.state._entry_seq.get(prefix_hash, 0) > cutoff_seq:
                     prefixes.append(prefix_hash)
                     entry_metadata[prefix_hash] = {
                         "value": meta.value,
@@ -452,7 +477,7 @@ class GossipProtocol:
                     }
             tombstones = {
                 k: v for k, v in self.state.tombstones.items()
-                if v > cutoff
+                if self.state._tombstone_seq.get(k, 0) > cutoff_seq
             }
         else:
             # Full state
@@ -467,6 +492,7 @@ class GossipProtocol:
             tombstones = dict(self.state.tombstones)
 
         self.state.last_exchange_time = now
+        self.state._last_exchange_seq = self.state._change_seq
 
         return {
             "node_id": self.state.node_id,
@@ -483,11 +509,15 @@ class GossipProtocol:
         """Quick check if any entries changed since a timestamp.
 
         Uses O(1) max-timestamp tracking instead of scanning all entries.
+        `>=` (not `>`) so a write that shares its tick with the recorded
+        exchange time is still reported as a change; an empty state (max 0.0)
+        has no changes even for since_time == 0.0.
         """
-        return max(
+        max_ts = max(
             self.state._max_metadata_ts,
             self.state._max_tombstone_ts,
-        ) > since_time
+        )
+        return max_ts > 0.0 and max_ts >= since_time
 
     def process_advertisement(self, peer_ad: dict) -> list[str]:
         # Verify HMAC signature before processing any peer data
@@ -550,6 +580,7 @@ class GossipProtocol:
                     self.state.local_entries.pop(prefix_hash, None)
                     if ts > self.state._max_tombstone_ts:
                         self.state._max_tombstone_ts = ts
+                    self._bump_tombstone_seq(prefix_hash)
 
         entry_metadata = peer_ad.get("entry_metadata")
         if isinstance(entry_metadata, dict):
@@ -569,13 +600,20 @@ class GossipProtocol:
                     timestamp=timestamp,
                     writer_id=writer_id,
                 )
+                changed = False
                 if prefix_hash in self.state.entry_metadata:
-                    self.state.entry_metadata[prefix_hash].merge(peer_reg)
+                    cur = self.state.entry_metadata[prefix_hash]
+                    before = (cur.value, cur.timestamp, cur.writer_id)
+                    cur.merge(peer_reg)
+                    changed = (cur.value, cur.timestamp, cur.writer_id) != before
                 else:
                     self.state.entry_metadata[prefix_hash] = peer_reg
+                    changed = True
                 meta_ts = self.state.entry_metadata[prefix_hash].timestamp
                 if meta_ts > self.state._max_metadata_ts:
                     self.state._max_metadata_ts = meta_ts
+                if changed:
+                    self._bump_entry_seq(prefix_hash)
 
         for prefix_hash in peer_prefixes:
             if prefix_hash in self.state.tombstones:
@@ -619,6 +657,7 @@ class GossipProtocol:
         for h in stale_prefixes:
             self.state.cache_index.pop(h, None)
             self.state.entry_metadata.pop(h, None)
+            self.state._entry_seq.pop(h, None)
 
         # Recalculate max timestamps after removal
         self.state._max_metadata_ts = max(
@@ -798,11 +837,24 @@ class GossipProtocol:
         now = time.time()
         self.state.vector_clock.increment(self.state.node_id)
         existing_ts = self.state.tombstones.get(prefix_hash, 0.0)
-        if now > existing_ts:
+        # >= so a re-tombstone in the same clock tick still counts as a change
+        # (existing_ts is 0.0 when absent, and now > 0 always).
+        if now >= existing_ts:
             self.state.tombstones[prefix_hash] = now
+            self._bump_tombstone_seq(prefix_hash)
         self.state.local_entries.pop(prefix_hash, None)
-        if now > self.state._max_tombstone_ts:
+        if now >= self.state._max_tombstone_ts:
             self.state._max_tombstone_ts = now
+
+    def _bump_entry_seq(self, prefix_hash: str) -> None:
+        """Record that *prefix_hash* changed locally (or by merge) — caller holds _lock."""
+        self.state._change_seq += 1
+        self.state._entry_seq[prefix_hash] = self.state._change_seq
+
+    def _bump_tombstone_seq(self, prefix_hash: str) -> None:
+        """Record that tombstone *prefix_hash* changed — caller holds _lock."""
+        self.state._change_seq += 1
+        self.state._tombstone_seq[prefix_hash] = self.state._change_seq
 
     def cleanup_expired(self) -> int:
         now = time.time()
@@ -824,6 +876,8 @@ class GossipProtocol:
             if self.state.tombstones[prefix_hash] < tombstone_cutoff:
                 del self.state.tombstones[prefix_hash]
                 self.state.entry_metadata.pop(prefix_hash, None)
+                self.state._tombstone_seq.pop(prefix_hash, None)
+                self.state._entry_seq.pop(prefix_hash, None)
 
         return removed
 
@@ -957,6 +1011,7 @@ class GossipProtocol:
                         self.state.local_entries.pop(prefix_hash, None)
                         if ts > self.state._max_tombstone_ts:
                             self.state._max_tombstone_ts = ts
+                        self._bump_tombstone_seq(prefix_hash)
 
         entry_metadata = msg.get("entry_metadata")
         if isinstance(entry_metadata, dict):
@@ -977,13 +1032,20 @@ class GossipProtocol:
                         timestamp=timestamp,
                         writer_id=writer_id,
                     )
+                    changed = False
                     if prefix_hash in self.state.entry_metadata:
-                        self.state.entry_metadata[prefix_hash].merge(peer_reg)
+                        cur = self.state.entry_metadata[prefix_hash]
+                        before = (cur.value, cur.timestamp, cur.writer_id)
+                        cur.merge(peer_reg)
+                        changed = (cur.value, cur.timestamp, cur.writer_id) != before
                     else:
                         self.state.entry_metadata[prefix_hash] = peer_reg
+                        changed = True
                     meta_ts = self.state.entry_metadata[prefix_hash].timestamp
                     if meta_ts > self.state._max_metadata_ts:
                         self.state._max_metadata_ts = meta_ts
+                    if changed:
+                        self._bump_entry_seq(prefix_hash)
 
         # Determine which of our entries are missing on the caller
         bloom_data = msg.get("bloom_filter")
@@ -1208,6 +1270,7 @@ class GossipProtocol:
         state = self.state
         now = time.time()
         state.last_exchange_time = now
+        state._last_exchange_seq = state._change_seq
 
         return {
             "node_id": state.node_id,

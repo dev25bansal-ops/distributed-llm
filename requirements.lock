@@ -4,12 +4,18 @@
 # Generated from pyproject.toml dependencies
 # For self-hosted extras: pip install "distllm[self-hosted]"
 #
+annotated-doc==0.0.7
+    # via fastapi
 annotated-types==0.7.0
     # via pydantic
 anyio==4.14.2
     # via
     #   httpx
     #   starlette
+attrs==26.1.0
+    # via
+    #   jsonschema
+    #   referencing
 certifi==2026.10.23
     # via
     #   httpcore
@@ -38,6 +44,10 @@ idna==3.15
     # via
     #   anyio
     #   httpx
+jsonschema==4.26.0
+    # via distllm (pyproject.toml)
+jsonschema-specifications==2025.9.1
+    # via jsonschema
 loguru==0.7.3
     # via distllm (pyproject.toml)
 markdown-it-py==4.2.0
@@ -94,8 +104,16 @@ python-multipart==0.0.32
     # 0.0.33 requires Python >=3.11 and the image is 3.10.
 pyyaml==6.0.3
     # via distllm (pyproject.toml)
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
 rich==15.0.0
     # via typer
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
 shellingham==1.5.4
     # via typer
 starlette==1.10.0

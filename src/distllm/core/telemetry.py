@@ -73,6 +73,14 @@ class TelemetryCollector:
         self._data_dir.mkdir(parents=True, exist_ok=True)
         self._events: list[TelemetryEvent] = []
         self._lock = threading.Lock()
+        # Serialises file writes across threads. flush() runs concurrently from
+        # several threads (each _add_event that crosses BATCH_SIZE calls it
+        # after releasing _lock). Two threads that both saw int(time.time())
+        # in the same second used to append to the SAME events_<ts>.jsonl
+        # simultaneously; on Windows a concurrent append interleaves/overwrites
+        # and lines are lost (test_concurrent_record_no_deadlock: 388 vs 400).
+        self._write_lock = threading.Lock()
+        self._flush_seq = 0
         self._instance_id = self._get_instance_id()
         self._start_time = time.time()
 
@@ -154,19 +162,30 @@ class TelemetryCollector:
         if not events:
             return
 
-        # Save to local file
-        path = self._data_dir / f"events_{int(time.time())}.jsonl"
-        try:
-            with open(path, "a") as f:
-                for event in events:
-                    f.write(json.dumps({
-                        "type": event.event_type,
-                        "ts": event.timestamp,
-                        "data": event.data,
-                        "instance": self._instance_id,
-                    }) + "\n")
-        except Exception as e:
-            logger.debug(f"Telemetry flush failed: {e}")
+        # Serialise the disk write and give each flush its own file name. The
+        # old code computed `events_{int(time.time())}.jsonl` outside any lock:
+        # concurrent flushes within one second appended to the same file and
+        # lost lines on Windows. A per-flush sequence suffix makes the write
+        # collision-free even when several flushes land in the same tick.
+        with self._write_lock:
+            self._flush_seq += 1
+            path = self._data_dir / (
+                f"events_{int(time.time())}_{self._flush_seq}.jsonl"
+            )
+            payload = "".join(
+                json.dumps({
+                    "type": event.event_type,
+                    "ts": event.timestamp,
+                    "data": event.data,
+                    "instance": self._instance_id,
+                }) + "\n"
+                for event in events
+            )
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(payload)
+            except Exception as e:
+                logger.debug(f"Telemetry flush failed: {e}")
 
     def get_stats(self) -> dict:
         """Return telemetry statistics."""
