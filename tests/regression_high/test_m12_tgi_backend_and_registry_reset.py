@@ -53,7 +53,16 @@ def test_tgi_in_builtin_registration():
     # M12-registration is wired (B5 behaviour): TGIBackendAdapter is registered
     # under "tgi" and selectable by name. This test previously pinned its
     # *absence* while registration was still TODO.
+    #
+    # Order-independence: other suites (e.g. test_e9_cost_aware_select.py)
+    # call BackendRegistry.reset() in teardown and leave the global registry
+    # empty; re-register builtins if so (idempotent: already-registered names
+    # are ignored by _register_builtins).
+    import distllm.backends as backends_pkg
     from distllm.backends.registry import get_backend
+
+    if get_backend("tgi") is None:
+        backends_pkg._register_builtins()
 
     names = {p.name for p in list_backends()}
     assert "tgi" in names
