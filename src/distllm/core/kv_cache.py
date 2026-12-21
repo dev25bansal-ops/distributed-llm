@@ -6,15 +6,24 @@ import asyncio
 import threading
 import time
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
 import numpy as np
 from loguru import logger
 
+if TYPE_CHECKING:
+    import torch
+
 
 # torch is an [self-hosted]-extra dependency; this module is imported by
 # dist/node_service.py and core/cache_manager.py on startup paths (the node
-# server and the coordinator). Without this guard those guards upstream were
-# decorative: importing them pulled this module's hard import straight in.
+# server and the coordinator). Importing torch at module scope here made
+# every import of this module (and of the lazy ``distllm.KVCache`` facade)
+# pay the ~500 MB torch import tax even when no tensor is ever built. All
+# uses are inside methods (annotations are deferred by the future import
+# above), so resolution is deferred to first use via ``_get_torch()``;
+# touching torch on a torch-free install still raises the message naming
+# the fix.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -23,10 +32,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.kv_cache' has no attribute {name!r}")
 
 # Quantization range constants
 FP8_E4M3_MAX: float = 448.0   # Max representable value in FP8 E4M3 format
@@ -150,6 +172,7 @@ class KVCache:
 
     def init_cache(self, num_layers: int, batch_size: int, num_heads: int, head_dim: int, device: str = "cpu"):
         """Initialize empty KV cache for all layers with pre-allocated buffer."""
+        torch = _get_torch()
         with self._lock:
             self.cache = []
             self.num_layers = num_layers
@@ -181,6 +204,7 @@ class KVCache:
 
             # Bulk compress() path: cache holds quantized tensors directly
             if self._quantized and layer_idx < len(self.cache):
+                torch = _get_torch()
                 k, v = self.cache[layer_idx]
                 # Dequantize any scaled bulk path (fp8 / int8 / int4 /
                 # adaptive mixed): multiply by the stored per-layer scale.
@@ -209,6 +233,7 @@ class KVCache:
         """Dequantize all segments for a layer into a single tensor pair."""
         from distllm.core.quantization_selector import dequantize_kv_cache
 
+        torch = _get_torch()
         segments = self._qsegments[layer_idx]
         if not segments:
             return (torch.empty(0), torch.empty(0))
@@ -328,6 +353,7 @@ class KVCache:
             self.cache.clear()
             import gc as _gc
             _gc.collect()
+            torch = _get_torch()
             if hasattr(torch, 'cuda') and torch.cuda.is_available():
                 torch.cuda.empty_cache()
             self._offloaded = True
@@ -500,7 +526,7 @@ class KVCache:
         with self._lock:
             if use_fp8:
                 # Check if FP8 is actually available
-                if hasattr(torch, 'float8_e4m3fn'):
+                if hasattr(_get_torch(), 'float8_e4m3fn'):
                     self._quantized = True
                     self._quant_fp8 = True
                     self._quant_bits = 8
@@ -690,6 +716,7 @@ class KVCache:
             if self._quantized:
                 return self._update_quantized(layer_idx, new_key, new_value)
 
+            torch = _get_torch()
             old_k, old_v = self.cache[layer_idx]
             cur_len = self._seq_lens[layer_idx]
             new_len = new_key.shape[-2]
@@ -773,7 +800,7 @@ class KVCache:
         if not self._qsegments:
             logger.info("FP8 incremental quantization enabled for KV cache")
 
-        fp8_dtype = getattr(torch, 'float8_e4m3fn', None)
+        fp8_dtype = getattr(_get_torch(), 'float8_e4m3fn', None)
         if fp8_dtype is None:
             logger.warning("FP8 not available, falling back to full precision append")
             return self._append_full_precision(layer_idx, new_key, new_value)
@@ -796,6 +823,7 @@ class KVCache:
 
     def _append_full_precision(self, layer_idx: int, new_key: torch.Tensor, new_value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Fallback: append KV tensors in full precision (no quantization)."""
+        torch = _get_torch()
         old_k, old_v = self.cache[layer_idx]
         cur_len = self._seq_lens[layer_idx]
         new_len = new_key.shape[-2]
@@ -1016,6 +1044,7 @@ def _tensor_to_bytes(t: torch.Tensor) -> tuple[bytes, list[int], str]:
     Returns:
         Tuple of (raw_bytes, shape_list, dtype_string).
     """
+    torch = _get_torch()
     t = t.detach().contiguous().cpu()
     dtype_str = str(t.dtype)
 
@@ -1045,6 +1074,7 @@ def _bytes_to_tensor(
     """
     import numpy as np
 
+    torch = _get_torch()
     dtype_map = {
         "torch.float32": (np.float32, torch.float32),
         "torch.float16": (np.float16, torch.float16),
@@ -1081,7 +1111,7 @@ def serialize_kv_cache(cache: KVCache) -> dict:
 
     # Single synchronization point for all GPU→CPU transfers
     if device is not None and device.type == "cuda":
-        torch.cuda.synchronize()
+        _get_torch().cuda.synchronize()
 
     layers = []
     for k, v in zip(cpu_keys, cpu_values):
@@ -1106,6 +1136,7 @@ async def serialize_kv_cache_async(cache: KVCache, executor=None) -> dict:
         if not cache.cache:
             return {"layers": []}
 
+        torch = _get_torch()
         # Try to use pinned memory for faster transfers
         use_pinned = torch.cuda.is_available()
         pinned_buffers = []
@@ -1155,12 +1186,12 @@ def deserialize_kv_cache(data: dict) -> KVCache:
 def save_kv_cache_to_disk(cache: KVCache, path: str) -> None:
     """Save KV cache to a .pt file."""
     data = serialize_kv_cache(cache)
-    torch.save(data, path)
+    _get_torch().save(data, path)
 
 
 def load_kv_cache_from_disk(path: str) -> KVCache:
     """Load KV cache from a .pt file."""
-    data = torch.load(path, weights_only=True)
+    data = _get_torch().load(path, weights_only=True)
     return deserialize_kv_cache(data)
 
 
