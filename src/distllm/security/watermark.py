@@ -38,17 +38,19 @@ import os
 import struct
 import sys
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    import torch
 
-# torch is an optional dependency ([self-hosted] extra), and this module is
-# imported eagerly by security/__init__.py, which api/ imports on its startup
-# path. An unguarded import here therefore made the whole API package — and
-# the distllm-api console script — fail to import on any install without the
-# ML stack. Every use of torch in this file is inside a method body (and
-# `from __future__ import annotations` keeps the annotations lazy), so the
-# import is deferred: module load succeeds, and touching torch at runtime
-# raises a message that names the fix instead of an AttributeError.
+# torch is an optional dependency ([self-hosted] extra). Importing this
+# module must not import torch: it sits behind ``distllm.security``, which
+# the API startup path imports. Every use of torch in this file is inside a
+# function body (and ``from __future__ import annotations`` keeps the
+# annotations lazy), so resolution is deferred to first use via
+# ``_get_torch()`` — module load stays torch-free, and touching torch on a
+# torch-free install raises a message that names the fix instead of an
+# AttributeError.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -57,10 +59,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.security.watermark' has no attribute {name!r}")
 
 from loguru import logger
 
@@ -212,6 +227,7 @@ class WeightWatermark:
             WatermarkError: If the module has no trainable parameters or
                 the message is empty.
         """
+        torch = _get_torch()
         msg = message if message is not None else self._config.message
         if not msg:
             raise WatermarkError("Cannot embed an empty watermark message")
@@ -331,6 +347,7 @@ class WeightWatermark:
         if not os.path.isfile(model_path):
             raise WatermarkError(f"Model file not found: {model_path}")
 
+        torch = _get_torch()
         logger.info(f"Checking {model_path} for watermark...")
 
         # Load the checkpoint
@@ -392,6 +409,7 @@ class WeightWatermark:
         Uses the secret key as a seed so the same parameters are selected
         each time, enabling extraction without storing an index.
         """
+        torch = _get_torch()
         all_params = [p for p in module.parameters() if p.requires_grad]
         if not all_params:
             return []
@@ -432,6 +450,7 @@ class WeightWatermark:
         The signal is HMAC-SHA256 of the message, expanded to *num_params*
         elements via rejection sampling for a normal-like distribution.
         """
+        torch = _get_torch()
         h = hmac.new(self._config.secret_key, message.encode("utf-8"), hashlib.sha256).digest()
         # Expand to a longer seed using HKDF-like construction
         expanded = h
@@ -499,6 +518,7 @@ class GumbelWatermark:
             WatermarkError: If the logits and prev_token_ids shapes are
                 incompatible.
         """
+        torch = _get_torch()
         # Normalize shapes
         batched = logits.dim() == 2
         if batched:
@@ -582,6 +602,7 @@ class GumbelWatermark:
                 "watermark_detected": False,
             }
 
+        torch = _get_torch()
         green_count = 0
         check_count = 0
 
@@ -750,6 +771,7 @@ def run_cli(args: list[str] | None = None) -> None:
     """
     import argparse
 
+    torch = _get_torch()
     parser = argparse.ArgumentParser(description="Model watermarking tool")
     parser.add_argument("--embed", metavar="MODEL_PATH", help="Embed watermark into model")
     parser.add_argument("--extract", metavar="MODEL_PATH", help="Extract watermark from model")

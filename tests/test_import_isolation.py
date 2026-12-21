@@ -5,26 +5,28 @@
 process, and requires a CI check that ``import distllm`` leaves ``torch`` and
 ``transformers`` out of ``sys.modules``.
 
-The top-level package and ``distllm.core`` use PEP 562 ``__getattr__`` lazy
-maps.  These tests pin that:
+The top-level package, ``distllm.core`` and ``distllm.security`` use PEP 562
+``__getattr__`` lazy maps.  These tests pin that:
 
 * plain ``import distllm`` / ``import distllm.core`` stay torch-free and do not
   eagerly import any submodules;
 * lazy attribute access for the torch-free public symbols stays torch-free;
 * the ``distllm.core`` lazy map exports the symbols its target modules
   declare in ``__all__`` (``DifferentialPrivacy`` and friends were missing,
-  so ``from distllm.core import DifferentialPrivacy`` raised AttributeError).
+  so ``from distllm.core import DifferentialPrivacy`` raised AttributeError);
+* direct submodule imports that used to pull torch at module scope
+  (``core.differential_privacy``, ``core.kv_cache``, any ``security.*`` via
+  the eager package init) stay torch-free, because torch is now resolved
+  lazily inside the tensor-touching methods;
+* every name previously importable from ``distllm.security`` still resolves
+  through its lazy map, and the package keeps working on torch-free installs
+  (tensor paths raise the ``self-hosted`` install hint).
 
 Every probe runs in a FRESH interpreter (``sys.executable -c``) with this
 worktree's ``src/`` prepended to ``sys.path``, so ``sys.modules`` reflects only
 what the probed import pulled in.  Membership of ``torch``/``transformers`` in
 ``sys.modules`` is the hard assertion; the RSS delta is a coarse secondary
 signal and is skipped when psutil is unavailable in the probe interpreter.
-
-Known leaks that live OUTSIDE the ``__init__`` files (module-scope torch
-imports inside ``core/differential_privacy.py``, ``security/watermark.py``,
-etc.) are recorded as non-strict xfails: they document the current state and
-turn into XPASS (not a failure) once the deferred-import patches land.
 """
 
 from __future__ import annotations
@@ -273,43 +275,93 @@ def test_package_import_is_lightweight(code):
     )
 
 
-# ── Known leaks outside the __init__ files (documented, non-strict xfail) ───
+# ── Previously-leaking direct submodule imports (fixed by deferred torch) ───
 
 
-@pytest.mark.xfail(
-    reason="KNOWN LEAK (PERF-2): distllm/core/differential_privacy.py:22 calls "
-    "optional_import('torch') at module scope; a direct submodule import executes "
-    "the module body and loads torch. Fix = defer the torch import inside the "
-    "submodule (out of scope for the __init__-only change).",
-    strict=False,
-)
-def test_known_leak_direct_differential_privacy_submodule():
+def test_direct_differential_privacy_submodule_does_not_load_torch():
+    """differential_privacy.py used to call optional_import('torch') at module
+    scope; torch is now resolved inside the tensor methods only."""
     r = _run_import("import distllm.core.differential_privacy")
     assert r["ok"], r["error"]
     assert r["torch"] is False
 
 
-@pytest.mark.xfail(
-    reason="KNOWN LEAK (PERF-2): importing any distllm.security submodule runs "
-    "security/__init__.py:34 -> watermark.py:61 `try: import torch`, which loads "
-    "torch when installed. Fix = defer the torch import inside watermark.py "
-    "(out of scope for the __init__-only change).",
-    strict=False,
-)
-def test_known_leak_distllm_security_tee_submodule():
+def test_distllm_security_tee_submodule_does_not_load_torch():
+    """security/__init__ used to eagerly import .watermark (whose module body
+    imported torch), so importing any security submodule paid the tax. The
+    package init is now a PEP 562 lazy map and watermark resolves torch lazily."""
     r = _run_import("import distllm.security.tee")
     assert r["ok"], r["error"]
     assert r["torch"] is False
 
 
-@pytest.mark.xfail(
-    reason="KNOWN LEAK (PERF-2): `from distllm import KVCache` imports "
-    "core/kv_cache.py whose module scope does `try: import torch` (line 27); the "
-    "lazy map defers the module, not the torch import inside it. Fix = defer "
-    "torch inside kv_cache.py (out of scope).",
-    strict=False,
-)
-def test_known_leak_lazy_attribute_kvcache():
+def test_lazy_attribute_kvcache_does_not_load_torch():
+    """kv_cache.py module scope used to `try: import torch`; it now resolves
+    torch inside the tensor-touching methods."""
     r = _run_import("from distllm import KVCache")
     assert r["ok"], r["error"]
     assert r["torch"] is False
+
+
+def test_import_distllm_security_package_does_not_load_torch():
+    r = _run_import("import distllm.security")
+    assert r["ok"], r["error"]
+    assert r["torch"] is False
+
+
+def test_distllm_security_lazy_map_resolves_all_public_names_torch_free():
+    """Every name previously importable from ``distllm.security`` must still
+    resolve (PEP 562 lazy map) and none of them may pull torch themselves."""
+    code = (
+        "import sys\n"
+        "import distllm.security as sec\n"
+        "names = list(sec.__all__)\n"
+        "assert 'ModelWatermark' in names and 'E2EEncryption' in names\n"
+        "assert set(dir(sec)) == set(names)\n"
+        "for n in names:\n"
+        "    v = getattr(sec, n)\n"
+        "    assert v is not None, n\n"
+        "assert 'torch' not in sys.modules, 'resolving __all__ pulled torch'\n"
+        "from distllm.security import ModelWatermark, WatermarkConfig, run_cli\n"
+        "from distllm.security import E2EEncryption, SessionKeys, hf_revision\n"
+        "assert 'torch' not in sys.modules\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+    assert r["torch"] is False
+
+
+def test_distllm_security_submodule_from_imports_still_work():
+    """Attribute-type from-imports of submodules must keep working now that
+    the package init no longer binds the submodules eagerly."""
+    code = (
+        "from distllm.security import quantum_safe_tls as qst\n"
+        "from distllm.security import edge_attestation\n"
+        "assert qst.__name__ == 'distllm.security.quantum_safe_tls'\n"
+        "assert edge_attestation.__name__ == 'distllm.security.edge_attestation'\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+def test_deferred_torch_still_raises_helpful_error_when_absent():
+    """Torch remains optional: with torch absent, the tensor paths must raise
+    the install-hint error rather than AttributeError."""
+    code = (
+        "import sys\n"
+        "sys.modules['torch'] = None  # torch-free-install semantics\n"
+        "import distllm.core.differential_privacy as dp\n"
+        "import distllm.core.kv_cache as kvc\n"
+        "import distllm.security.watermark as wm\n"
+        "for mod, attr in ((dp, '_torch'), (kvc, '_get_torch'), (wm, '_get_torch')):\n"
+        "    t = getattr(mod, attr)()\n"
+        "    try:\n"
+        "        t.zeros(1)\n"
+        "    except RuntimeError as e:\n"
+        "        assert 'self-hosted' in str(e), e\n"
+        "    else:\n"
+        "        raise AssertionError('torch access did not raise')\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
