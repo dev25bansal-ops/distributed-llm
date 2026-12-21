@@ -21,7 +21,7 @@ _register("distllm.core.cluster_state_store", "ClusterNodeState", "ClusterState"
 _register("distllm.core.distributed_speculative", "DistributedSpeculativeDecoder", "DraftLatencyStats", "DraftTokenResult", "RemoteDraftConfig", "RemoteDraftModel")
 _register("distllm.core.draft_model_router", "DraftModelFleet", "DraftModelRouter", "DraftModelSpec", "RoutingConstraints", "RoutingDecision")
 _register("distllm.core.gpu_resource_manager", "Allocation", "GPUMemorySnapshot", "GPUResourceManager", "MemoryPriority", "get_gpu_resource_manager")
-_register("distllm.core.kv_cache", "KVCache", "KVCacheManager")
+_register("distllm.core.kv_cache", "KVCache", "KVCacheManager", "PagedKVCacheBackend", "serialize_kv_cache", "deserialize_kv_cache")
 _register("distllm.core.learning_router", "LearningRouter", "RewardSignal")
 _register("distllm.core.load_balancer", "CoordinatorTarget", "LBStats", "LBStrategy", "LoadBalancer", "create_load_balancer")
 _register("distllm.core.model_router", "ModelRouter", "RouteMatch", "RouteRule", "RoutingContext")
@@ -48,9 +48,24 @@ _register("distllm.core.autonomous_healer", "AutonomousHealer", "FailurePredicto
 _register("distllm.core.bargaining_engine", "SpotBidManager", "DQNAgent", "BudgetController", "MarketSnapshot", "SpotBid")
 _register("distllm.core.compressed_speculative", "CompressedSpeculativeDecoder", "LightweightVerifier", "CompressionVerifierTrainer")
 _register("distllm.core.persistence", "SQLiteBackend", "StorageBackend")
-_register("distllm.core.prompt_library", "PromptRepository", "PromptVersion")
-_register("distllm.core.evaluation_harness", "EvalRunner", "EvalReport")
-_register("distllm.core.dp_inference", "DifferentialPrivacyInference", "PrivacyBudgetManager")
+_register(
+    "distllm.core.prompt_library",
+    "PromptRepository", "PromptVersion",
+    "ab_test", "ab_test_decorator", "prompt_library_list", "prompt_library_get",
+    "prompt_library_create", "prompt_library_diff", "HAS_FASTAPI", "router",
+)
+_register(
+    "distllm.core.evaluation_harness",
+    "EvalRunner", "EvalReport",
+    "EvalBenchmark", "EvalDB", "EvalResult", "EvalSample", "EvalStatus", "run_all_heim",
+)
+_register("distllm.core.differential_privacy", "DifferentialPrivacy", "DifferentialPrivacyConfig", "InputAnonymizer")
+_register(
+    "distllm.core.dp_inference",
+    "DifferentialPrivacyInference", "PrivacyBudgetManager",
+    "RDPAccounting", "DPConfig", "BudgetEntry", "DPGenerationResult",
+    "dp_noise_injection", "gumbel_noise_mechanism", "clip_gradients",
+)
 _register("distllm.core.media_pipeline", "AudioPipeline", "MediaStreamRouter", "SpeechRecognizer", "TextToSpeech", "VoiceActivityDetector", "LLMResponder")
 _register("distllm.core.voyager_multimodal",
     # Enums
@@ -102,3 +117,7 @@ def __getattr__(name: str):
 
 
 __all__ = list(_LAZY_IMPORTS.keys())
+
+
+def __dir__():
+    return list(__all__)
