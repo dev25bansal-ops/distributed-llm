@@ -359,6 +359,19 @@ class ModelHub:
                     f"Downloading full model {model_name}@{revision} "
                     f"(attempt {attempt + 1}/{self.max_retries})"
                 )
+                # F-033 (cache layout): `cache_dir` here vs `local_dir` in
+                # download_layer_subset's hf_hub_download calls (~lines 198,
+                # 211) is a deliberate split, not a mismatch. This is a
+                # full-model snapshot: `cache_dir=str(self.cache_dir)` keeps
+                # the standard Hugging Face cache layout
+                # ({cache_dir}/models--{org}--{name}/snapshots/{rev}/...),
+                # so the download is resumable and shared with other HF
+                # consumers, and `downloaded_path` points at that snapshot.
+                # The layer-subset methods instead pass
+                # `local_dir=str(layer_subdir)` because a layer subset must
+                # land at that exact directory for the returned path to
+                # physically contain the index + needed shards. Do not
+                # "unify" the two parameters.
                 downloaded_path = snapshot_download(
                     repo_id=model_name,
                     revision=revision,
@@ -429,6 +442,10 @@ class ModelHub:
                 logger.info(
                     f"Downloading {model_name}@{revision} (attempt {attempt + 1}/{self.max_retries})"
                 )
+                # F-033: `cache_dir` (standard HF cache layout,
+                # models--org--name) is correct for a full snapshot; the
+                # layer-subset downloads above deliberately use `local_dir`
+                # so subsets land at exact paths. See _download_full_model.
                 downloaded_path = snapshot_download(
                     repo_id=model_name,
                     revision=revision,
