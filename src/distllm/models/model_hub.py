@@ -299,12 +299,13 @@ class ModelHub:
                 f"are missing on disk; ignoring stale layer subset"
             )
 
-        if model_cache_path.exists() and (model_cache_path / ".manifest").exists():
+        full_model_path = self._cached_model_path(model_name, revision)
+        if full_model_path is not None:
             logger.info(
-                f"Full model {model_name}@{revision} already cached; "
-                f"using it instead of layer subset"
+                f"Full model {model_name}@{revision} already cached at "
+                f"{full_model_path}; using it instead of layer subset"
             )
-            return str(model_cache_path)
+            return str(full_model_path)
 
         return self.download_layer_subset(
             model_name, start_layer, end_layer,
@@ -317,6 +318,8 @@ class ModelHub:
 
         Used to detect stale layer caches (manifest written but shard
         files missing), in which case the subset must be re-downloaded.
+        A zero-byte shard is treated as missing, matching the
+        completeness check applied right after a download.
         """
         try:
             with open(layer_subdir / ".layer_manifest") as f:
@@ -325,7 +328,9 @@ class ModelHub:
             return False
         shard_files = manifest.get("shard_files") or []
         return bool(shard_files) and all(
-            (layer_subdir / name).is_file() for name in shard_files
+            (layer_subdir / name).is_file()
+            and (layer_subdir / name).stat().st_size > 0
+            for name in shard_files
         )
 
     @staticmethod
@@ -333,6 +338,52 @@ class ModelHub:
         """Default cache directory: ~/.cache/distributed-llm/models"""
         base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
         return base / "distributed-llm" / "models"
+
+    @staticmethod
+    def _hf_repo_dir_name(model_name: str) -> str:
+        """Directory name HuggingFace uses for a repo in its cache.
+
+        Mirrors ``huggingface_hub.file_download.repo_folder_name`` for
+        model repos: ``models--{org}--{name}``.
+        """
+        return "models--" + model_name.replace("/", "--")
+
+    def _hf_repo_dir(self, model_name: str) -> Path:
+        """HuggingFace cache directory for ``model_name`` under ``cache_dir``."""
+        return self.cache_dir / self._hf_repo_dir_name(model_name)
+
+    def _cached_model_path(self, model_name: str, revision: str) -> Path | None:
+        """Return the on-disk directory of a cached full model, or ``None``.
+
+        Recognises both layouts a full-model download can leave behind:
+
+        - legacy/plain layout: ``{cache_dir}/{model_name}/{revision}`` with
+          a ``.manifest`` file (written by older versions and by callers
+          that pass ``local_dir``);
+        - HuggingFace snapshot layout written by
+          ``snapshot_download(cache_dir=...)``:
+          ``{cache_dir}/models--{org}--{name}/snapshots/<commit>/.manifest``
+          where the snapshot's ``.manifest`` records the requested revision.
+        """
+        legacy_path = self.cache_dir / model_name / revision
+        if legacy_path.exists() and (legacy_path / ".manifest").exists():
+            return legacy_path
+
+        snapshots_root = self._hf_repo_dir(model_name) / "snapshots"
+        if not snapshots_root.is_dir():
+            return None
+        for snapshot_dir in sorted(snapshots_root.iterdir()):
+            manifest_path = snapshot_dir / ".manifest"
+            if not manifest_path.is_file():
+                continue
+            try:
+                with open(manifest_path) as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if data.get("revision") == revision:
+                return snapshot_dir
+        return None
 
     def _download_full_model(
         self,
@@ -343,60 +394,10 @@ class ModelHub:
         """Download the entire model (for non-sharded models).
 
         Used as a fallback when the model doesn't have a safetensors index file.
+        Delegates to :meth:`download`, which implements the full-snapshot
+        ``cache_dir`` layout and the shared cache-hit lookup.
         """
-        revision = revision or "main"
-        model_cache_path = self.cache_dir / model_name / revision
-
-        # Check if already cached
-        if model_cache_path.exists() and (model_cache_path / ".manifest").exists():
-            logger.info(f"Model {model_name}@{revision} already cached at {model_cache_path}")
-            return str(model_cache_path)
-
-        last_error = None
-        for attempt in range(self.max_retries):
-            try:
-                logger.info(
-                    f"Downloading full model {model_name}@{revision} "
-                    f"(attempt {attempt + 1}/{self.max_retries})"
-                )
-                # F-033 (cache layout): `cache_dir` here vs `local_dir` in
-                # download_layer_subset's hf_hub_download calls (~lines 198,
-                # 211) is a deliberate split, not a mismatch. This is a
-                # full-model snapshot: `cache_dir=str(self.cache_dir)` keeps
-                # the standard Hugging Face cache layout
-                # ({cache_dir}/models--{org}--{name}/snapshots/{rev}/...),
-                # so the download is resumable and shared with other HF
-                # consumers, and `downloaded_path` points at that snapshot.
-                # The layer-subset methods instead pass
-                # `local_dir=str(layer_subdir)` because a layer subset must
-                # land at that exact directory for the returned path to
-                # physically contain the index + needed shards. Do not
-                # "unify" the two parameters.
-                downloaded_path = snapshot_download(
-                    repo_id=model_name,
-                    revision=revision,
-                    token=token,
-                    cache_dir=str(self.cache_dir),
-                    resume_download=True,
-                )
-                # Verify integrity
-                self._verify_download_integrity(downloaded_path)
-                # Write manifest
-                self._write_manifest(model_name, revision, downloaded_path)
-                logger.info(f"Downloaded {model_name} to {downloaded_path}")
-                return downloaded_path
-            except (KeyboardInterrupt, SystemExit):
-                raise
-            except Exception as e:
-                last_error = e
-                wait = 2**attempt
-                logger.warning(f"Download attempt {attempt + 1} failed: {e}. Retrying in {wait}s...")
-                from time import sleep
-                sleep(wait)
-
-        raise DownloadError(
-            f"Failed to download {model_name} after {self.max_retries} attempts: {last_error}"
-        )
+        return self.download(model_name, revision=revision, token=token)
 
     def download(
         self,
@@ -428,12 +429,13 @@ class ModelHub:
             )
 
         revision = revision or "main"
-        model_cache_path = self.cache_dir / model_name / revision
 
-        # Check if already cached
-        if model_cache_path.exists() and (model_cache_path / ".manifest").exists():
-            logger.info(f"Model {model_name}@{revision} already cached at {model_cache_path}")
-            return str(model_cache_path)
+        # Cache hit check -- recognises both the legacy plain layout and the
+        # HF snapshot layout written by snapshot_download(cache_dir=...).
+        cached_path = self._cached_model_path(model_name, revision)
+        if cached_path is not None:
+            logger.info(f"Model {model_name}@{revision} already cached at {cached_path}")
+            return str(cached_path)
 
         # Download with retry
         last_error = None
@@ -443,21 +445,31 @@ class ModelHub:
                     f"Downloading {model_name}@{revision} (attempt {attempt + 1}/{self.max_retries})"
                 )
                 # F-033: `cache_dir` (standard HF cache layout,
-                # models--org--name) is correct for a full snapshot; the
-                # layer-subset downloads above deliberately use `local_dir`
-                # so subsets land at exact paths. See _download_full_model.
+                # models--org--name/snapshots/<sha>) is correct for a full
+                # snapshot; the layer-subset downloads above deliberately use
+                # `local_dir` so subsets land at exact paths.
+                # `resume_download` is deprecated and ignored by current
+                # huggingface_hub; downloads always resume when possible.
                 downloaded_path = snapshot_download(
                     repo_id=model_name,
                     revision=revision,
                     token=token,
                     cache_dir=str(self.cache_dir),
                     allow_patterns=allow_patterns,
-                    resume_download=True,
                 )
                 # Verify integrity of downloaded files
                 self._verify_download_integrity(downloaded_path)
                 # Write manifest
                 self._write_manifest(model_name, revision, downloaded_path)
+                # Report progress for the completed download (progress_callback
+                # was accepted but never invoked; snapshot_download exposes no
+                # per-file hook here). The callback is documented in
+                # `download`'s docstring as callback(current, total, filename).
+                if progress_callback is not None:
+                    try:
+                        progress_callback(1, 1, model_name)
+                    except Exception as e:  # never let user callback break download
+                        logger.debug(f"progress_callback raised: {e}")
                 logger.info(f"Downloaded {model_name} to {downloaded_path}")
                 return downloaded_path
             except (KeyboardInterrupt, SystemExit):
@@ -500,8 +512,7 @@ class ModelHub:
     ) -> bool:
         """Check if a model is available in the local cache."""
         revision = revision or "main"
-        model_path = self.cache_dir / model_name / revision
-        return model_path.exists() and (model_path / ".manifest").exists()
+        return self._cached_model_path(model_name, revision) is not None
 
     def resolve(
         self,
@@ -530,8 +541,9 @@ class ModelHub:
 
         revision = revision or "main"
 
-        if self.is_available(model_name, revision):
-            return str(self.cache_dir / model_name / revision)
+        cached_path = self._cached_model_path(model_name, revision)
+        if cached_path is not None:
+            return str(cached_path)
 
         if offline_mode:
             raise ModelNotCachedError(
@@ -541,7 +553,13 @@ class ModelHub:
         return self.download(model_name, revision=revision, token=token)
 
     def list_cached(self) -> list[CachedModel]:
-        """List all models in the local cache."""
+        """List all models in the local cache.
+
+        Covers both the legacy ``{cache_dir}/{model_name}/{revision}/.manifest``
+        layout and the HuggingFace snapshot layout
+        ``{cache_dir}/models--{org}--{name}/snapshots/<sha>/.manifest`` written
+        by ``snapshot_download(cache_dir=...)``.
+        """
         models = []
         if not self.cache_dir.exists():
             return models
@@ -549,6 +567,32 @@ class ModelHub:
         for model_dir in self.cache_dir.iterdir():
             if not model_dir.is_dir():
                 continue
+
+            # HF snapshot layout: {cache_dir}/models--org--name/snapshots/<sha>
+            if model_dir.name.startswith("models--"):
+                snapshots_root = model_dir / "snapshots"
+                if not snapshots_root.is_dir():
+                    continue
+                model_name = model_dir.name[len("models--"):].replace("--", "/")
+                for snapshot_dir in sorted(snapshots_root.iterdir()):
+                    manifest = snapshot_dir / ".manifest"
+                    if not snapshot_dir.is_dir() or not manifest.is_file():
+                        continue
+                    try:
+                        with open(manifest) as f:
+                            data = json.load(f)
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    models.append(CachedModel(
+                        model_id=data.get("model_id") or model_name,
+                        revision=data.get("revision", "main"),
+                        path=str(snapshot_dir),
+                        size_bytes=data.get("size_bytes", 0),
+                        downloaded_at=data.get("downloaded_at", ""),
+                    ))
+                continue
+
+            # Legacy/plain layout: {cache_dir}/{model_name}/{revision}
             for rev_dir in model_dir.iterdir():
                 if not rev_dir.is_dir():
                     continue
@@ -568,29 +612,54 @@ class ModelHub:
     def remove(self, model_name: str, revision: str | None = None) -> bool:
         """Remove a cached model (and all revisions if revision is None).
 
+        Handles both the legacy plain layout and the HF snapshot layout.
         Returns:
             True if something was removed, False if nothing found.
         """
         model_dir = self.cache_dir / model_name
-        if not model_dir.exists():
-            return False
+        removed = False
 
-        if revision:
-            rev_dir = model_dir / revision
-            if rev_dir.exists():
+        # Legacy/plain layout under {cache_dir}/{model_name}/{revision}
+        if model_dir.exists():
+            if revision:
+                rev_dir = model_dir / revision
+                if rev_dir.exists():
+                    import shutil
+                    shutil.rmtree(rev_dir)
+                    logger.info(f"Removed {model_name}@{revision} from cache")
+                    # Remove model dir if empty
+                    if not any(model_dir.iterdir()):
+                        model_dir.rmdir()
+                    removed = True
+            else:
                 import shutil
-                shutil.rmtree(rev_dir)
-                logger.info(f"Removed {model_name}@{revision} from cache")
-                # Remove model dir if empty
-                if not any(model_dir.iterdir()):
-                    model_dir.rmdir()
-                return True
-            return False
-        else:
-            import shutil
-            shutil.rmtree(model_dir)
-            logger.info(f"Removed {model_name} from cache")
-            return True
+                shutil.rmtree(model_dir)
+                logger.info(f"Removed {model_name} from cache")
+                removed = True
+
+        # HuggingFace snapshot layout: {cache_dir}/models--org--name/
+        hf_repo_dir = self._hf_repo_dir(model_name)
+        if hf_repo_dir.exists():
+            if revision:
+                target = self._cached_model_path(model_name, revision)
+                if target is not None:
+                    import shutil
+                    shutil.rmtree(target)
+                    logger.info(f"Removed {model_name}@{revision} snapshot from cache")
+                    removed = True
+                # Clean up empty snapshots/models-- dirs
+                snapshots_root = hf_repo_dir / "snapshots"
+                if snapshots_root.is_dir() and not any(snapshots_root.iterdir()):
+                    snapshots_root.rmdir()
+                if hf_repo_dir.is_dir() and not any(hf_repo_dir.iterdir()):
+                    hf_repo_dir.rmdir()
+            else:
+                import shutil
+                shutil.rmtree(hf_repo_dir)
+                logger.info(f"Removed {model_name} from HuggingFace cache")
+                removed = True
+
+        return removed
 
     def get_info(self, model_name: str, token: str | None = None) -> ModelInfo | None:
         """Fetch model metadata from HuggingFace API."""

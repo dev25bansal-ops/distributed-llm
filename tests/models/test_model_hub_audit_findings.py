@@ -8,19 +8,21 @@ layout that ``snapshot_download(cache_dir=...)`` actually writes:
 
     {cache_dir}/models--{org}--{name}/snapshots/{commit}/
 
-while ``ModelHub`` cache-hit / lookup / listing / removal all look at the
+while ``ModelHub`` cache-hit / lookup / listing / removal all looked at the
 legacy path:
 
     {cache_dir}/{model_name}/{revision}/.manifest
 
-Genuine bug demonstrated by the failing tests below (do not fix source
-here; this file only documents the defect):
+These tests were written red against the defect and are the regression
+guards for its fix (``ModelHub._cached_model_path`` recognises both
+layouts; ``list_cached``/``remove`` handle the HF snapshot layout;
+``_layer_files_present`` rejects zero-byte shards):
 
 * ``test_full_snapshot_download_is_visible_to_is_available_and_resolve``
 * ``test_full_snapshot_download_cache_hit_avoids_second_download``
 * ``test_list_cached_and_remove_see_full_snapshot``
 * ``test_layer_cache_hit_rejects_zero_byte_shard`` (secondary: the
-  cache-hit completeness check accepts 0-byte shards, unlike the
+  cache-hit completeness check accepted 0-byte shards, unlike the
   download-time check)
 
 The passing boundary test documents that the shard-set computation is
