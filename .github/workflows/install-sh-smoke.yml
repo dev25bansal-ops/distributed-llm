@@ -12,6 +12,7 @@ on:
       - 'install.sh'
       - 'scripts/install.sh'
       - 'tests/infrastructure/test_install_sh_cuda_ptr.py'
+      - 'tests/infrastructure/test_install_sh_smoke_wiring.py'
       - 'tests/infrastructure/test_devops.py'
       - '.github/workflows/install-sh-smoke.yml'
   pull_request:
@@ -20,6 +21,7 @@ on:
       - 'install.sh'
       - 'scripts/install.sh'
       - 'tests/infrastructure/test_install_sh_cuda_ptr.py'
+      - 'tests/infrastructure/test_install_sh_smoke_wiring.py'
       - 'tests/infrastructure/test_devops.py'
       - '.github/workflows/install-sh-smoke.yml'
   workflow_dispatch:
@@ -78,4 +80,5 @@ jobs:
       - name: CUDA-detection + install.sh contract tests
         run: |
           python -m pytest tests/infrastructure/test_install_sh_cuda_ptr.py -q
+          python -m pytest tests/infrastructure/test_install_sh_smoke_wiring.py -q
           python -m pytest tests/infrastructure/test_devops.py -q -k install

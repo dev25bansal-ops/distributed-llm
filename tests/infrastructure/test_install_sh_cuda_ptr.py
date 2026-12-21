@@ -262,6 +262,10 @@ def test_dry_run_docker_reports_real_cuda_not_driver(tmp_path):
     out = r.stdout
     assert "CUDA 13.5 detected" in out or "CUDA detected: 13.5" in out, out
     assert "621.47" not in out, f"driver version leaked into CUDA output:\n{out}"
+    # Honesty: dry-run must not claim the stack is running / installed.
+    assert "DistLLM is running!" not in out, f"dry-run printed running box:\n{out}"
+    assert "DistLLM installed!" not in out, f"dry-run printed installed banner:\n{out}"
+    assert "plan complete" in out, out
     # fake docker is not present on most hosts; dry-run tolerates a missing
     # daemon/compose. If docker exists the build line prints CUDA_VERSION.
     if "docker compose build" in out:

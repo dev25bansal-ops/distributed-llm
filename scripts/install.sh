@@ -397,7 +397,14 @@ if [ "$MODE" = "docker" ]; then
 
     printf '\n'
     if [ "$DRY_RUN" = "1" ]; then
-        printf '  [dry-run] plan complete — nothing was built or started.\n'
+        # Honest dry-run summary: nothing was built or started, so do NOT
+        # print the "DistLLM is running!" box (that only belongs to real mode).
+        printf '  [dry-run] plan complete — nothing was built, started, or changed.\n'
+        printf '  Planned: model=%s cuda=%s.%s services=coordinator,node_0,node_1\n' \
+            "$MODEL" "$CUDA_MAJOR" "$CUDA_MINOR"
+        printf '  Run without --dry-run to execute the plan.\n'
+        printf '\n'
+        exit 0
     fi
     printf '╔══════════════════════════════════════════════════════════════╗\n'
     printf '║  %bDistLLM is running!%b                                   ║\n' "$GREEN" "$NC"
@@ -536,11 +543,15 @@ case ":$PATH:" in
 esac
 
 # ── Done ────────────────────────────────────────────────────────────────
-printf '\n'
 if [ "$DRY_RUN" = "1" ]; then
-    printf '  [dry-run] plan complete — nothing was installed.\n'
+    # Honest dry-run summary: nothing was cloned or installed.
     printf '\n'
+    printf '  [dry-run] plan complete — nothing was cloned, installed, or changed.\n'
+    printf '  Planned install dir: %s (bin wrappers: distllm, distllm-coordinator, distllm-node, distllm-api)\n' "$INSTALL_DIR"
+    printf '  Run without --dry-run to execute the plan.\n'
+    exit 0
 fi
+printf '\n'
 color "${GREEN}${BOLD}" "✓ DistLLM installed!"
 printf '\n'
 color "${BOLD}" "  Quick start (local mode):"
