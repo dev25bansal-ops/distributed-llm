@@ -460,7 +460,7 @@ class TestHardwareValidators:
             HardwareSettings(device_type="npu")
 
     def test_valid_backends(self):
-        for b in ("auto", "vllm", "pytorch", "llamacpp"):
+        for b in ("auto", "vllm", "pytorch", "llamacpp", "ollama"):
             s = HardwareSettings(preferred_backend=b)
             assert s.preferred_backend == b
 

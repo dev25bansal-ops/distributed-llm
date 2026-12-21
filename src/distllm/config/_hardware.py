@@ -14,7 +14,7 @@ class HardwareSettings(BaseModel):
     specific settings for heterogeneous clusters.
     """
     device_type: str = "auto"  # "auto" | "cuda" | "rocm" | "mps" | "xpu" | "cpu"
-    preferred_backend: str = "auto"  # "auto" | "vllm" | "pytorch" | "llamacpp"
+    preferred_backend: str = "auto"  # "auto" | "vllm" | "pytorch" | "llamacpp" | "ollama"
     force_device_id: int = -1  # -1 = auto-select
     fallback_to_cpu: bool = True
 
@@ -36,7 +36,7 @@ class HardwareSettings(BaseModel):
     @field_validator("preferred_backend")
     @classmethod
     def validate_backend(cls, v: str) -> str:
-        allowed = {"auto", "vllm", "pytorch", "llamacpp"}
+        allowed = {"auto", "vllm", "pytorch", "llamacpp", "ollama"}
         if v not in allowed:
-            raise ValueError(f"preferred_backend must be one of {allowed}, got '{v}'")
+            raise ValueError(f"preferred_backend must be one of {sorted(allowed)}, got '{v}'")
         return v

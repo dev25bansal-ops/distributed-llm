@@ -1,10 +1,11 @@
-"""vLLM and llama.cpp backend configuration classes."""
+"""vLLM, llama.cpp, and Ollama backend configuration classes."""
 
 from pydantic import BaseModel, field_validator
 
 __all__ = [
     "VLLMSettings",
     "LlamacppSettings",
+    "OllamaSettings",
 ]
 
 
@@ -77,4 +78,31 @@ class LlamacppSettings(BaseModel):
     def validate_n_ctx(cls, v: int) -> int:
         if v < 128:
             raise ValueError(f"n_ctx must be >= 128, got {v}")
+        return v
+
+
+class OllamaSettings(BaseModel):
+    """Ollama backend configuration.
+
+    Configures the remote-HTTP, generate-only Ollama backend adapter. The
+    field names match :class:`distllm.backends.ollama_backend.OllamaBackendConfig`
+    so ``OllamaBackendConfig.from_settings(settings)`` copies them across.
+    """
+    base_url: str = "http://localhost:11434"
+    timeout_s: float = 120.0
+    keep_alive: str = "5m"
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, v: str) -> str:
+        v = v.strip()
+        if not v.startswith(("http://", "https://")):
+            raise ValueError(f"ollama.base_url must start with http:// or https://, got '{v}'")
+        return v
+
+    @field_validator("timeout_s")
+    @classmethod
+    def validate_timeout_s(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError(f"ollama.timeout_s must be > 0, got {v}")
         return v

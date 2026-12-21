@@ -17,11 +17,12 @@ class BackendConfig:
 
     Fields shared across all backends are at the top level; backend-specific
     settings go into ``backend_kwargs`` or in the dedicated nested configs
-    (``vllm``, ``llamacpp``, ``exllama``, ``onnx``).
+    (``vllm``, ``llamacpp``, ``exllama``, ``onnx``, ``ollama``).
 
     Usage:
         config = BackendConfig.from_preferred("vllm", model_name="...")
         config = BackendConfig(model_name="...", vllm=dict(tensor_parallel_size=2))
+        config = BackendConfig(ollama=dict(base_url="http://host:11434"))
     """
 
     # ── Shared fields ─────────────────────────────────────────────────
@@ -42,6 +43,7 @@ class BackendConfig:
     exllama: dict[str, Any] = field(default_factory=dict)
     onnx: dict[str, Any] = field(default_factory=dict)
     pytorch: dict[str, Any] = field(default_factory=dict)
+    ollama: dict[str, Any] = field(default_factory=dict)
 
     # ── Extra kwargs forwarded to the backend constructor ──────────────
     backend_kwargs: dict[str, Any] = field(default_factory=dict)
