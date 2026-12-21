@@ -129,10 +129,15 @@ class WideAreaPipeline(PipelineOrchestrator):
     def _auto_init_quic(self) -> None:
         """Auto-initialize QUIC transport based on WAN config.
 
+        When transport is "auto", attaches a legacy :class:`QuicTransportClient`
+        if aioquic is available.  When transport is "quic", fails if aioquic is
+        not installed.  When transport is "grpc", skips QUIC initialization.
 
-        When transport is "auto", selects QUIC if aioquic is available.
-        When transport is "quic", fails if aioquic is not installed.
-        When transport is "grpc", skips QUIC initialization.
+        Important: the legacy QUIC client is *not connected* here and
+        :meth:`_use_quic` reports it unusable until a caller explicitly calls
+        ``await client.connect(host, port)`` (or injects an already-connected
+        transport).  Until then hops fall through to the gRPC path — logged
+        explicitly below so the gRPC fallback is never silent.
         """
 
         transport = getattr(self.wan, "transport", "auto")
@@ -152,9 +157,11 @@ class WideAreaPipeline(PipelineOrchestrator):
 
             if is_quic_available():
                 self._quic_transport = QuicTransportClient()
-                logger.info(
-                    "WAN transport: QUIC (0-RTT, no head-of-line blocking, "
-                    "better packet-loss recovery)"
+                logger.warning(
+                    "WAN transport: legacy QUIC client attached but NOT connected "
+                    "(no peer address at auto-init); hops use gRPC until the "
+                    "client is connected or an already-connected transport is "
+                    "injected via WideAreaPipeline(quic_transport=...)"
                 )
             else:
                 logger.info("WAN transport: gRPC (aioquic not available, install for QUIC)")
