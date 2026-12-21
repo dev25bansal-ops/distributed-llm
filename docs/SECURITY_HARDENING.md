@@ -146,6 +146,41 @@ store.add_key(key_str="...", role="inference-only", label="my-key")  # returns k
 > roles are admin/model-admin/user-admin/inference-only/read-only/auditor
 > (`VALID_ROLES`, line 68) — `inference` is not a role.
 
+### Middleware order (security-relevant invariants)
+
+All user middleware is registered from one ordered `MIDDLEWARE_ORDER` table
+in `src/distllm/api/server.py`; execution order is outermost → innermost:
+
+```
+Sso -> Observability -> Tracing -> SecurityHeaders -> CORS -> BodyCache
+-> CostTracking -> CircuitBreaker -> Backpressure -> RequestSizeLimit
+-> RequestID -> CSRF -> Auth -> RequestRateLimit -> PromptInjection
+-> DocsAuth -> Quota -> PluginHook -> Dedup -> Timeout
+```
+
+Security consequences that must not regress (locked by
+`tests/api/test_middleware_order.py` and
+`tests/api/test_middleware_order_assertion.py`):
+
+- **Auth runs before RateLimit, PromptInjection, DocsAuth, Quota and Dedup.**
+  An unauthenticated request gets 401 `auth_error` regardless of its body;
+  the 403 `prompt_injection_detected` is only reachable by an authenticated
+  caller. The rate-limiter key is `ip|api_key_id` and the 429 body carries
+  `X-Request-ID`.
+- **SecurityHeaders + CORS run outside Auth/CSRF/RateLimit/PromptInjection/
+  RequestSizeLimit/Backpressure/CircuitBreaker**, so every 401/403/413/429/
+  503 rejection carries CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options`
+  and CORS headers. CORS stays outside Auth so OPTIONS preflight is answered
+  without credentials.
+- **RequestID runs outside Auth** so 401 bodies carry `request_id`.
+- **Dedup is innermost** and its fingerprint is namespaced by the
+  authenticated `api_key_id` — a cache hit never bypasses auth, quota or
+  rate-limiting gates.
+- `DISTLLM_MODERATION=1` inserts ContentModeration after PromptInjection;
+  `DISTLLM_SEMANTIC_CACHE=1` inserts SemanticCache after Quota — both inside
+  Auth. `DISTLLM_QUOTA_ENABLED=0` removes Quota. `DISTLLM_DEBUG_MIDDLEWARE=1`
+  logs the effective chain at startup.
+
 ---
 
 ## Network Security

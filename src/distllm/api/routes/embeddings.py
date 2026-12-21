@@ -195,7 +195,9 @@ def _encode_base64(values: list[float]) -> bytes:
     response_description="List of embedding vectors with token usage",
     response_model=EmbeddingResponse,
     responses={
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded, tokenizer not available, or embedding generation requires a local model (--local)", type_="service_unavailable", code="503"),
     },
@@ -304,7 +306,9 @@ async def create_embeddings(request: EmbeddingRequest):
     response_description="Ranked list of documents with relevance scores",
     response_model=RerankResponse,
     responses={
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded or cross-encoder reranking model not configured (embedding.rerank_model)", type_="service_unavailable", code="503"),
     },
@@ -369,7 +373,9 @@ async def create_rerank(request: RerankRequest):
     response_description="Fused ranked list of documents with RRF scores",
     response_model=RerankResponse,
     responses={
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded or embedding/reranker models not configured", type_="service_unavailable", code="503"),
     },

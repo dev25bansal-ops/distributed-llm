@@ -1,4 +1,10 @@
-"""OpenAI-compatible REST API for distributed LLM inference."""
+"""OpenAI-compatible REST API for distributed LLM inference.
+
+Middleware registration is centralized in :data:`MIDDLEWARE_ORDER` — the
+single source of truth for the request pipeline (execution order, outermost
+first).  ``setup_sso(app)`` is the only other registration step and must stay
+the last middleware call so ``SsoMiddleware`` remains outermost.
+"""
 
 from __future__ import annotations
 
@@ -622,8 +628,9 @@ class DocsAuthMiddleware(BaseHTTPMiddleware):
     """Require admin role to access OpenAPI documentation.
 
     Protects ``/docs``, ``/redoc``, and ``/openapi.json`` from
-    unauthorized access.  Must be registered **after** AuthMiddleware
-    so that ``request.state.api_key_role`` is populated.
+    unauthorized access.  Must execute **after** AuthMiddleware so that
+    ``request.state.api_key_role`` is populated (in ``MIDDLEWARE_ORDER`` it
+    is a row placed inside ``auth``).
     """
 
     DOCS_PATHS = frozenset({"/docs", "/redoc", "/openapi.json"})
@@ -929,8 +936,25 @@ def _env_flag_enabled(var: str, default: str) -> Callable[[], bool]:
 # Tuple order is EXECUTION order: index 0 is outermost (runs first on the
 # request path, last on the response path).  ``_apply_middleware_order``
 # registers the table in REVERSE (Starlette ``add_middleware`` prepends).
-# ``setup_sso(app)`` runs AFTER the table and mounts ``SsoMiddleware`` as the
-# outermost user layer (it also includes the /v1/auth/* router).
+#
+# INVARIANTS (locked by tests/api/test_middleware_order.py):
+#   * Every Starlette middleware on ``app`` is registered from this table,
+#     except ``SsoMiddleware``, which ``setup_sso(app)`` adds AFTER the table
+#     is applied.  ``setup_sso(app)`` MUST remain the FINAL middleware
+#     registration call in this module (it also includes the /v1/auth/*
+#     router): ``add_middleware`` prepends, so that final call makes
+#     ``SsoMiddleware`` the OUTERMOST user layer (it runs before
+#     Observability/Tracing and falls through to AuthMiddleware when no SSO
+#     token is present).  Do not call ``app.add_middleware(...)`` anywhere
+#     else in this module — add a row here instead.
+#   * The env-gated layers are decided by the row's ``enabled`` predicate at
+#     import time (QuotaMiddleware via DISTLLM_QUOTA_ENABLED default "1";
+#     SemanticCacheMiddleware via DISTLLM_SEMANTIC_CACHE default "0";
+#     ContentModerationMiddleware via DISTLLM_MODERATION default "0";
+#     CostTrackingMiddleware only when its optional import succeeded).
+#   * ``DISTLLM_DEBUG_MIDDLEWARE=1`` logs the effective (mounted) chain once
+#     at import/startup — see :func:`log_middleware_chain` /
+#     :data:`EFFECTIVE_MIDDLEWARE` below.
 #
 # Placement rationale (locked by tests/api/test_middleware_order.py and
 # tests/api/test_middleware_order_assertion.py):
@@ -1068,6 +1092,49 @@ APPLIED_MIDDLEWARE: list[str] = _apply_middleware_order(app, MIDDLEWARE_ORDER)
 from distllm.api.sso_middleware import setup_sso
 
 setup_sso(app)
+
+
+def effective_middleware_chain(application: FastAPI | None = None) -> list[str]:
+    """Return the mounted user-middleware class names, outermost first.
+
+    Reads ``application.user_middleware`` (the live registration list kept by
+    Starlette in OUTERMOST-first order — ``add_middleware`` prepends), so it
+    reflects exactly what is registered on the app right now, including
+    ``SsoMiddleware`` (added by ``setup_sso``) and whichever env-gated rows
+    were enabled at import time.  Framework layers injected by FastAPI's
+    ``build_middleware_stack`` (ServerErrorMiddleware, ExceptionMiddleware,
+    AsyncExitStackMiddleware, ...) are not part of ``user_middleware`` and
+    are intentionally absent.
+    """
+    application = application if application is not None else app
+    return [m.cls.__name__ for m in application.user_middleware]
+
+
+#: Snapshot of the effective user-middleware chain (outermost first) taken
+#: once the stack is fully assembled (table applied + setup_sso).  This is
+#: what operators see; ``APPLIED_MIDDLEWARE`` is the short-name list the
+#: table applied from.
+EFFECTIVE_MIDDLEWARE: list[str] = effective_middleware_chain()
+
+
+def log_middleware_chain(application: FastAPI | None = None) -> list[str]:
+    """Log the effective middleware chain at INFO when ``DISTLLM_DEBUG_MIDDLEWARE=1``.
+
+    Returns the chain regardless of whether logging fired, so callers (and
+    tests) can inspect it without touching the log sink.  ``DISTLLM_DEBUG_MIDDLEWARE``
+    is opt-in: the chain is stable for a given env shape, so logging it only
+    on request keeps default startup output unchanged.
+    """
+    chain = effective_middleware_chain(application)
+    if os.environ.get("DISTLLM_DEBUG_MIDDLEWARE") == "1":
+        logger.info(
+            f"Effective middleware chain (outermost -> innermost, {len(chain)} layers): "
+            + " -> ".join(chain)
+        )
+    return chain
+
+
+log_middleware_chain()
 
 # --- Dashboard & WebSocket ---
 

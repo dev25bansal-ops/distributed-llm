@@ -29,6 +29,7 @@ where possible, with DistLLM-specific extensions documented below.
 
 ### Breaking Changes
 
+- **Middleware order / auth-error precedence (ARCH-1)**: middleware is now registered from one ordered `MIDDLEWARE_ORDER` table. `RequestRateLimitMiddleware` and `PromptInjectionMiddleware` execute inside `AuthMiddleware` (and after `RequestIDMiddleware`), so an unauthenticated request always gets `401 auth_error` first — previously an injection-shaped body could return `403 prompt_injection_detected` before auth, and 429 responses could omit `request_id`. `SecurityHeadersMiddleware` + `CORSMiddleware` now wrap the rejecting middlewares, so 401/403/413/429/503 responses and dedup cache hits carry CSP/`X-Frame-Options: DENY`/CORS headers. `DISTLLM_DEBUG_MIDDLEWARE=1` logs the effective chain at startup.
 - **`rate_limiter` module**: New `distllm.api.rate_limiter` module with `TokenBucket` and `RateLimiter` classes. The old in-memory limiter in `middleware.py` is unchanged.
 - **`persistent_store` schema**: Added `schema_version` table. Existing databases auto-migrate on first access.
 - **Error codes**: All domain errors now carry a `code` attribute (e.g., `MODEL_LOAD_ERROR`, `NODE_UNREACHABLE`).

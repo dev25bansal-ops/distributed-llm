@@ -565,3 +565,97 @@ def test_prompt_injection_still_blocks_authenticated(live_client):
 #   Sso, Observability, Tracing, SecurityHeaders, CORS, BodyCache, Cost,
 #   CircuitBreaker, Backpressure, RequestSizeLimit, RequestID, CSRF, Auth,
 #   RateLimit, PromptInjection, DocsAuth, Quota, PluginHook, Dedup, Timeout.
+
+
+# ======================================================================
+# 6. OPERATOR-VISIBLE CHAIN + SINGLE-SOURCE-OF-TRUTH GUARDS
+# ======================================================================
+
+
+def test_effective_middleware_matches_user_middleware(server_mod):
+    """``EFFECTIVE_MIDDLEWARE`` is the operator-visible snapshot of the live
+    chain (what ``DISTLLM_DEBUG_MIDDLEWARE=1`` logs): it must equal the
+    class names in ``app.user_middleware`` (Starlette keeps that list
+    outermost-first) and must equal the audited snapshot."""
+    from_user_mw = [m.cls.__name__ for m in server_mod.app.user_middleware]
+    assert server_mod.EFFECTIVE_MIDDLEWARE == from_user_mw
+    assert server_mod.EFFECTIVE_MIDDLEWARE == EXPECTED_EXECUTION_ORDER
+
+
+def test_debug_middleware_flag_logs_effective_chain(server_mod, monkeypatch):
+    """``DISTLLM_DEBUG_MIDDLEWARE=1`` makes ``log_middleware_chain`` emit one
+    INFO line naming the chain; without the flag it logs nothing but still
+    returns the chain."""
+    captured: list[str] = []
+
+    def _sink(message):
+        captured.append(str(message))
+
+    monkeypatch.setenv("DISTLLM_DEBUG_MIDDLEWARE", "1")
+    chain = server_mod.log_middleware_chain()
+    assert chain == EXPECTED_EXECUTION_ORDER
+
+    # Without the flag: same return value, no log requirement.
+    monkeypatch.delenv("DISTLLM_DEBUG_MIDDLEWARE", raising=False)
+    assert server_mod.log_middleware_chain() == EXPECTED_EXECUTION_ORDER
+
+    # Assert the debug path is honest by re-running under loguru capture.
+    from loguru import logger as _loguru_logger
+
+    monkeypatch.setenv("DISTLLM_DEBUG_MIDDLEWARE", "1")
+    handler_id = _loguru_logger.add(_sink, level="INFO", format="{message}")
+    try:
+        server_mod.log_middleware_chain()
+    finally:
+        _loguru_logger.remove(handler_id)
+    assert any("Effective middleware chain" in m for m in captured), captured
+    assert any("SsoMiddleware" in m and "TimeoutMiddleware" in m for m in captured)
+
+
+def test_applied_middleware_is_table_shape(server_mod):
+    """Every table row is a ``_MiddlewareSpec`` with name/cls/kwargs; the
+    mounted short-name list omits only the disabled env-gated rows, and the
+    table contains no duplicate names."""
+    names = [spec.name for spec in server_mod.MIDDLEWARE_ORDER]
+    assert len(names) == len(set(names)), f"duplicate MIDDLEWARE_ORDER names: {names}"
+    for spec in server_mod.MIDDLEWARE_ORDER:
+        assert isinstance(spec.name, str) and spec.name
+        assert isinstance(spec.cls, type)
+        assert isinstance(spec.kwargs, dict)
+    assert server_mod.APPLIED_MIDDLEWARE == [
+        n for n in names if n in server_mod.APPLIED_MIDDLEWARE
+    ]
+    # Every applied row produced exactly one user-middleware entry; the only
+    # extra user-middleware entry is SsoMiddleware (mounted by setup_sso).
+    assert len(server_mod.app.user_middleware) == len(server_mod.APPLIED_MIDDLEWARE) + 1
+
+
+def test_no_stray_add_middleware_calls_outside_table():
+    """Single-source-of-truth guard (AST, comments/docstrings ignored):
+    under ``src/distllm/api`` the ONLY live ``add_middleware`` call sites are
+    the one in ``_apply_middleware_order`` (server.py), ``SsoMiddleware``
+    inside ``setup_sso`` (sso_middleware.py — must stay the final step), and
+    the opt-in ``add_waf_middleware`` helper in waf.py (never called by
+    server.py).  Any other ``app.add_middleware(...)`` would silently bypass
+    ``MIDDLEWARE_ORDER``."""
+    import ast
+    from pathlib import Path
+
+    api_root = Path(__file__).resolve().parents[2] / "src" / "distllm" / "api"
+    allowed = {"server.py": 1, "sso_middleware.py": 1, "waf.py": 1}
+    counts: dict[str, int] = {}
+    for p in sorted(api_root.rglob("*.py")):
+        if "__pycache__" in p.parts:
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_middleware"
+            ):
+                counts[p.name] = counts.get(p.name, 0) + 1
+    assert counts == allowed, (
+        "unexpected add_middleware call sites under src/distllm/api — register "
+        f"middleware via MIDDLEWARE_ORDER in server.py instead: {counts}"
+    )

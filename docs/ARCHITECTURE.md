@@ -49,7 +49,11 @@
 ```
 1. API Request
    ↓
-2. Auth Middleware → Rate Limit → Request ID
+2. Middleware pipeline (execution order, outermost first — see MIDDLEWARE_ORDER in server.py):
+   Sso → Observability → Tracing → SecurityHeaders → CORS → BodyCache → CostTracking
+   → CircuitBreaker → Backpressure → RequestSizeLimit → RequestID → CSRF → Auth
+   → RequestRateLimit → PromptInjection → DocsAuth → Quota → PluginHook → Dedup → Timeout
+   (Auth rejects unauthenticated requests with 401 before RateLimit/PromptInjection/Dedup run)
    ↓
 3. Coordinator.generate()
    ↓

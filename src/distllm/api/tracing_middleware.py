@@ -41,12 +41,15 @@ can continue the trace.
 
 Registration
 ------------
-Register this middleware **last** (after every other ``add_middleware`` call)
-so it wraps the entire pipeline and captures the full request lifecycle::
+In ``distllm.api.server`` this middleware is a row in the ordered
+``MIDDLEWARE_ORDER`` table (do not call ``app.add_middleware`` directly):
+it sits just inside ``SsoMiddleware`` and ``ObservabilityMiddleware`` and
+outside every other user layer, so it spans the full request lifecycle.  If
+you mount it on a custom app, register it after the layers it must wrap
+(Starlette ``add_middleware`` prepends — last registered = outermost)::
 
-    app.add_middleware(...)                # all existing middleware
-    app.add_middleware(BodyCacheMiddleware)
-    app.add_middleware(TracingMiddleware)  # outermost — full trace coverage
+    app.add_middleware(...)                # inner middleware
+    app.add_middleware(TracingMiddleware)  # outer — full trace coverage
 """
 
 from __future__ import annotations
