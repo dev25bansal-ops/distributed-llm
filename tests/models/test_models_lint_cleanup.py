@@ -8,9 +8,10 @@ Each test pins the *behavior* behind one behavior-preserving lint fix:
 * ``partition_planner.py`` E741 — GPU-aware sizing still averages the
   transformer layers' weight memory.
 * ``partition_planner.py`` F841 — ``find_optimal_partition``: the dead
-  ``best_start, best_end`` assignment was genuine dead computation, and the
-  function still returns the proportional split it always returned (the
-  F-106 bug it hints at is pinned as an xfail below, not fixed here).
+  ``best_start, best_end`` assignment was genuine dead computation. The
+  F-106 bug it hinted at is now fixed: ``find_optimal_partition`` splits
+  layers proportionally to profiled throughput with largest-remainder and
+  always returns valid contiguous ranges (see ``TestFindOptimalPartition``).
 * ``partitioner.py`` SIM110 — same allowlist semantics as partition_planner.
 * ``partitioner.py`` SIM118 — the safetensors loaders still enumerate every
   tensor key (``safe_open`` is not iterable, so the keys list must be kept).
@@ -29,11 +30,12 @@ import torch
 
 from distllm.models.cache import ModelCache
 from distllm.models.partition_planner import (
-    _should_trust_remote_code as planner_should_trust,
-)
-from distllm.models.partition_planner import (
+    _allocate_layer_counts,
     find_optimal_partition,
     partition_model_gpu_aware,
+)
+from distllm.models.partition_planner import (
+    _should_trust_remote_code as planner_should_trust,
 )
 from distllm.models.partitioner import (
     ModelPartitioner,
@@ -140,7 +142,7 @@ class TestGpuAwarePartitionSizing:
 
 
 # ---------------------------------------------------------------------------
-# F841 — find_optimal_partition: dead assignment & result shape
+# find_optimal_partition (F-106 fixed: throughput-weighted, valid ranges)
 # ---------------------------------------------------------------------------
 
 class TestFindOptimalPartition:
@@ -159,6 +161,17 @@ class TestFindOptimalPartition:
             lambda *a, **k: profiles,
         )
 
+    @staticmethod
+    def _assert_valid_partition(result, num_layers):
+        assert result, "expected at least one range"
+        assert result[0][0] == 0
+        cursor = 0
+        for start, end in result:
+            assert start == cursor, f"gap/overlap before {start}-{end}"
+            assert 0 <= start <= end < num_layers, f"invalid range {start}-{end}"
+            cursor = end + 1
+        assert cursor == num_layers, "ranges must cover every layer"
+
     def test_divisible_layers_equal_split(self, monkeypatch):
         self._patch(
             monkeypatch, 32,
@@ -175,21 +188,140 @@ class TestFindOptimalPartition:
         assert len(result) == 3
         assert result == [(0, 3), (4, 7), (8, 11)]
 
-    @pytest.mark.xfail(
-        reason="F-106: find_optimal_partition ignores profiled throughput and "
-        "returns inverted (start>end) ranges when total_layers % num_nodes != 0",
-        strict=True,
-    )
     def test_non_divisible_layers_returns_valid_ranges(self, monkeypatch):
-        """Fixed form of F-106: every range must be sane for 11 layers / 4 nodes."""
+        """F-106 fixed: 11 layers / 4 nodes yields valid contiguous ranges."""
         self._patch(
             monkeypatch, 11,
             [(9, 10, 2.4e-12), (0, 2, 1.6e-12), (3, 5, 1.6e-12), (6, 8, 1.6e-12)],
         )
         result = find_optimal_partition("org/m", 4)
+        self._assert_valid_partition(result, 11)
+        assert len(result) == 4
+        # every node gets at least one layer when layers >= nodes
         for start, end in result:
-            assert 0 <= start <= end < 11, f"invalid range {start}-{end}"
-        assert sum(end - start + 1 for start, end in result) == 11
+            assert start <= end
+        # Hamilton: shares 11*[2.4,1.6,1.6,1.6]/7.2 = [3.67,2.44,2.44,2.44]
+        # floors [3,2,2,2] + 2 leftovers to largest fractions -> [4,3,2,2]
+        assert result == [(0, 3), (4, 6), (7, 8), (9, 10)]
+
+    def test_weights_follow_profiled_throughput(self, monkeypatch):
+        """Higher profiled throughput -> more layers (not an equal split)."""
+        self._patch(
+            monkeypatch, 10,
+            [(0, 0, 8.0), (0, 0, 2.0)],
+        )
+        result = find_optimal_partition("org/m", 2)
+        self._assert_valid_partition(result, 10)
+        (s0, e0), (s1, e1) = result
+        assert (e0 - s0 + 1) > (e1 - s1 + 1), f"weight ignored: {result}"
+        # exact 8:2 proportional split
+        assert result == [(0, 7), (8, 9)]
+
+    def test_partial_zero_weight_node_still_gets_one_layer(self, monkeypatch):
+        """One node with zero throughput still runs >=1 layer when layers >= nodes."""
+        self._patch(
+            monkeypatch, 6,
+            [(0, 0, 5.0), (0, 0, 0.0)],
+        )
+        result = find_optimal_partition("org/m", 2)
+        self._assert_valid_partition(result, 6)
+        assert result == [(0, 4), (5, 5)]
+
+    def test_layers_fewer_than_nodes_returns_fewer_ranges(self, monkeypatch):
+        """Graceful: 2 layers / 4 nodes -> one range per layer, no inverted range."""
+        self._patch(
+            monkeypatch, 2,
+            [(0, 0, 1.0), (1, 1, 1.0), (1, 1, 1.0), (1, 1, 1.0)],
+        )
+        result = find_optimal_partition("org/m", 4)
+        self._assert_valid_partition(result, 2)
+        assert result == [(0, 0), (1, 1)]
+
+    def test_single_node_gets_every_layer(self, monkeypatch):
+        self._patch(monkeypatch, 11, [(0, 10, 0.5)])
+        assert find_optimal_partition("org/m", 1) == [(0, 10)]
+
+    def test_zero_throughputs_fall_back_to_equal_split(self, monkeypatch):
+        self._patch(
+            monkeypatch, 11,
+            [(0, 2, 0.0), (3, 5, 0.0), (6, 8, 0.0), (9, 10, 0.0)],
+        )
+        result = find_optimal_partition("org/m", 4)
+        self._assert_valid_partition(result, 11)
+        # equal split with earlier nodes absorbing the remainder
+        assert result == [(0, 2), (3, 5), (6, 8), (9, 10)]
+
+    def test_negative_or_nan_throughputs_treated_as_zero(self, monkeypatch):
+        self._patch(
+            monkeypatch, 12,
+            [(0, 5, float("nan")), (6, 11, -3.0)],
+        )
+        result = find_optimal_partition("org/m", 2)
+        self._assert_valid_partition(result, 12)
+        assert result == [(0, 5), (6, 11)]
+
+    def test_deterministic_across_calls(self, monkeypatch):
+        self._patch(
+            monkeypatch, 11,
+            [(9, 10, 2.4e-12), (0, 2, 1.6e-12), (3, 5, 1.6e-12), (6, 8, 1.6e-12)],
+        )
+        assert find_optimal_partition("org/m", 4) == find_optimal_partition("org/m", 4)
+
+    def test_zero_nodes_returns_empty(self, monkeypatch):
+        self._patch(monkeypatch, 8, [(0, 7, 1.0)])
+        assert find_optimal_partition("org/m", 0) == []
+
+
+class TestAllocateLayerCounts:
+    """Direct invariants of the Hamilton allocator used by find_optimal_partition."""
+
+    def test_equal_weights_match_even_split(self):
+        from distllm.core.topology_registry import compute_even_split
+
+        even = compute_even_split(10, ["n0", "n1", "n2"])
+        assert [r.size for r in even] == [4, 3, 3]
+        assert _allocate_layer_counts(10, [1.0, 1.0, 1.0]) == [r.size for r in even]
+
+    def test_dominant_weight_gets_proportional_share(self):
+        assert _allocate_layer_counts(24, [24.0, 8.0]) == [18, 6]
+
+    def test_min_one_floor_applies_to_every_active_node(self):
+        counts = _allocate_layer_counts(4, [10.0, 0.1, 0.1])
+        assert counts == [2, 1, 1]
+        assert all(c >= 1 for c in counts)
+        assert sum(counts) == 4
+
+    def test_ties_go_to_earlier_nodes(self):
+        assert _allocate_layer_counts(7, [1.0, 1.0]) == [4, 3]
+
+    def test_non_finite_and_negative_weights_treated_as_zero(self):
+        assert _allocate_layer_counts(11, [float("nan"), -1.0, float("inf"), 0.0]) == [
+            3, 3, 3, 2,
+        ]
+
+    def test_fewer_layers_than_nodes_allocates_only_available(self):
+        assert _allocate_layer_counts(2, [1.0, 1.0, 1.0, 1.0]) == [1, 1]
+        assert _allocate_layer_counts(3, [5.0, 1.0, 1.0, 1.0]) == [1, 1, 1]
+
+    def test_empty_inputs_return_empty(self):
+        assert _allocate_layer_counts(0, [1.0, 1.0]) == []
+        assert _allocate_layer_counts(-5, [1.0]) == []
+        assert _allocate_layer_counts(10, []) == []
+
+    def test_counts_always_sum_to_total(self):
+        for total in (1, 2, 7, 11, 32, 80):
+            for weights in (
+                [1.0, 1.0, 1.0, 1.0],
+                [2.4e-12, 1.6e-12, 1.6e-12, 1.6e-12],
+                [8.0, 2.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 0.0],
+            ):
+                counts = _allocate_layer_counts(total, weights)
+                assert sum(counts) == total
+                active = min(len(weights), total)
+                assert len(counts) == active
+                if total >= active:
+                    assert all(c >= 1 for c in counts)
 
 
 # ---------------------------------------------------------------------------

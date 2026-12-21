@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -337,6 +338,55 @@ def profile_partition_throughput(
     return results
 
 
+def _allocate_layer_counts(total_layers: int, weights: list[float]) -> list[int]:
+    """Split ``total_layers`` layer counts across nodes proportional to ``weights``.
+
+    Uses the largest-remainder (Hamilton) method, matching
+    ``distllm.core.topology_registry.compute_vram_weighted_split``: each
+    node's ideal share is ``total_layers * weight / total_weight``, floors
+    are assigned, and leftover layers go to the largest fractional parts.
+    Every active node is guaranteed at least one layer (a zero-throughput
+    node still runs a layer; a donor with the most layers gives one up).
+    Zero, negative, or non-finite weights are treated as 0; if every
+    weight is 0 the split falls back to an equal split (earlier nodes
+    absorb the remainder). Deterministic: ties break by node order.
+    When there are fewer layers than nodes only ``total_layers`` ranges are
+    returned (zero-layer nodes are omitted, not given inverted ranges -
+    the same convention as ``Rebalancer.compute_new_partition``).
+    """
+    if total_layers <= 0 or not weights:
+        return []
+    active = min(len(weights), total_layers)
+    w = [x if math.isfinite(x) and x > 0 else 0.0 for x in weights[:active]]
+    total_w = sum(w)
+    if total_w <= 0:
+        w = [1.0] * active
+        total_w = float(active)
+
+    # Hamilton / largest-remainder on the full total.
+    shares = [total_layers * x / total_w for x in w]
+    counts = [int(s) for s in shares]
+    leftovers = total_layers - sum(counts)
+    if leftovers > 0:
+        order = sorted(
+            range(active),
+            key=lambda i: (shares[i] - int(shares[i]), -i),
+            reverse=True,
+        )
+        for i in order[:leftovers]:
+            counts[i] += 1
+
+    # Floor of one layer per active node: take from the node with the
+    # most layers (never dropping any node below 1).
+    for i in range(active):
+        if counts[i] == 0:
+            donor = max(range(active), key=lambda j: (counts[j], -j))
+            if counts[donor] > 1:
+                counts[donor] -= 1
+                counts[i] = 1
+    return counts
+
+
 def find_optimal_partition(
     model_name: str,
     num_nodes: int,
@@ -347,7 +397,15 @@ def find_optimal_partition(
 ) -> list[tuple[int, int]]:
     """Find the optimal layer partition maximizing throughput.
 
-    Profiles multiple partition strategies and returns the best one.
+    Profiles multiple partition strategies, then splits the model's layers
+    across nodes proportionally to each node's profiled throughput (a node
+    with a higher profiled throughput receives more layers). The returned
+    ranges are valid, contiguous, and non-overlapping: ``start <= end``,
+    they cover layers ``0..num_layers-1`` exactly, and every node gets at
+    least one layer when ``num_layers >= num_nodes``. When there are fewer
+    layers than nodes, only ``num_layers`` ranges are returned (zero-layer
+    nodes are omitted rather than emitted as an inverted range, matching
+    ``Rebalancer.compute_new_partition``).
 
     Args:
         Same as profile_partition_throughput.
@@ -355,6 +413,8 @@ def find_optimal_partition(
     Returns:
         List of (start_layer, end_layer) tuples for the optimal partition.
     """
+    if num_nodes <= 0:
+        return []
     profiles = profile_partition_throughput(
         model_name, num_nodes, batch_size, seq_len,
         trust_remote_code, gpu_info,
@@ -362,29 +422,28 @@ def find_optimal_partition(
     if not profiles:
         return partition_model_across_nodes(model_name, num_nodes, trust_remote_code)
 
-    # F-106 (open, pre-existing): the profiled throughputs below are keyed by
-    # an equal-split offset but looked up by the running layer cursor, and
-    # the 1.0 default weight dwarfs real throughputs (~1e-12) -- so the
-    # returned partition ignores the profiled optimum and can contain
-    # inverted ranges (start > end) when total_layers % num_nodes != 0.
-    # Documented by tests/models/test_models_lint_cleanup.py (strict xfail);
-    # not fixed in this lint pass. (A dead `best_start, best_end` assignment
-    # previously sat here.)
-    # Use proportional allocation: faster layer counts get more layers
     total_layers = AutoConfig.from_pretrained(
         model_name,
         trust_remote_code=_should_trust_remote_code(model_name, trust_remote_code),
         revision=hf_revision(),
-    ).num_hidden_layers
+    ).num_hidden_layers or 32
+    if total_layers <= 0:
+        return []
 
-    throughputs = {i * (total_layers // num_nodes): prof[2] for i, prof in enumerate(profiles[:num_nodes])}
-    total_throughput = sum(throughputs.values()) or 1.0
-    result = []
-    current = 0
-    for i in range(num_nodes):
-        fraction = throughputs.get(current, 1.0) / total_throughput
-        n_layers = max(1, int(total_layers * fraction)) if i < num_nodes - 1 else total_layers - current
-        end = min(current + n_layers - 1, total_layers - 1)
-        result.append((current, end))
-        current = end + 1
+    # Weight each node by the profiled throughput of its range. `profiles` is
+    # sorted by throughput descending and holds one entry per node per
+    # profiled strategy, so the first `num_nodes` entries are the best
+    # per-node scores found across strategies.
+    weights = [p[2] for p in profiles[:num_nodes]]
+    if len(weights) < num_nodes:
+        weights.extend([0.0] * (num_nodes - len(weights)))
+
+    counts = _allocate_layer_counts(total_layers, weights)
+
+    result: list[tuple[int, int]] = []
+    start = 0
+    for count in counts:
+        end = start + count - 1
+        result.append((start, end))
+        start = end + 1
     return result
