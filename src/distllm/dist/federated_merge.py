@@ -118,9 +118,14 @@ class FederatedMergeCoordinator:
     ) -> NodeTrainingState:
         """Register a node for federated training."""
         with self._lock:
+            # SECURITY (follow-up): cap the self-reported size at
+            # registration too. Previously a node registered with an
+            # inflated dataset_size and then submitted with
+            # dataset_size=0 (skipping the submit-time clamp) flowed the
+            # uncapped value into round weights and credit weighting.
             state = NodeTrainingState(
                 node_id=node_id,
-                dataset_size=dataset_size,
+                dataset_size=max(0, min(dataset_size, self._max_dataset_size)),
                 local_epochs=local_epochs,
                 learning_rate=learning_rate,
             )
@@ -237,6 +242,8 @@ class FederatedMergeCoordinator:
                     logger.warning(f"Node {node_id}: invalid adapter submission signature")
                     return False
 
+            already_submitted = node_id in self._current_round.node_weights
+
             state.adapter_path = adapter_path
             state.last_loss = loss
             state.last_sync = time.time()
@@ -244,16 +251,29 @@ class FederatedMergeCoordinator:
             if dataset_size > 0:
                 # Cap self-reported dataset size to prevent weight dominance.
                 state.dataset_size = min(dataset_size, self._max_dataset_size)
+            else:
+                # Defence in depth: never let a previously stored
+                # (registration-time) value exceed the cap.
+                state.dataset_size = min(
+                    max(state.dataset_size, 0), self._max_dataset_size
+                )
 
             self._current_round.node_weights[node_id] = state.dataset_size
             self._current_round.loss_values[node_id] = loss
 
-            # M14: credit the contribution (weight = capped dataset size).
-            self._ledger.record_contribution(
-                self._current_round.round_id, node_id,
-                weight_metric=float(state.dataset_size),
-            )
-            self._ledger.apply_reputation(node_id, success=True)
+            if not already_submitted:
+                # M14: credit the contribution (weight = capped dataset
+                # size) exactly once per node per round. SECURITY
+                # (follow-up): re-submitting within a round previously
+                # re-awarded credit and reputation each time, letting a
+                # node farm balance by resubmitting the same adapter;
+                # repeat submits still refresh state (adapter/loss) above
+                # but must not mint additional credit.
+                self._ledger.record_contribution(
+                    self._current_round.round_id, node_id,
+                    weight_metric=float(state.dataset_size),
+                )
+                self._ledger.apply_reputation(node_id, success=True)
 
             logger.info(
                 f"Node {node_id} submitted adapter (loss={loss:.4f}, "
