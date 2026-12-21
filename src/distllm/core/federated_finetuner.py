@@ -22,14 +22,30 @@ Privacy (honest contract — audit A-C2):
   Gaussian noise calibrated to that round's share of the (epsilon, delta)
   budget, spend accumulates in ``stats["dp_cumulative_epsilon"]``, and
   ``run()`` stops when the budget is exhausted.
-- Secure aggregation via additive secret sharing (see federated_merge.py):
-  pass ``pairwise_keys`` (one 32-byte symmetric key per unordered peer
-  pair) to mask local gradients with ``SecureAggregator.split_gradients``
-  before broadcast and to aggregate received masked shares with
-  ``SecureAggregator.aggregate_received_shares`` — the pairwise masks cancel
-  so the recovered sum equals the plain sum of gradients.  Without
-  ``pairwise_keys`` the legacy behaviour is kept UNCHANGED and a WARNING is
-  logged each round that gradients are broadcast unmasked.
+- Secure aggregation via pairwise-cancelling additive masks (see
+  federated_merge.py): pass ``pairwise_keys`` (one 32-byte symmetric key
+  per unordered peer pair) to mask local gradients with
+  ``SecureAggregator.split_gradients`` before broadcast and to aggregate
+  received masked shares with ``SecureAggregator.aggregate_received_shares``
+  — the pairwise masks cancel so the recovered sum equals the plain sum of
+  gradients.  Without ``pairwise_keys`` the legacy behaviour is kept
+  UNCHANGED and a WARNING is logged each round that gradients are broadcast
+  unmasked.  Masks cancel only under full participation: if a peer's masked
+  share is missing the node logs a WARNING and applies its local gradients
+  only (no residual-shifted mean is emitted).
+
+Algorithm honesty:
+- ``algorithm="fedavg"`` is the unweighted mean over the local node and
+  every peer that delivered a gradient this round.
+- ``algorithm="fedprox"`` adds the proximal term ``mu * (w_local - w_global)``
+  to the LOCAL node's gradients only (inside the averaging path) when both
+  ``global_model_params`` and a local weight source are available.  Because
+  each node averages in peer gradients too, the effective result is a
+  local-proximal mean, not per-client proximal steps.  With ``fedprox_mu``
+  at its default of 0.0 the term vanishes and FedProx equals FedAvg.
+  FedProx cannot be combined with ``pairwise_keys`` (ValueError): the masked
+  path has no proximal term.
+- Unknown algorithm names are rejected with ValueError at construction.
 """
 
 from __future__ import annotations
@@ -143,6 +159,12 @@ class FederatedFineTuner:
             masks cancel and the recovered mean equals the plain mean.  When
             ``None`` (default), gradients are broadcast unmasked and a
             WARNING is logged each round.
+        algorithm: ``"fedavg"`` (default) or ``"fedprox"``; any other value
+            raises ValueError at construction.  ``"fedprox"`` adds the
+            proximal term ``fedprox_mu * (w_local - w_global)`` to the local
+            gradient inside the averaging path when ``global_model_params``
+            and a local weight source are available (with the default
+            ``fedprox_mu = 0.0`` the term vanishes and FedProx == FedAvg).
     """
 
     def __init__(
@@ -195,10 +217,25 @@ class FederatedFineTuner:
         self._received_masked: dict[str, list[torch.Tensor]] = {}
         self._received_masked_rounds: dict[str, int] = {}
 
-        # Algorithm selection
+        # Algorithm selection (honesty: unknown names used to fall through
+        # silently to FedAvg; reject them at construction instead).
         self._algorithm = algorithm.lower()
+        if self._algorithm not in ("fedavg", "fedprox"):
+            raise ValueError(
+                f"algorithm must be 'fedavg' or 'fedprox', got {algorithm!r}"
+            )
         self._fedprox_mu = fedprox_mu  # FedProx proximal term coefficient
         self._global_model_params = global_model_params  # Global model for FedProx
+
+        # Secure aggregation (SEC-5): the masked path has no notion of a
+        # proximal term, so combining fedprox + pairwise_keys would silently
+        # drop FedProx.  Reject the combination loudly instead.
+        if self._pairwise_keys is not None and self._algorithm == "fedprox":
+            raise ValueError(
+                "algorithm='fedprox' cannot be combined with pairwise_keys: "
+                "the secure masked aggregation path does not apply the "
+                "FedProx proximal term"
+            )
 
         # Differential privacy settings (audit A-C2: honest contract).
         mode = dp_mode.lower()
@@ -399,6 +436,11 @@ class FederatedFineTuner:
         Raises:
             DPBudgetExhausted: If ``dp_mode="enabled"`` and the accumulated
                 privacy spend already meets or exceeds ``dp_epsilon``.
+            ValueError: If secure aggregation cannot run with this node's
+                pairwise keys (e.g. ``pairwise_keys`` lacks a required peer
+                pair when this node masks its broadcast).  Malformed or
+                un-aggregable INBOUND shares never raise — they are dropped
+                or cause a local-only fallback with a WARNING.
         """
         self._check_budget()
         self._round += 1
@@ -565,6 +607,28 @@ class FederatedFineTuner:
                         # own masked vector).  Fall back to legacy storage
                         # if the peer did not mark its payload as masked.
                         if peer_data.get("masked"):
+                            # Drop a masked share that could not possibly
+                            # cancel (wrong slot count or shape).  Without
+                            # this guard the share reached
+                            # SecureAggregator.aggregate_received_shares in
+                            # step 4, whose ValueError propagated out of
+                            # train_round — a peer sending a malformed
+                            # masked payload crashed the whole round.
+                            n_slots = len(local_grads)
+                            if len(grads_payload) != n_slots or any(
+                                g.shape != local_grads[i].shape
+                                or g.dtype != local_grads[i].dtype
+                                for i, g in enumerate(grads_payload)
+                            ):
+                                logger.warning(
+                                    f"Ignoring masked share from {peer_id}: "
+                                    f"slot count / shapes / dtypes do not "
+                                    f"match local gradients "
+                                    f"({len(grads_payload)} slot(s) received, "
+                                    f"{n_slots} local, aligned shapes and "
+                                    f"dtypes required); share cannot cancel"
+                                )
+                                continue
                             self._received_masked[peer_id] = grads_payload
                             self._received_masked_rounds[peer_id] = self._round
                             # Tracked separately from _received_rounds:
@@ -594,7 +658,23 @@ class FederatedFineTuner:
 
         # Step 4: Average gradients (or secure aggregate when keys are set)
         if self._pairwise_keys is not None and self._received_masked:
-            merged = self._secure_aggregate_gradients(local_grads)
+            try:
+                merged = self._secure_aggregate_gradients(local_grads)
+            except ValueError as e:
+                # A masked share arrived structurally valid but could not be
+                # aggregated (e.g. non-finite values).  A single malicious
+                # peer must not crash the round: warn, discard this round's
+                # masked shares, and fall back to local gradients only so the
+                # reported metrics stay honest (no secure aggregation ran).
+                logger.warning(
+                    f"[{self._node_id}] secure aggregation rejected received "
+                    f"share(s): {e}; falling back to local gradients only"
+                )
+                for pid in list(self._received_masked):
+                    if self._received_masked_rounds.get(pid) == self._round:
+                        del self._received_masked[pid]
+                        del self._received_masked_rounds[pid]
+                merged = local_grads
         else:
             merged = self._average_gradients(local_grads)
 
@@ -635,7 +715,15 @@ class FederatedFineTuner:
         mask terms cannot cancel and the result would be residual-shifted).
         With full participation the pairwise masks cancel and the returned
         list is the MEAN over all participants (own + peers), matching the
-        FedAvg denominator.
+        FedAvg denominator.  (Full participation with N = 1, i.e. zero
+        peers, never reaches this method — train_round only calls it when at
+        least one masked share was received.)
+
+        Raises:
+            ValueError: Propagated from SecureAggregator for a structurally
+                valid but un-aggregable share (e.g. non-finite values, dtype
+                mismatch).  ``train_round`` catches this, logs a WARNING and
+                falls back to the local gradients.
         """
         peers = sorted(self._peers)
         received = {
@@ -670,8 +758,13 @@ class FederatedFineTuner:
         """Average local gradients with all received peer gradients.
 
         Uses the configured algorithm:
-        - FedAvg: Simple weighted average
-        - FedProx: Average with proximal term regularization
+        - FedAvg: unweighted element-wise mean over the local node and every
+          peer that delivered a valid gradient this round.  With no valid
+          peer contributions the local gradients are returned unchanged.
+        - FedProx: when the multi-source path runs and both
+          ``global_model_params`` and a local weight source are available,
+          the proximal term ``mu * (w_local - w_global)`` is added to the
+          LOCAL gradient before the mean (peer gradients are averaged as-is).
         """
         all_grads = [local_grads]
         for peer_id, peer_grads in self._received_grads.items():
@@ -707,7 +800,8 @@ class FederatedFineTuner:
             local_grads = self._apply_fedprox_term(local_grads, local_params)
             all_grads[0] = local_grads
 
-        # Weighted average (FedAvg or FedProx)
+        # Weighted average (FedAvg or FedProx) — uniform weight per source
+        # (no sample-count weighting is available in this P2P contract).
         averaged = []
         for i in range(len(local_grads)):
             grad_sum = sum(g[i] for g in all_grads)
@@ -801,7 +895,9 @@ class FederatedFineTuner:
         Returns:
             Final training stats.  When ``dp_mode="enabled"`` the loop stops
             early (with a WARNING) if the (epsilon, delta) budget is
-            exhausted before ``num_rounds`` complete.
+            exhausted before ``num_rounds`` complete.  Other errors from
+            ``train_round`` (e.g. ValueError for missing pairwise keys)
+            propagate to the caller.
         """
         for round_idx in range(self._num_rounds):
             logger.info(f"Federated round {round_idx + 1}/{self._num_rounds}")

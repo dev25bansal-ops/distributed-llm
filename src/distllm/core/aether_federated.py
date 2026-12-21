@@ -4,7 +4,8 @@ aggregation, and federated training orchestration.
 Provides four main classes::
 
     LoRAAdapterManager   -- create / load / merge / update / unload LoRA adapters
-    GradientAggregator   -- FedAvg, secure masked sum, Byzantine-robust trimmed mean
+    GradientAggregator   -- FedAvg, Byzantine-robust trimmed mean, collector-side
+                            combine for already-masked gradients
     FederatedTrainer     -- client local training + server aggregation loop
     Aether               -- high-level orchestrator combining all three
 
@@ -13,7 +14,7 @@ Architecture::
     Aether
       |-- LoRAAdapterManager     create/load/merge/unload LoRA adapters
       |-- FederatedTrainer       client training + server aggregation
-      |-- GradientAggregator     fedavg / secure / robust aggregation
+      |-- GradientAggregator     fedavg / robust / secure-collector helpers
 
 Torch is optional -- the module is importable without it, and a clear
 RuntimeError is raised when any torch-dependent method is called.
@@ -65,7 +66,9 @@ class LoRAConfig:
     Attributes:
         rank: LoRA rank (r).  Lower means fewer trainable parameters.
         alpha: LoRA scaling factor.  The update is scaled by ``alpha / rank``.
-        dropout: Dropout probability applied to the input before the LoRA path.
+        dropout: Dropout probability accepted for API compatibility.  This
+            manager is weight-space only: the value is logged at creation
+            but is not stored or applied anywhere.
         target_modules: Module-name substrings to target.  If empty every
             linear (2-D weight) layer in the supplied weights dict is adapted.
         device: Device to place adapter tensors on (``"cpu"``, ``"cuda"``, …).
@@ -84,25 +87,37 @@ class FederatedConfig:
     Attributes:
         num_rounds: Number of federated training rounds.
         local_epochs: Number of local training epochs per round.
-        local_batch_size: Batch size for local training.
+        local_batch_size: Reserved -- accepted for API compatibility but
+            not passed to ``local_train_fn`` and not used by
+            ``FederatedTrainer``.
         learning_rate: Learning rate for local SGD.
         aggregation: Aggregation strategy -- ``"fedavg"``, ``"secure"``,
             or ``"robust"``.  ``"secure"`` requires ``pairwise_keys`` (see
             below); without them secure aggregation fails loudly
             (ValueError) instead of silently returning the fedavg mean.
+            ``"robust"`` requires ``robust_f >= 0`` and at least
+            ``2 * robust_f + 1`` participating clients (``robust_f == 0``
+            equals fedavg).
         robust_f: Number of Byzantine workers to tolerate (for robust
-            trimmed-mean aggregation).
+            trimmed-mean aggregation).  Must be >= 0.
         min_clients: Minimum number of clients required per round.
-        timeout: Maximum seconds to wait for client gradients per round.
-        seed: Random seed for reproducibility.
+        timeout: Reserved -- accepted for API compatibility but not
+            enforced by ``FederatedTrainer`` (client training is
+            synchronous: ``local_train_fn`` is called in-process).
+        seed: Reserved -- accepted for API compatibility but not currently
+            used by ``FederatedTrainer`` (no RNG is seeded here).
         pairwise_keys: Optional ``dict[(client_a, client_b) -> 32-byte
             key]`` symmetric key material for :class:`SecureAggregator`.
-            Required when ``aggregation == "secure"``: clients mask their
-            gradients with ``SecureAggregator.split_gradients`` and the
-            server sums the masked shares with
-            ``SecureAggregator.aggregate_received_shares`` (masks cancel,
-            recovering the exact plain mean).  Missing keys for any pair
-            makes construction raise ValueError.
+            Required when ``aggregation == "secure"``.  In this in-process
+            trainer each simulated client's gradients are masked with
+            ``SecureAggregator.split_gradients`` and the collector sums the
+            masked shares with ``SecureAggregator.aggregate_received_shares``
+            (masks cancel, recovering the exact plain mean).  NOTE: the
+            keys live on the trainer config, so this provides the mask
+            algebra but not privacy against the holder of this config; in
+            a real deployment clients must mask locally with keys the
+            collector never sees.  Missing keys for any required pair,
+            unknown client ids and duplicate ids raise ValueError.
     """
     num_rounds: int = 10
     local_epochs: int = 1
@@ -128,6 +143,8 @@ class AetherState:
         convergence_metric: Estimated convergence metric (average gradient
             norm from the last round).
         start_time: ``time.time()`` when fine-tuning started.
+        aggregation: Aggregation strategy actually used by the last
+            :meth:`Aether.start_finetuning` run (``""`` before any run).
     """
     round: int = 0
     participants: int = 0
@@ -135,6 +152,7 @@ class AetherState:
     loss_history: list[float] = field(default_factory=list)
     convergence_metric: float = float("inf")
     start_time: float = 0.0
+    aggregation: str = ""
 
 
 # ===================================================================
@@ -180,8 +198,8 @@ class LoRAAdapterManager:
                 2-D weight is treated as a linear layer candidate.
             rank: LoRA rank.
             alpha: LoRA scaling factor.
-            dropout: Dropout probability (applied at forward time by the
-                caller; stored for reference).
+            dropout: LoRA dropout probability (logged at creation only;
+                this weight-space manager does not store or apply it).
             target_modules: If provided, only layers whose name contains any
                 of these substrings are adapted.  If ``None``, all 2-D weights
                 are adapted.
@@ -359,8 +377,9 @@ class LoRAAdapterManager:
             adapter_id: The adapter identifier.
 
         Returns:
-            Mapping of layer name -> ``alpha / rank`` (1.0 fallback when no
-            metadata was persisted, mirroring :meth:`merge`).
+            Mapping of layer name -> ``alpha / rank``.  Layers stored with
+            ``rank == 0`` fall back to 1.0 (mirroring :meth:`merge`);
+            returns ``{}`` when no metadata was persisted for the adapter.
 
         Raises:
             KeyError: If the adapter does not exist.
@@ -441,9 +460,11 @@ class GradientAggregator:
     # ------------------------------------------------------------------
     @staticmethod
     def fedavg(gradients: list[list[torch.Tensor]]) -> list[torch.Tensor]:
-        """Standard Federated Averaging.
+        """Standard Federated Averaging (unweighted client average).
 
-        Computes the element-wise mean across all clients.
+        Computes the element-wise mean across all clients — every
+        participating client contributes with equal weight (there is no
+        per-client sample-count weighting in this in-process API).
 
         Args:
             gradients: ``gradients[i][j]`` is the j-th layer gradient of the
@@ -469,31 +490,36 @@ class GradientAggregator:
         return averaged
 
     # ------------------------------------------------------------------
-    # Secure aggregation  (additive masking)
+    # Secure aggregation  (masked-vector collector combine)
     # ------------------------------------------------------------------
     @staticmethod
     def secure_aggregate(
         masked_gradients: list[list[torch.Tensor]],
     ) -> list[torch.Tensor]:
-        """Secure aggregation via additive masking.
+        """Combine ALREADY-MASKED client vectors into the plain mean.
 
-        Assumes each client has masked its gradients so that the random
-        masks cancel when summed.  The server simply computes the
-        element-wise sum then divides by the number of participants.
+        This is the collector-side half of additive masking: it assumes each
+        client has masked its gradients with pairwise masks that cancel when
+        summed, so this helper simply computes the element-wise sum and
+        divides by the participant count.  It does NOT generate masks,
+        verify masking, or provide any privacy on its own — if the input
+        masks do not cancel, the output is silently shifted.  The production
+        ``aggregation="secure"`` path is :meth:`FederatedTrainer._secure_aggregate`
+        (real :class:`SecureAggregator` masking + collector sum, fail-loud on
+        missing/mismatched keys).
 
-        **Client-side masking** (example -- normally done before sending)::
-
-            # Each pair (i, j) agrees on a random seed.
-            # Client i adds mask_{i,j}; client j subtracts mask_{i,j}.
-            mask = torch.randn_like(gradient) * shared_seed
-            masked = gradient + mask   # client i
-            # masked = gradient - mask # client j
+        For the full masking protocol use :class:`SecureAggregator` from
+        ``distllm.dist.federated_merge`` directly: clients call
+        ``split_gradients`` and the collector calls ``aggregate_received_shares``.
 
         Args:
             masked_gradients: One gradient list per client, already masked.
 
         Returns:
             Averaged gradient list (one tensor per layer).
+
+        Raises:
+            ValueError: If the input is empty or layer counts differ.
         """
         _require_torch()
         GradientAggregator._validate(masked_gradients)
@@ -599,6 +625,8 @@ class GradientAggregator:
             ValueError: If the client count is insufficient for the given *f*.
         """
         _require_torch()
+        if f < 0:
+            raise ValueError(f"f must be >= 0, got {f}")
         GradientAggregator._validate(gradients)
         num_clients = len(gradients)
         if num_clients < 2 * f + 1:
@@ -641,14 +669,15 @@ class GradientAggregator:
 
 
 class FederatedTrainer:
-    """Distributed LoRA training via federated averaging.
+    """In-process federated averaging trainer.
 
-    Operates in one of two roles:
-
-    * **Server** -- orchestrates rounds, collects client gradients, aggregates,
-      and broadcasts the updated global model.
-    * **Client** -- receives global model weights, trains on local data, and
-      returns gradient deltas.
+    Operates in a single process: ``train`` / ``train_lora`` call the
+    supplied ``local_train_fn`` once per data shard to simulate each
+    client's local training, aggregate the returned gradients with the
+    configured strategy (``fedavg`` / ``robust`` / ``secure``), and apply
+    the update to the global weights.  There is no network transport and no
+    client registry role switch on the training path — ``role`` only gates
+    :meth:`aggregate_round` (server-only).
 
     The high-level :meth:`train` method runs the full multi-round protocol
     given a list of data shards and a local training callback.
@@ -694,10 +723,22 @@ class FederatedTrainer:
         the masked shares with ``aggregate_received_shares`` and divides by
         the participant count, recovering the exact plain mean.
 
+        Abnormal inputs are rejected with a clear ``ValueError`` — no input
+        can produce a silently wrong mean:
+
+        * no ``pairwise_keys`` configured;
+        * empty participant list (no clients);
+        * duplicate or empty client ids;
+        * ``client_ids`` / ``client_grads`` length mismatch;
+        * an id with no pairwise key (unknown client id, or a missing pair);
+        * a gradient payload that is not a list/tuple of tensors, or an
+          empty payload;
+        * mismatched tensor count / shape / dtype across clients, or
+          non-finite (NaN/Inf) gradients;
+        * fewer participants than ``FederatedConfig.min_clients``.
+
         Raises:
-            ValueError: If ``pairwise_keys`` is not configured — a ``secure``
-                aggregation without keys is a silent no-op and must fail
-                loudly instead.
+            ValueError: On any of the abnormal-input cases above.
         """
         keys = self._config.pairwise_keys
         if not keys:
@@ -705,11 +746,88 @@ class FederatedTrainer:
                 "aggregation='secure' requires pairwise_keys; masks cannot "
                 "be generated"
             )
+        if not isinstance(client_ids, (list, tuple)) or not isinstance(
+            client_grads, (list, tuple)
+        ):
+            raise ValueError(
+                "client_ids and client_grads must be lists; got "
+                f"{type(client_ids).__name__} and "
+                f"{type(client_grads).__name__}"
+            )
         if len(client_ids) != len(client_grads):
             raise ValueError(
                 f"client_ids ({len(client_ids)}) and client_grads "
                 f"({len(client_grads)}) length mismatch"
             )
+        if not client_ids:
+            raise ValueError(
+                "secure aggregation requires at least one client; got an "
+                "empty client list"
+            )
+        if len(client_ids) < self._config.min_clients:
+            raise ValueError(
+                f"secure aggregation requires at least "
+                f"{self._config.min_clients} clients (min_clients); got "
+                f"{len(client_ids)}"
+            )
+        # Client ids must be unique non-empty strings: duplicate ids would
+        # make the same pairwise key mask two contributions (or crash the
+        # collector lookup) and an empty id has no key material.
+        seen_ids: set[str] = set()
+        for cid in client_ids:
+            if not isinstance(cid, str) or not cid:
+                raise ValueError(
+                    f"client id must be a non-empty string, got {cid!r}"
+                )
+            if cid in seen_ids:
+                raise ValueError(
+                    f"duplicate client id(s) in secure aggregation: {cid!r}"
+                )
+            seen_ids.add(cid)
+        # Ids that have no key material at all are unknown clients — report
+        # them as such rather than letting a per-pair key error surface.
+        known_parties = {p for pair in keys for p in pair}
+        unknown_ids = [cid for cid in client_ids if cid not in known_parties]
+        if unknown_ids:
+            raise ValueError(
+                f"missing pairwise key material for client id(s) "
+                f"{unknown_ids}: cannot securely aggregate (unknown client "
+                f"id or missing pairwise key for every pair involving it)"
+            )
+        if not isinstance(round_nonce, (bytes, bytearray)):
+            raise ValueError(
+                f"round_nonce must be bytes, got {type(round_nonce).__name__}"
+            )
+        # Validate every payload up front with a clear error instead of
+        # crashing inside SecureAggregator (TypeError/AttributeError on
+        # None / bare tensor / non-tensor entries) or producing an empty
+        # result for an empty gradient list.
+        for cid, grads in zip(client_ids, client_grads):
+            if not isinstance(grads, (list, tuple)) or not grads:
+                raise ValueError(
+                    f"gradient payload for client {cid!r} must be a "
+                    f"non-empty list of tensors, got "
+                    f"{type(grads).__name__}"
+                    + (" (empty)" if isinstance(grads, (list, tuple)) else "")
+                )
+            for slot, g in enumerate(grads):
+                if not isinstance(g, torch.Tensor):
+                    raise ValueError(
+                        f"gradient payload for client {cid!r} slot {slot} "
+                        f"must be a torch.Tensor, got {type(g).__name__}"
+                    )
+        ref_shapes = [tuple(g.shape) for g in client_grads[0]]
+        ref_dtypes = [g.dtype for g in client_grads[0]]
+        for cid, grads in zip(client_ids[1:], client_grads[1:]):
+            shapes = [tuple(g.shape) for g in grads]
+            dtypes = [g.dtype for g in grads]
+            if shapes != ref_shapes or dtypes != ref_dtypes:
+                raise ValueError(
+                    f"gradient payload for client {cid!r} does not match "
+                    f"client {client_ids[0]!r} (shapes/dtypes/layer count "
+                    "must be identical across clients)"
+                )
+
         if len(client_ids) == 1:
             return [g.detach().clone() for g in client_grads[0]]
 
@@ -747,7 +865,22 @@ class FederatedTrainer:
         are registered (the server's view); otherwise stable synthetic ids
         ``client-0 .. client-{n-1}`` are used.  ``pairwise_keys`` must be
         keyed by these ids.
+
+        Raises:
+            ValueError: If clients ARE registered but their count differs
+                from ``num_clients`` (incomplete participation: fewer (or
+                more) participants than registered clients).  Falling back
+                to synthetic ids here would silently mask with the wrong
+                party set / fail with a confusing missing-key error, so the
+                mismatch is reported explicitly.
         """
+        if self._clients and len(self._clients) != num_clients:
+            raise ValueError(
+                f"secure aggregation participation mismatch: {num_clients} "
+                f"participant(s) supplied but {len(self._clients)} client(s) "
+                f"registered ({sorted(self._clients)}); incomplete "
+                f"participation cannot be securely aggregated"
+            )
         if len(self._clients) == num_clients:
             return list(self._clients.keys())
         return [f"client-{i}" for i in range(num_clients)]
@@ -797,10 +930,12 @@ class FederatedTrainer:
 
         For each round:
 
-        1. Broadcast the current global weights to every client (by calling
-           ``local_train_fn`` with the weights and the client's data shard).
+        1. Call ``local_train_fn`` for every data shard with the current
+           global weights (in-process simulation of each client's local
+           training; there is no network broadcast).
         2. Collect the returned gradient list and loss.
-        3. Aggregate all client gradients using the configured strategy.
+        3. Aggregate all client gradients using the configured strategy
+           (``fedavg`` | ``robust`` | ``secure``; unknown raises ValueError).
         4. Apply the aggregated update to the global weights.
         5. Record metrics.
 
@@ -827,6 +962,11 @@ class FederatedTrainer:
 
         Returns:
             Final aggregated model weights.
+
+        Raises:
+            ValueError: If fewer than ``min_clients`` shards are supplied,
+                ``aggregation`` is unknown, or (for ``aggregation="secure"``)
+                ``pairwise_keys`` are missing / client ids are malformed.
         """
         _require_torch()
         rounds = num_rounds or self._config.num_rounds
@@ -944,9 +1084,10 @@ class FederatedTrainer:
 
         1. Compose the effective weight of every adapted layer,
            ``W_eff = W + scale * (B @ A^T)`` with ``scale = alpha / rank``.
-        2. Ask every client for gradients w.r.t. the effective weights via
-           ``local_train_fn`` (same signature as in :meth:`train`).
-        3. Aggregate the full-weight gradients with the configured strategy.
+        2. Call ``local_train_fn`` once per shard for gradients w.r.t. the
+           effective weights (same signature as in :meth:`train`).
+        3. Aggregate the full-weight gradients with the configured strategy
+           (``fedavg`` | ``robust`` | ``secure``; unknown raises ValueError).
         4. Convert the aggregated gradient ``G`` into LoRA parameter
            gradients and apply SGD::
 
@@ -954,9 +1095,10 @@ class FederatedTrainer:
                grad_A = scale * (G.T @ B)
                B <- B - lr * grad_B ;  A <- A - lr * grad_A
 
-        Gradients for non-adapted layers are ignored (the base is frozen),
-        so communication cost is unchanged even though only the low-rank
-        parameters accumulate state.
+        Gradients for non-adapted layers are ignored (the base is frozen).
+        Note: each client's gradient list spans ALL base layers (the
+        ``local_train_fn`` contract), so every client still returns a full
+        per-layer list even though only adapted layers consume it.
 
         Args:
             adapter_manager: The :class:`LoRAAdapterManager` owning the
@@ -973,8 +1115,10 @@ class FederatedTrainer:
             obtain the adapted model.
 
         Raises:
-            ValueError: If there are too few clients or the adapter adapts
-                no layers.
+            ValueError: If there are too few clients, the adapter adapts no
+                layers, ``aggregation`` is unknown, or (for
+                ``aggregation="secure"``) ``pairwise_keys`` are missing /
+                client ids are malformed.
         """
         _require_torch()
         rounds = num_rounds or self._config.num_rounds
@@ -1133,11 +1277,21 @@ class FederatedTrainer:
         current global weights to apply the update to.
 
         Args:
-            client_gradients: Maps client ID to gradient list.
+            client_gradients: Maps client ID to gradient list.  With
+                ``aggregation == "secure"`` these are the clients' PLAIN
+                gradients (this method masks them with each client's
+                pairwise keys before collecting, mirroring :meth:`train`);
+                client ids must be unique and keyed in ``pairwise_keys``.
             global_weights: Current global model weights (will be updated).
 
         Returns:
             Updated global weights.
+
+        Raises:
+            RuntimeError: If called on a non-server trainer.
+            ValueError: If ``aggregation`` is unknown, or (for secure)
+                ``pairwise_keys`` are missing, the client map is empty,
+                ids are duplicated, or keys are missing for a pair.
         """
         _require_torch()
         if self._role != "server":
@@ -1262,10 +1416,14 @@ class Aether:
         Returns:
             A dict with keys ``rounds_completed``, ``participants``,
             ``best_loss``, ``final_loss``, ``convergence_metric``,
-            ``aggregation``, ``elapsed_s``, and ``used_lora``.
+            ``aggregation`` (the strategy actually used for this run),
+            ``elapsed_s``, and ``used_lora``.
 
         Raises:
-            ValueError: If ``dataset`` is empty.
+            ValueError: If ``dataset`` is empty, or the (per-run override or
+                configured) aggregation strategy is invalid for this
+                configuration (e.g. unknown name, or ``"secure"`` without
+                ``pairwise_keys``).
         """
         _require_torch()
         if not dataset:
@@ -1274,6 +1432,7 @@ class Aether:
         rounds = num_rounds or self._config.num_rounds
         agg_strategy = aggregation or self._config.aggregation
         self._state.start_time = time.time()
+        self._state.aggregation = agg_strategy
 
         # -- Create LoRA adapter (optional) ----------------------------------
         used_lora = lora_config is not None
@@ -1420,7 +1579,9 @@ class Aether:
             "loss_history": list(self._state.loss_history),
             "best_loss": self._trainer.best_loss,
             "convergence_metric": self._state.convergence_metric,
-            "aggregation": self._config.aggregation,
+            # Strategy actually used by the last start_finetuning() run
+            # (falls back to the configured value before any run).
+            "aggregation": self._state.aggregation or self._config.aggregation,
             "total_elapsed_s": round(elapsed, 2),
             "num_adapters": num_adapters,
         }

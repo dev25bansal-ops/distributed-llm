@@ -1,16 +1,30 @@
 """Federated LoRA Merging — distributed adapter training and merging.
 
-Enables each node in the cluster to train a LoRA adapter on local data,
-then periodically merges adapters across nodes using federated averaging.
-This provides privacy-preserving fine-tuning without centralizing data.
+Coordinates training rounds where each node trains a LoRA adapter locally
+(externally — this module does not run training) and submits the adapter
+path; the coordinator then merges adapters across nodes using federated
+averaging.
 
-Features:
-- Per-node local LoRA training with configurable epochs
-- Federated averaging (FedAvg) of adapter weights
-- Weighted merging based on dataset size and node reputation
-- Periodic synchronization rounds
-- Checkpoint and rollback support
-- Adapter versioning and lineage tracking
+Implemented features:
+- Node registration (dataset-size-weighted FedAvg; the self-reported
+  dataset size is capped at ``max_dataset_size``)
+- FedAvg adapter-weight merging with optional Ed25519-signed submissions
+- Alternative merge strategies: ``weighted`` (inverse-loss weighting) and
+  ``reputation`` (currently a documented alias of FedAvg)
+- Round bookkeeping and asset version records
+
+Not implemented (despite earlier claims):
+- Per-node local LoRA training (the caller trains; ``NodeTrainingState``
+  ``local_epochs`` / ``local_batch_size`` / ``learning_rate`` are stored
+  metadata only)
+- Checkpoint creation / rollback (the checkpoint interval only logs)
+- Adapter lineage tracking (``AdapterVersion.parent_versions`` is never
+  populated)
+
+Privacy note: federated merging of adapter weights is NOT secure
+aggregation — the coordinator sees each node's adapter weights in
+plaintext.  For mask-based secure gradient aggregation see
+:class:`SecureAggregator` in this module.
 """
 
 from __future__ import annotations
@@ -74,21 +88,38 @@ class NodeTrainingState:
 
 
 class FederatedMergeCoordinator:
-    """Coordinates federated LoRA training and merging across nodes.
+    """Coordinates federated LoRA adapter submission and merging across nodes.
 
-    Orchestrates training rounds where each node trains locally,
-    then merges adapter weights using federated averaging.
+    Orchestrates rounds where each node trains locally (outside this class)
+    and submits its adapter file; the coordinator validates stamps and merges
+    adapter weights using the configured strategy:
+
+    - ``fedavg`` (default): dataset-size-weighted average of adapter weights
+    - ``weighted``: inverse-loss weighted average
+    - ``reputation``: currently falls back to ``fedavg`` (documented alias)
+    - unknown strategy names also fall back to ``fedavg``
+
+    Submissions from a node with a registered Ed25519 public key must carry
+    a valid signature over ``node_id|round_id|adapter_path|loss|dataset_size``
+    (fail closed).  Rounds only merge once every participating node has
+    submitted.  Note: the coordinator reads raw adapter weights — this path
+    is NOT secure aggregation.
     """
 
     def __init__(
         self,
         adapter_manager: Any | None = None,
-        merge_strategy: str = "fedavg",  # fedavg, weighted, reputation
+        merge_strategy: str = "fedavg",  # fedavg, weighted, reputation (alias of fedavg)
         min_nodes_per_round: int = 2,
         rounds_per_checkpoint: int = 5,
         max_dataset_size: int = 1_000_000,
         credit_ledger: CreditLedger | None = None,
     ):
+        if merge_strategy not in ("fedavg", "weighted", "reputation"):
+            logger.warning(
+                f"Unknown merge_strategy {merge_strategy!r}; "
+                f"falling back to 'fedavg'"
+            )
         self._adapter_mgr = adapter_manager
         # Federated incentive ledger (M14): credited on adapter submit,
         # penalized on merge failure. Defaults to a fresh in-memory ledger.
@@ -149,8 +180,10 @@ class FederatedMergeCoordinator:
     def start_round(self) -> FederatedRound | None:
         """Start a new federated training round.
 
-        Checks that enough nodes are available, then creates a round
-        and instructs all nodes to begin local training.
+        Checks that enough nodes are available, then creates a round record
+        and marks every active node's status as ``"training"`` (no message
+        is sent to nodes — they train locally out of band and submit via
+        :meth:`submit_node_adapter`).
         """
         with self._lock:
             active_nodes = [
@@ -308,10 +341,12 @@ class FederatedMergeCoordinator:
                     )
                     self._versions[version.version_id] = version
 
-                    # Checkpoint if interval reached
+                    # Checkpoint if interval reached (LOGGED ONLY: no
+                    # checkpoint file is written; rollback is not implemented)
                     if self._current_round.round_number % self._checkpoint_interval == 0:
                         logger.info(
-                            f"Checkpoint at round {self._current_round.round_number}"
+                            f"Checkpoint at round {self._current_round.round_number} "
+                            f"(note: checkpoint files are not written)"
                         )
 
                     self._rounds.append(self._current_round)
@@ -375,9 +410,12 @@ class FederatedMergeCoordinator:
         return self._merge_adapter_paths(adapters, weights)
 
     def _reputation_weighted_merge(self) -> str | None:
-        """Merge with reputation-based weighting (placeholder)."""
-        # Falls back to FedAvg for now; reputation integration
-        # requires the ReputationSystem from dist/reputation.py
+        """Merge weighted by node reputation.
+
+        NOT IMPLEMENTED: currently an alias of :meth:`_federated_average`
+        (dataset-size-weighted FedAvg).  Reputation integration requires the
+        ReputationSystem from dist/reputation.py and is not wired.
+        """
         return self._federated_average()
 
     def _merge_adapter_paths(
