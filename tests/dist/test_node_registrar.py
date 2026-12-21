@@ -5,6 +5,8 @@ Zero mocks -- uses only real objects from the module.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from distllm.config.settings import NodeRole
@@ -488,3 +490,54 @@ class TestNodeRegistrarIntegration:
         assert pipeline.get_node("node-manual") is not None
         assert pipeline.get_node("node-batch") is not None
         assert pipeline.node_order == ["node-manual", "node-batch"]
+
+
+class TestNodeRegistrarAutoSetup:
+    """auto_setup handles omitted zero-layer nodes (fewer layers than nodes)."""
+
+    def test_fewer_layers_than_nodes_registers_only_assigned_nodes(self, monkeypatch) -> None:
+        """With 2 layers and 4 nodes, only the nodes that received a range are
+        registered -- no KeyError / IndexError from omitted zero-layer nodes."""
+        import distllm.dist.node_registrar as nr
+
+        monkeypatch.setattr(
+            nr,
+            "get_model_info",
+            lambda *a, **k: {"num_layers": 2, "model_type": "test", "hidden_size": 8},
+        )
+        # partition_model_across_nodes now returns 2 ranges for 2 layers / 4 nodes
+        monkeypatch.setattr(
+            nr, "partition_model_across_nodes", lambda *a, **k: [(0, 0), (1, 1)],
+        )
+        pipeline = PipelineOrchestrator()
+        registrar = NodeRegistrar(pipeline, "test-model")
+        configs = [{"node_id": f"n{i}", "host": "h", "port": 50051 + i} for i in range(4)]
+        registrar.auto_setup(configs)
+        registered = pipeline.nodes
+        assert len(registered) == 2
+        assert registered["n0"].start_layer == 0 and registered["n0"].end_layer == 0
+        assert registered["n1"].start_layer == 1 and registered["n1"].end_layer == 1
+
+    def test_gpu_path_register_only_assigned_nodes(self, monkeypatch) -> None:
+        import distllm.dist.node_registrar as nr
+
+        monkeypatch.setattr(
+            nr,
+            "get_model_info",
+            lambda *a, **k: {"num_layers": 2, "model_type": "test", "hidden_size": 8},
+        )
+        monkeypatch.setattr(
+            nr,
+            "partition_model_gpu_aware",
+            lambda *a, **k: {"n0": (0, 0), "n2": (1, 1)},
+        )
+        pipeline = PipelineOrchestrator()
+        registrar = NodeRegistrar(pipeline, "test-model")
+        gpu = SimpleNamespace(free_memory_bytes=8 * 1024**3, total_memory_bytes=8 * 1024**3)
+        configs = [
+            {"node_id": f"n{i}", "host": "h", "port": 50051 + i,
+             "gpus": [gpu] if i != 1 else None}
+            for i in range(3)
+        ]
+        registrar.auto_setup(configs)
+        assert set(pipeline.nodes) == {"n0", "n2"}
