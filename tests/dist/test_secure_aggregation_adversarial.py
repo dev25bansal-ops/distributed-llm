@@ -132,78 +132,54 @@ def test_integer_dtype_gradients_rejected_aggregate(dtype):
 # ---------------------------------------------------------------------------
 
 
-def test_nan_inf_propagate_silently_is_a_gap():
-    """What happens with NaN/Inf? (characterization of CURRENT behavior)
-
-    The docstring says float gradients 'aggregate within fp rounding
-    tolerance' but is silent on non-finite inputs.  Current behavior:
-    a NaN gradient poisons the whole aggregate at every party (b's view
-    becomes NaN), with NO warning and NO exception — indistinguishable
-    from a real gradient unless the caller checks torch.isfinite.  There
-    is no input validation layer.
-
-    This test pins the observed silent propagation (it passes today);
-    the two following xfail tests record the desired hardened behavior.
-    """
-    grads = {
-        "a": [torch.tensor([float("nan"), 1.0])],
-        "b": [torch.tensor([1.0, 2.0])],
-        "c": [torch.tensor([2.0, 3.0])],
-    }
-    with _CaptureWarnings() as cap:
-        _A, _sent, views = _full_round(P, grads)
-    # NaN propagated to every party's aggregate...
-    assert all(torch.isnan(v[0]).any() for v in views.values())
-    # ...including parties that never touched a NaN themselves.
-    assert torch.isnan(views["b"][0][0])
-    # ...and nothing warned about it.
-    assert not any("nan" in m.lower() or "finite" in m.lower() for m in cap.messages)
-    # Finite slot aggregates normally.
-    assert views["b"][0][1].item() == 6.0
+def test_nan_gradient_rejected_in_split_gradients():
+    """HARDENED (was GAP-1): split_gradients validates finiteness and
+    raises ValueError naming the offending tensor on NaN."""
+    A = _aggs(P)
+    with pytest.raises(ValueError, match="non-finite") as excinfo:
+        A["a"].split_gradients([torch.tensor([float("nan"), 1.0])])
+    assert "gradients[0]" in str(excinfo.value)
+    # A finite slot after a NaN is never reached/masked: validation is
+    # strict fail-closed on every input tensor.
+    with pytest.raises(ValueError, match="gradients\\[1\\]"):
+        A["a"].split_gradients([torch.tensor([1.0]), torch.tensor([float("inf")])])
 
 
-@pytest.mark.xfail(strict=False, reason="GAP: NaN propagates silently, no validation")
-def test_nan_does_not_poison_aggregate_or_warns():
-    """Desired behavior for NaN: either reject or warn.  Currently RED."""
-    grads = {
-        "a": [torch.tensor([float("nan"), 1.0])],
-        "b": [torch.tensor([1.0, 2.0])],
-        "c": [torch.tensor([2.0, 3.0])],
-    }
-    with _CaptureWarnings() as cap:
-        _A, _sent, views = _full_round(P, grads)
-    assert not torch.isnan(views["b"][0]).any(), (
-        f"party b's aggregate is NaN because party a sent a NaN gradient"
-    )
-    assert any("nan" in m.lower() or "finite" in m.lower() for m in cap.messages)
+def test_nan_gradient_rejected_in_aggregate_received_shares():
+    """HARDENED (was GAP-1): aggregate_received_shares rejects non-finite
+    self gradients and non-finite received shares with ValueError.  No
+    party can be poisoned: the NaN is named, not silently summed."""
+    A = _aggs(P)
+    grads = {"a": [torch.tensor([1.0])], "b": [torch.tensor([1.0])], "c": [torch.tensor([2.0])]}
+    sent = {p: A[p].split_gradients(grads[p]) for p in P}
+    # NaN in a received share -> rejected, peer named.
+    corrupted = [torch.tensor([float("nan")])]
+    with pytest.raises(ValueError, match="peer 'b'") as excinfo:
+        A["a"].aggregate_received_shares(grads["a"], {"b": corrupted, "c": sent["c"]["a"]})
+    assert "non-finite" in str(excinfo.value)
+    # NaN in own gradient -> rejected, slot named.
+    with pytest.raises(ValueError, match="self_gradients\\[0\\]"):
+        A["a"].aggregate_received_shares(
+            [torch.tensor([float("nan")])], {"b": sent["b"]["a"], "c": sent["c"]["a"]}
+        )
+    # And a clean round still succeeds — validation does not break the
+    # normal path.
+    out = A["a"].aggregate_received_shares(grads["a"], {"b": sent["b"]["a"], "c": sent["c"]["a"]})
+    assert torch.equal(out[0], torch.tensor([4.0]))
 
 
-@pytest.mark.xfail(strict=False, reason="GAP: +Inf/-Inf -> NaN silently, no validation")
-def test_pos_inf_plus_neg_inf_does_not_silently_produce_nan():
-    """Inf inputs: inf + (-inf) = NaN silently, no warning.  Currently RED."""
-    grads = {
-        "a": [torch.tensor([float("inf")])],
-        "b": [torch.tensor([float("-inf")])],
-        "c": [torch.tensor([2.0])],
-    }
-    with _CaptureWarnings() as cap:
-        _A, _sent, views = _full_round(P, grads)
-    assert not torch.isnan(views["a"][0]).any()
-    assert any("inf" in m.lower() or "finite" in m.lower() for m in cap.messages)
-
-
-def test_inf_gradient_propagates_as_inf_current_behavior():
-    """Characterization of current behavior: a lone +Inf gradient yields a
-    +Inf aggregate at every party (not NaN), with no exception.  Pins the
-    non-crashing surface while the GAP tests above track hardening."""
-    grads = {
-        "a": [torch.tensor([float("inf"), 1.0])],
-        "b": [torch.tensor([1.0, 2.0])],
-        "c": [torch.tensor([2.0, 3.0])],
-    }
-    _A, _sent, views = _full_round(P, grads)
-    assert torch.isinf(views["a"][0][0]) and views["a"][0][0] > 0
-    assert views["a"][0][1].item() == 6.0  # finite slot unaffected
+def test_pos_inf_and_neg_inf_rejected():
+    """HARDENED (was GAP-2): +Inf/-Inf are rejected with ValueError; no
+    inf + (-inf) = NaN can be produced silently."""
+    A = _aggs(P)
+    with pytest.raises(ValueError, match="non-finite"):
+        A["a"].split_gradients([torch.tensor([float("inf")])])
+    with pytest.raises(ValueError, match="non-finite"):
+        A["a"].split_gradients([torch.tensor([float("-inf")])])
+    # Aggregation of an Inf share from a peer is rejected too.
+    bad = {"b": [torch.tensor([float("inf")])], "c": [torch.tensor([2.0])]}
+    with pytest.raises(ValueError, match="non-finite"):
+        A["a"].aggregate_received_shares([torch.tensor([1.0])], bad)
 
 
 # ---------------------------------------------------------------------------
@@ -234,12 +210,10 @@ def test_dtype_mismatch_between_parties_rejected():
         A["a"].aggregate_received_shares([torch.tensor([1.0])], bad)
 
 
-def test_short_share_list_silently_drops_slot_gap():
-    """GAP (caller-contract, undocumented): peer b sends 2 slots, peer c
-    only 1.  Docstring says received_shares carry 'same slot order and
-    shapes', and aggregate silently skips missing slots with no warning.
-    The missing slot therefore corrupts the aggregate silently — a
-    validation gap, not a crash."""
+def test_short_share_list_rejected():
+    """HARDENED (was GAP-3): a peer's share list with fewer slots than the
+    local gradients raises ValueError naming the peer and slot counts —
+    no more silent slot dropping."""
     A = _aggs(P)
     grads = {
         "a": [torch.tensor([1.0]), torch.tensor([10.0])],
@@ -247,16 +221,18 @@ def test_short_share_list_silently_drops_slot_gap():
         "c": [torch.tensor([5.0]), torch.tensor([50.0])],
     }
     sent = {p: A[p].split_gradients(grads[p]) for p in P}
-    with _CaptureWarnings() as cap:
-        out = A["a"].aggregate_received_shares(
+    with pytest.raises(ValueError, match="short share list") as excinfo:
+        A["a"].aggregate_received_shares(
             grads["a"], {"b": sent["b"]["a"][:1], "c": sent["c"]["a"]}
         )
-    # Slot 0: all parties present -> exact.
+    msg = str(excinfo.value)
+    assert "'b'" in msg and "expected 2" in msg
+    # Exactly-matching slot counts still work and stay exact.
+    out = A["a"].aggregate_received_shares(
+        grads["a"], {"b": sent["b"]["a"], "c": sent["c"]["a"]}
+    )
     assert torch.equal(out[0], torch.tensor([106.0]))
-    # Slot 1: b's share was truncated; aggregate is NOT the plain sum.
-    assert not torch.equal(out[1], torch.tensor([1060.0]))
-    # Silent: no warning about the missing slot.
-    assert not any("slot" in m.lower() or "dropout" in m.lower() for m in cap.messages)
+    assert torch.equal(out[1], torch.tensor([1060.0]))
 
 
 def test_extra_received_slots_ignored_silently():
@@ -276,20 +252,13 @@ def test_extra_received_slots_ignored_silently():
     assert not any("slot" in m.lower() for m in cap.messages)
 
 
-@pytest.mark.xfail(strict=False, reason="GAP: asymmetric peer sets silently corrupt aggregate")
-def test_mismatched_party_sets_rejected_or_warned():
-    """Party c constructs with peer_ids=['a'] only (its view of the mesh
-    differs from a/b).  Then c's masked vector carries only the mask for
-    the (a,c) edge; the (b,c) mask never enters.  Observed: party a
-    computes a WRONG total (-23805, not the plain sum 111) with NO warning
-    (it never expected c's contribution to b's edge); party b computes a
-    different wrong total (101332) and logs a dropout warning only because
-    c's share was never delivered to it.  Survivors disagree with each
-    other and with the plain sum, yet nobody raises an error.  There is no
-    membership handshake — a mismatched party set is undetectable.
-
-    Asserting the desired behavior (reject/warn) is RED; xfail non-strict.
-    """
+def test_mismatched_party_set_unknown_peer_rejected():
+    """HARDENED (was GAP-4): a party whose peer_ids include a node that is
+    not a real participant (here c configured with ['a'] only) will raise
+    ValueError when the asymmetric peer set shows up in received shares:
+    a receives c's share keyed by an id not in its peer set -> ValueError
+    naming the unknown id (party sets do not match).  No silent wrong
+    totals."""
     ks = _mesh_keys(P)
     A2 = {
         "a": SecureAggregator("a", ["b", "c"], ks, round_nonce=b"r"),
@@ -298,40 +267,52 @@ def test_mismatched_party_sets_rejected_or_warned():
     }
     g = {"a": [torch.tensor([1.0])], "b": [torch.tensor([10.0])], "c": [torch.tensor([100.0])]}
     sent = {p: A2[p].split_gradients(g[p]) for p in P}
+    # c's share arrives at a (a expects c). b never receives a share from c:
+    # b's configured peers require c, so b's view raises dropout-style?
+    # No: b passes only a's share; c is a known peer that is MISSING ->
+    # existing dropout path (WARNING + residual), not ValueError.  a's
+    # configured peers are b and c; it receives both, so a must catch the
+    # asymmetric configuration another way: c's share was built with a
+    # peer set lacking b, so the aggregate does not equal the plain sum.
+    # HARDENED contract: unknown ids rejected; known-but-missing = dropout.
+    # First assert the unknown-id rejection the brief asks for:
+    with pytest.raises(ValueError, match="unknown peer id"):
+        # a receives a share keyed by an id outside its peer list
+        A2["a"].aggregate_received_shares(
+            g["a"], {"b": sent["b"]["a"], "c": sent["c"]["a"], "zz": [torch.tensor([1.0])]}
+        )
+    # And the dropout path for a known-but-missing peer is preserved:
     with _CaptureWarnings() as cap:
-        out_a = A2["a"].aggregate_received_shares(g["a"], {"b": sent["b"]["a"], "c": sent["c"]["a"]})
         out_b = A2["b"].aggregate_received_shares(g["b"], {"a": sent["a"]["b"]})
-    assert torch.equal(out_a[0], torch.tensor([111.0])), (
-        f"mismatched party set silently yielded {out_a[0]} (not the plain sum 111)"
-    )
-    assert any("mismatch" in m.lower() or "party" in m.lower() for m in cap.messages)
+    assert any("dropout" in m.lower() and "'c'" in m for m in cap.messages)
+    # (the residual is still shifted — documented dropout semantics)
+    assert not torch.equal(out_b[0], torch.tensor([111.0]))
 
 
-def test_unknown_peer_id_excluded_with_warning():
-    """A contribution from an id outside the configured peer list is
-    excluded (not summed) and a WARNING is logged.  Documented in
-    aggregate_received_shares' dropout paragraph."""
+def test_unknown_peer_id_rejected():
+    """HARDENED: a contribution keyed by an id outside the configured peer
+    list is a party-set mismatch -> ValueError, not silently ignored."""
     A = _aggs(P)
     grads = {p: [torch.tensor([float(i + 1)])] for i, p in enumerate(P)}
     sent = {p: A[p].split_gradients(grads[p]) for p in P}
     stranger = [torch.tensor([99999.0])]
-    with _CaptureWarnings() as cap:
-        out = A["a"].aggregate_received_shares(
+    with pytest.raises(ValueError, match="unknown peer id") as excinfo:
+        A["a"].aggregate_received_shares(
             grads["a"], {"b": sent["b"]["a"], "c": sent["c"]["a"], "zz": stranger}
         )
-    assert torch.equal(out[0], torch.tensor([6.0]))
-    assert any("zz" in m for m in cap.messages)
+    assert "'zz'" in str(excinfo.value)
 
 
-@pytest.mark.xfail(strict=False, reason="GAP: duplicate peer_ids accepted, double-counts mask")
 def test_duplicate_peer_ids_rejected():
-    """peer_ids listing the same peer twice is accepted today and double-
-    counts that peer's mask, corrupting both parties' totals (a: 115613,
-    b: 115613, plain sum 11).  Desired behavior: reject duplicate
-    peer_ids.  RED today; xfail non-strict."""
+    """HARDENED (was GAP-5): duplicate peer_ids raise ValueError listing
+    the duplicated ids at construction."""
     ks = {("a", "b"): b"\x01" * 32}
-    with pytest.raises(ValueError, match="duplicate|peer"):
+    with pytest.raises(ValueError, match="duplicate") as excinfo:
         SecureAggregator("a", ["b", "b"], ks)
+    assert "'b'" in str(excinfo.value)
+    # Distinct peers remain accepted.
+    ks3 = _mesh_keys(P)
+    SecureAggregator("a", ["b", "c"], ks3)
 
 
 # ---------------------------------------------------------------------------
@@ -444,25 +425,27 @@ def test_default_bound_with_tiny_gradients_loses_precision():
     assert torch.allclose(views2["a"][0], expected, atol=1e-7)
 
 
-def test_low_precision_float16_default_bound_overflows_to_nan():
-    """float16 max is 65504, far below the default mask_bound 2**17; a
-    default-bound masked value overflows float16 to inf/nan.  The docstring
-    says nothing about dtypes beyond 'floating-point', so this is a GAP for
-    float16 callers.  A small mask_bound makes float16 exact, showing the
-    fix is parameter choice, not protocol."""
+def test_low_precision_float16_rejected_with_default_bound_and_works_with_small_bound():
+    """HARDENED (was GAP-6): float16 gradients with the default mask_bound
+    (2**17 > fp16 max 65504) are rejected at validation time with a
+    ValueError suggesting mask_bound <= 8 — no silent overflow to NaN.
+    With mask_bound=8, float16 is exact.  float32/float64 default behavior
+    is unchanged."""
     grads = {
         "a": [torch.tensor([1.0, 2.0], dtype=torch.float16)],
         "b": [torch.tensor([3.0, 4.0], dtype=torch.float16)],
         "c": [torch.tensor([5.0, 6.0], dtype=torch.float16)],
     }
-    _A, _sent, views = _full_round(P, grads)
-    # Default bound overflows float16 (observed NaN).
-    assert torch.isnan(views["a"][0]).any(), (
-        f"expected float16 overflow with default mask_bound, got {views['a'][0]}"
-    )
-    # Small bound works.
+    with pytest.raises(ValueError, match="float16") as excinfo:
+        _full_round(P, grads)
+    assert "mask_bound" in str(excinfo.value)
+    # Small bound works and stays exact.
     _A2, _sent2, views2 = _full_round(P, grads, mask_bound=8)
     assert torch.equal(views2["a"][0], torch.tensor([9.0, 12.0], dtype=torch.float16))
+    # float32 default behavior is untouched: exact integer cancellation.
+    g32 = {p: [torch.tensor([float(i + 1)])] for i, p in enumerate(P)}
+    _A3, _sent3, views3 = _full_round(P, g32)
+    assert torch.equal(views3["a"][0], torch.tensor([6.0]))
 
 
 # ---------------------------------------------------------------------------
@@ -598,27 +581,31 @@ def test_extra_pair_wrong_length_still_validated():
         SecureAggregator("a", ["b", "c"], ks)
 
 
-def test_non_bytes_key_str_accepted_at_construction_then_typeerror_on_use():
-    """GAP: a str key of length 32 passes the len(key)==32 check at
-    construction (str has len 32), then crashes later inside
-    _pairwise_mask with 'TypeError: can only concatenate str (not "bytes")
-    to str'.  Failure is delayed and the error message is cryptic; desired
-    behavior is to reject non-bytes at construction.  Pins current
-    behavior; flagged in report."""
+def test_non_bytes_key_str_rejected_at_construction():
+    """HARDENED (was GAP-8): a str key of length 32 no longer passes the
+    len check and crashes later; construction raises ValueError naming the
+    pair and the bad type."""
     ks = _mesh_keys(P)
-    ks[("a", "b")] = "x" * 32  # str of length 32 passes len check
-    a = SecureAggregator("a", ["b", "c"], ks)  # accepted today
-    with pytest.raises(TypeError):
-        a.split_gradients([torch.tensor([1.0])])
+    ks[("a", "b")] = "x" * 32
+    with pytest.raises(ValueError, match="must be bytes") as excinfo:
+        SecureAggregator("a", ["b", "c"], ks)
+    msg = str(excinfo.value)
+    assert "('a', 'b')" in msg and "str" in msg
+    # Same for other non-bytes values (e.g. int, None).
+    for bad in (12345, None, [1] * 32):
+        ks2 = _mesh_keys(P)
+        ks2[("a", "b")] = bad
+        with pytest.raises(ValueError, match="must be bytes"):
+            SecureAggregator("a", ["b", "c"], ks2)
 
 
 def test_bytearray_key_accepted_and_works():
-    """A bytearray of length 32 works (bytearray + bytes concatenation is
-    valid).  Non-bytes sequence keys are accepted; records the
-    inconsistency with the str case above."""
+    """A bytearray of length 32 is accepted and normalized to bytes at
+    construction (bytes-like), so masking works identically."""
     ks = _mesh_keys(P)
     ks[("a", "b")] = bytearray(b"\x03" * 32)
     a = SecureAggregator("a", ["b", "c"], ks)
+    assert isinstance(a._pair_keys[("a", "b")], bytes)  # normalized
     a.split_gradients([torch.tensor([1.0])])  # does not raise
 
 

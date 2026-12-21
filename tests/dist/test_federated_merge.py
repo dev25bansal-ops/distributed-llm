@@ -958,9 +958,10 @@ class TestSecureAggregatorContract:
         with pytest.raises(NotImplementedError, match="[Ii]nteger"):
             agg.split_gradients([torch.tensor([1, 2], dtype=torch.int64)])
 
-    def test_unknown_peer_contribution_skipped_with_warning(self):
-        """Data from a non-peer is excluded from the total (which stays
-        exact over the configured participants) and warned about."""
+    def test_unknown_peer_contribution_rejected(self):
+        """SEC-5 hardening: a contribution from an id outside the configured
+        peer list signals a mismatched party set -> ValueError naming the
+        unknown id (previously ignored with only a WARNING)."""
         parties = ["a", "b", "c"]
         aggs = _make_aggregators(parties)
         idx = {p: i for i, p in enumerate(parties)}
@@ -972,13 +973,12 @@ class TestSecureAggregatorContract:
         sent = {p: aggs[idx[p]].split_gradients(grads[p]) for p in parties}
         stranger = torch.tensor([500.0])  # garbage from non-peer "z"
 
-        with _CaptureWarnings() as cap:
-            result = aggs[0].aggregate_received_shares(
+        with pytest.raises(ValueError, match="unknown peer id") as excinfo:
+            aggs[0].aggregate_received_shares(
                 grads["a"],
                 {"b": sent["b"]["a"], "c": sent["c"]["a"], "z": [stranger]},
             )
-        assert torch.equal(result[0], torch.tensor([111.0]))
-        assert any("z" in m for m in cap.messages), cap.messages
+        assert "'z'" in str(excinfo.value)
 
     def test_aggregate_does_not_mutate_inputs(self):
         parties = ["a", "b"]
