@@ -123,10 +123,9 @@ distributed-llm/
 │   │   ├── worker.py             # gRPC worker node server
 │   │   ├── pipeline.py           # Pipeline parallelism orchestrator
 │   │   ├── recovery.py           # Node failure recovery
-│   │   └── straggler.py          # Straggler detection
-│   ├── communication/            # gRPC layer
-│   │   ├── node_pb2.py           # Generated protobuf code
-│   │   └── node_pb2_grpc.py      # Generated gRPC stubs
+│   │   ├── straggler.py          # Straggler detection
+│   │   ├── node_pb2.py           # Generated protobuf code (gitignored; `make proto`)
+│   │   └── node_pb2_grpc.py      # Generated gRPC stubs (gitignored; `make proto`)
 │   ├── errors/                   # Domain exceptions
 │   │   └── types.py              # DistLLMError hierarchy
 │   ├── models/                   # Model loading and partitioning
@@ -793,7 +792,7 @@ distllm system run --model model-name --local
 make proto
 
 # Verify generated files
-ls src/distllm/communication/node_pb2*.py
+ls src/distllm/dist/node_pb2*.py
 ```
 
 ### Docker Workflow
