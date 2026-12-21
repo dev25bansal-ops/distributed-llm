@@ -239,9 +239,12 @@ def check_regression(
 
         if noise_guard_stddev > 0 and isinstance(baseline_val, (int, float)):
             stddev = baseline_stddev if isinstance(baseline_stddev, (int, float)) else current_stddev
-            if isinstance(stddev, (int, float)) and stddev > 0:
-                if abs(current_val - baseline_val) <= noise_guard_stddev * stddev:
-                    continue
+            if (
+                isinstance(stddev, (int, float))
+                and stddev > 0
+                and abs(current_val - baseline_val) <= noise_guard_stddev * stddev
+            ):
+                continue
 
         msg = compare_metric(name, baseline_val, current_val, tolerance_pct, direction)
         if msg:
