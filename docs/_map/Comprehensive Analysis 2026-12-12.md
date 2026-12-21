@@ -536,6 +536,38 @@ fully gitignored so a fresh clone stays light; the tracked tree is fine.
 
 ---
 
+## Addendum 2026-12-22 — fleet remediation status
+
+> Placed at the end of the report body (immediately before Appendix A) so the
+> 2026-12-12 analysis stays intact; wherever the two conflict, this addendum is
+> authoritative. Commit refs marked `[verify commit refs at integration]` are
+> placeholders filled during the integration pass.
+
+| Item | What changed (2026-12-13 → 2026-12-22) | Proof | Ref |
+|---|---|---|---|
+| REL-1..4 | PRs #22–#25 merged; `build-test` green runs 11–13; run 13: docker 12.6 image built + pushed, failed only at cosign (Fulcio `expired_token`, transient), vscode packaged; PyPI/VSCE still blocked on unset `PYPI_API_TOKEN` + `VSCE_PAT` | PR #22–#25; runs 48991271583 / 49000258757 / 49005802566 | [verify commit refs at integration] |
+| SEC-1 | QUIC peer verification now the default (fail-closed) + explicit `allow_insecure` opt-out; caller migration; WebRTC loud HTTP fallback; transport-adjacent URL/scheme handling hardened | tests + suite green | [verify commit refs at integration] |
+| SEC-2 | fail-closed default confirmed; DHT token parser fail-closed on hostile JSON; gossip HMAC now signs the whole message (closes `_body` re-wrap spoof) | tests + suite green | [verify commit refs at integration] |
+| SEC-3 | credit-ledger hardenings; merge path fails the round on any adapter load failure + loss-cap guard; opt-in signed submissions (API route + CLI signing helper, `require_signed_submissions`); route RBAC fixes | tests + suite green | [verify commit refs at integration] |
+| SEC-4 | gRPC channel pool keyed by transport security mode | test + suite green | [verify commit refs at integration] |
+| SEC-5 | mask-cancellation property tests confirmed; SecureAggregator input-validation hardening; wired into FederatedFineTuner/Aether (real secure aggregation, unknown-peer rejection, pairwise mask fix) | tests + suite green | [verify commit refs at integration] |
+| SEC-6 | bandit ratchet triaged — `# nosec` with justification at both sites; ratchet green | `bandit_ratchet.py` exit 0 | [verify commit refs at integration] |
+| BUG-1 | JSON-over-gRPC made the explicit contract; dead proto import + silent fallback removed; fabricated fallback catalogue removed | 13 tests + suite green | [verify commit refs at integration] |
+| BUG-2 | F-033 consumer-side snapshot-layout mismatch fixed (resolve / is_available / resolve_layer_subset / list_cached / remove) + layout tests; zero-byte shard rejection | layout tests + suite green | [verify commit refs at integration] |
+| CQ-1 | ruff `target-version` py311 + autofix (UP017/UP041); StrEnum conversion + `ErrorCode` literal fix | ratchet green | [verify commit refs at integration] |
+| CQ-2 | genuine F821 imports fixed across 10 test files; stale dead test file deleted | suite green | [verify commit refs at integration] |
+| ARCH-1 | single `MIDDLEWARE_ORDER` table; 4 ordering defects fixed; order snapshot + behavioral probes | tests + suite green | [verify commit refs at integration] |
+| PERF-2 | import tax cut: `distllm.core.differential_privacy` 498→29 MB (deferred torch imports; lazy security package map; `__dir__`) | import-isolation subprocess tests | [verify commit refs at integration] |
+| NEW-4 | backend conformance suite — 12 adapters × contract checks; gap fixes | suite green | [verify commit refs at integration] |
+| NEW-6 | release dry-run workflow mirroring `build-test` on master + parity drift guard | workflow + guard test | [verify commit refs at integration] |
+| ENH-9 | `BENCHMARKS.md` evidence index with methodology requirements; benchmark regression-gate repairs | gate tests + suite green | [verify commit refs at integration] |
+| Docs honesty | `check_docs_packages.py` gate wired into lint; `MARKETING.md` billing claim fixed; `OLLAMA.md` added | gate + lint green | [verify commit refs at integration] |
+| install.sh | single canonical `scripts/install.sh` (root becomes shim); CUDA detection from nvidia-smi header + driver compat table; honest dry-run; CI smoke workflow | 28 install tests + smoke | [verify commit refs at integration] |
+| REL-6 | master CI non-release reds triaged + fixes | CI runs green | [verify commit refs at integration] |
+| Pool isolation | `mock.patch` hoisted out of worker threads (grpc mock leak); env/singleton leaks between test files closed | suite green | [verify commit refs at integration] |
+
+---
+
 ## Appendix A — Closed-items ledger (do not re-litigate)
 
 **August P0s (12):** CLOSED — JWT HS256 fallback (CVSS 9.1), cross-model KV
