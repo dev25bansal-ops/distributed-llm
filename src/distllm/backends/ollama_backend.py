@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -25,7 +25,11 @@ class OllamaBackendAdapter(GenerateOnly):
     """
 
     def __init__(self, config: OllamaBackendConfig | None = None):
-        self.config = config or OllamaBackendConfig()
+        config = config or OllamaBackendConfig()
+        # Normalise so a trailing slash (``http://host:11434/``) does not
+        # produce ``//api/tags`` request targets (httpx sends the path
+        # verbatim). ``replace`` leaves a caller-owned config untouched.
+        self.config = replace(config, base_url=config.base_url.rstrip("/"))
 
     # ── Required metadata classmethods ───────────────────────────────
 
@@ -87,18 +91,31 @@ class OllamaBackendAdapter(GenerateOnly):
 
     # ── Generation ───────────────────────────────────────────────────
 
+    def _build_payload(
+        self, prompt, max_new_tokens, temperature, stream: bool, kwargs
+    ) -> dict:
+        """Shared request body for ``generate`` and ``generate_stream``.
+
+        ``generate()`` and ``generate_stream()`` send the same payload shape;
+        only the ``stream`` flag differs.
+        """
+        return {
+            "model": kwargs.get("model", "llama3.2"),
+            "prompt": prompt,
+            "stream": stream,
+            "options": {"num_predict": max_new_tokens, "temperature": temperature},
+            "keep_alive": self.config.keep_alive,
+        }
+
     async def generate(self, prompt, max_new_tokens=256, temperature=0.7, **kwargs):
-        payload = {"model": kwargs.get("model", "llama3.2"), "prompt": prompt, "stream": False,
-                   "options": {"num_predict": max_new_tokens, "temperature": temperature},
-                   "keep_alive": self.config.keep_alive}
+        payload = self._build_payload(prompt, max_new_tokens, temperature, False, kwargs)
         async with httpx.AsyncClient(timeout=self.config.timeout_s) as client:
             resp = await client.post(f"{self.config.base_url}/api/generate", json=payload)
             resp.raise_for_status()
             data = resp.json()
             return {"text": data.get("response", ""), "tokens": data.get("eval_count", 0)}
     async def generate_stream(self, prompt, max_new_tokens=256, temperature=0.7, **kwargs):
-        payload = {"model": kwargs.get("model", "llama3.2"), "prompt": prompt, "stream": True,
-                   "options": {"num_predict": max_new_tokens, "temperature": temperature}}
+        payload = self._build_payload(prompt, max_new_tokens, temperature, True, kwargs)
         async with httpx.AsyncClient(timeout=self.config.timeout_s) as client:
             async with client.stream("POST", f"{self.config.base_url}/api/generate", json=payload) as resp:
                 resp.raise_for_status()

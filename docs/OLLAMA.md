@@ -40,9 +40,9 @@ is a **generate-only, remote-HTTP adapter** that connects to an
 
 | Field | Default | Meaning | Source |
 |---|---|---|---|
-| `base_url` | `http://localhost:11434` | Ollama server origin. Do not add a trailing slash (the adapter concatenates `f"{base_url}/api/tags"` directly). | `ollama_backend.py:15` |
-| `timeout_s` | `120.0` | Timeout passed to `httpx.AsyncClient` for `generate()` / `generate_stream()`. | `ollama_backend.py:16,94,102` |
-| `keep_alive` | `"5m"` | Value sent as the `keep_alive` field of the non-streaming `/api/generate` request body. | `ollama_backend.py:17,93` |
+| `base_url` | `http://localhost:11434` | Ollama server origin. A trailing `/` is stripped when the adapter is constructed, so `http://host:11434/` works the same as `http://host:11434`. | `ollama_backend.py:15,32` |
+| `timeout_s` | `120.0` | Timeout passed to `httpx.AsyncClient` for `generate()` / `generate_stream()`. | `ollama_backend.py:16,112,119` |
+| `keep_alive` | `"5m"` | Value sent as the `keep_alive` field of the `/api/generate` request body (both streaming and non-streaming). | `ollama_backend.py:17,107` |
 
 `OllamaBackendAdapter.__init__(config: OllamaBackendConfig | None = None)`
 takes one optional config object; with no argument it uses the defaults above.
@@ -69,10 +69,10 @@ to `""` / `0` if absent). `httpx.raise_for_status()` is called, so a non-2xx
 from Ollama raises `httpx.HTTPStatusError`.
 
 `generate_stream(prompt, max_new_tokens=256, temperature=0.7, **kwargs)` —
-async generator. Same body with `"stream": true` **and no `keep_alive` field**
-(the streaming payload omits it). Reads NDJSON lines from the response and
-yields `data.get("response", "")` for each line that has a non-empty
-`response`.
+async generator. Same body with `"stream": true` (including the same
+`keep_alive`; both methods share one payload builder). Reads NDJSON lines from
+the response and yields `data.get("response", "")` for each line that has a
+non-empty `response`.
 
 ## 2. Prerequisites
 
@@ -142,7 +142,7 @@ assert adapter_cls.display_name() == "Ollama"
 assert adapter_cls.supports_forward() is False   # generate-only
 
 config = OllamaBackendConfig(
-    base_url="http://MACHINE_B:11434",       # no trailing slash
+    base_url="http://MACHINE_B:11434",       # a trailing "/" is stripped for you
     timeout_s=120.0,                          # optional
     keep_alive="5m",                          # optional
 )
@@ -201,8 +201,8 @@ print(result["tokens"])   # Ollama's eval_count
 Result shape: `{"text": str, "tokens": int}`. `max_new_tokens` maps to
 Ollama's `options.num_predict`, `temperature` maps to `options.temperature`.
 
-Streaming variant (sends `"stream": true`; note the streaming body does not
-include `keep_alive`):
+Streaming variant (sends `"stream": true` with the same payload shape as
+`generate()`, including `keep_alive`):
 
 ```python
 async def stream():
@@ -254,7 +254,7 @@ All failure behavior below is the adapter's actual error handling.
 | Symptom | Likely cause | What the code does | Fix |
 |---|---|---|---|
 | `load_model()` returns `False` | Ollama not running, wrong host/port, firewall, or non-200 response. | `httpx.get(f"{base_url}/api/tags", timeout=5.0)`; any exception caught → `False`; status ≠ 200 → `False`. Exception detail is swallowed. | From the DistLLM host run `curl http://MACHINE_B:11434/api/tags`. Check Ollama is bound to `0.0.0.0` (not only `127.0.0.1`), the port, and the firewall. Note `load_model()` timeout is hard-coded to 5 s and not configurable. |
-| `load_model()` returns `False` but `curl` works | `base_url` has a trailing slash (`http://host:11434/` → request path `//api/tags`) or includes a path prefix the server does not serve. | URL is built by plain f-string concatenation, no normalisation. | Use `base_url="http://MACHINE_B:11434"` without trailing slash. |
+| `load_model()` returns `False` but `curl` works | `base_url` includes a path prefix the server does not serve (e.g. `http://host:11434/ollama`), or points at the wrong scheme/port. (A trailing `/` is normalised away at construction, so it is not the cause.) | `base_url` is used as-is after `rstrip("/")`; paths are appended by f-string. | Use `base_url="http://MACHINE_B:11434"`. |
 | `is_available()` is `False` | `httpx` is not importable. | `importlib.util.find_spec("httpx") is not None`. | `httpx>=0.27` is a core dependency — reinstall DistLLM in the same interpreter that runs your code. |
 | `generate()` raises `httpx.HTTPStatusError` | Ollama answered non-2xx — e.g. the model tag is not installed (typo, or never pulled). `load_model()` does not validate the model name. | `resp.raise_for_status()` on the `model` you passed (default `llama3.2`). | On machine B run `ollama pull <tag>`; pass the exact tag via `model=...`. Check the response body with `curl` to read Ollama's error text. |
 | `generate()` raises `httpx.HTTPStatusError` (any other non-2xx) or a connection error | Ollama server error or network drop mid-request. | `raise_for_status()` propagates; connection errors propagate (only `load_model()` swallows them). | Check machine B's Ollama log; re-run Step 2 curl. |
@@ -281,9 +281,6 @@ All failure behavior below is the adapter's actual error handling.
   `ollama`; `BackendConfig` (`backends/config.py`) has no `ollama` field.
 - **No auth support.** `OllamaBackendConfig` has no API key / headers field;
   requests are sent without authentication.
-- **`generate_stream()` drops `keep_alive`.** Unlike `generate()`, the
-  streaming payload contains only `model`, `prompt`, `stream`, and `options`
-  (no `keep_alive`).
 - **`load_model()` ignores its `model_name` argument** and does not verify the
   model is installed; it only checks that `/api/tags` answers 200 (5 s
   hard-coded timeout). A missing model surfaces later as a non-2xx from
@@ -292,8 +289,6 @@ All failure behavior below is the adapter's actual error handling.
   base-class default returns `True` regardless of server reachability.
 - **Errors are swallowed in `load_model()`.** Any exception → `False`; no
   detail is logged, so the operator must use `curl` / logs to diagnose.
-- **No URL normalisation.** A trailing slash in `base_url` produces `//api/tags`
-  and `//api/generate`.
 - **No retries, no concurrency limit, no batching.** Each `generate()` /
   `generate_stream()` opens a fresh `httpx.AsyncClient`; a non-2xx raises
   immediately.
@@ -312,10 +307,11 @@ All failure behavior below is the adapter's actual error handling.
 
 - Adapter: [`src/distllm/backends/ollama_backend.py`](../src/distllm/backends/ollama_backend.py)
   - `OllamaBackendConfig`: lines 13–17 (`base_url` 15, `timeout_s` 16, `keep_alive` 17)
-  - `OllamaBackendAdapter(GenerateOnly)`: lines 19–25 (docstring), `__init__` 27–28
-  - `display_name` 33–34, `version` 37–38, `is_available` 41–54, `priority_for` 57–66
-  - `load_model` 70–77, `shutdown` 79–81
-  - `generate` 90–98, `generate_stream` 99–110
+  - `OllamaBackendAdapter(GenerateOnly)`: lines 19–25 (docstring), `__init__` 27–32
+    (trailing-slash normalisation at 32)
+  - `display_name` 36–38, `version` 40–42, `is_available` 44–58, `priority_for` 60–70
+  - `load_model` 74–81, `shutdown` 83–85
+  - `_build_payload` 94–108, `generate` 110–116, `generate_stream` 117–127
 - Capability split: [`src/distllm/backends/protocol.py`](../src/distllm/backends/protocol.py)
   - `supports_forward` default 81–94; `health_check` default 210–217;
     `GenerateOnly.supports_forward` 261–263; `GenerateOnly.forward` 268–279
@@ -335,4 +331,6 @@ All failure behavior below is the adapter's actual error handling.
 - Model catalogue search: [`src/distllm/models/catalog.py`](../src/distllm/models/catalog.py) 26, 189–233
 - httpx as core dependency: [`pyproject.toml`](../pyproject.toml) 57
 - Existing tests: [`tests/backends/test_ollama_backend.py`](../tests/backends/test_ollama_backend.py),
-  [`tests/backends/test_capability_split.py`](../tests/backends/test_capability_split.py) 96–108
+  [`tests/backends/test_capability_split.py`](../tests/backends/test_capability_split.py) 96–108,
+  [`tests/integrations/test_ollama_backend_smoke.py`](../tests/integrations/test_ollama_backend_smoke.py)
+  (offline stub-server CI smoke test)
