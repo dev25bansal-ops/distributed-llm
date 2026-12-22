@@ -26,6 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Start cluster (coordinator + 2 workers)
         run: |
           docker compose -f ${{ env.COMPOSE_FILE }} up --build -d coordinator node_0 node_1
@@ -35,9 +40,25 @@ jobs:
           done
           curl -sf http://localhost:8000/v1/health || { echo "Cluster failed to start"; exit 1; }
 
+      # node_pb2*.py are gitignored build products; on a fresh runner checkout
+      # tests/dist/integration/test_federation_suite.py and test_wan_scenario.py
+      # die at collection with "ImportError: cannot import name 'node_pb2'".
+      # Mirrors ci.yml's docker-compose-integration job.
+      - uses: ./.github/actions/generate-protobuf
+
       - name: Run multi-node integration tests
+        env:
+          # tests/dist/integration/* read TEST_API_KEY (not API_KEY); the
+          # compose stack sets API_KEY=integration-test-api-key on the
+          # coordinator (tests/dist/integration/docker-compose.yml).
+          TEST_API_KEY: integration-test-api-key
         run: |
-          pip install httpx pytest
+          # pytest-timeout: the command passes --timeout=600, and without the
+          # plugin pytest rejects the flag outright (exit 4). Correctness half:
+          # tests/conftest.py imports distllm (federation_suite imports
+          # distllm.dist), so the package itself must be installed.
+          pip install httpx pytest pytest-timeout
+          pip install -e ".[testing]"
           python -m pytest tests/dist/integration/ -v -k "not chaos" --timeout=600
 
       - name: Soak test (sustained traffic to surface leaks, §6.6.3/M16)

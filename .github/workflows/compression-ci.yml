@@ -4,12 +4,21 @@ on:
   push:
     branches: [main, master]
     paths:
-      - 'src/distllm/core/compression_pipeline.py'
-      - 'src/distllm/core/compression_config.py'
+      - 'src/distllm/core/adaptive_compression.py'
+      - 'src/distllm/core/adaptive_compression_hierarchy.py'
+      - 'src/distllm/core/adaptive_cache_compressor.py'
+      - 'src/distllm/core/compressed_speculative.py'
+      - 'src/distllm/dist/pipeline/compression_negotiation.py'
+      - 'src/distllm/dist/disagg/transfer_compression.py'
   pull_request:
     branches: [main, master]
     paths:
-      - 'src/distllm/core/compression_pipeline.py'
+      - 'src/distllm/core/adaptive_compression.py'
+      - 'src/distllm/core/adaptive_compression_hierarchy.py'
+      - 'src/distllm/core/adaptive_cache_compressor.py'
+      - 'src/distllm/core/compressed_speculative.py'
+      - 'src/distllm/dist/pipeline/compression_negotiation.py'
+      - 'src/distllm/dist/disagg/transfer_compression.py'
 
 jobs:
   compression-test:
@@ -21,10 +30,21 @@ jobs:
           python-version: "3.11"
       - run: pip install -e ".[dev,testing]"
       - uses: ./.github/actions/generate-protobuf
-      - run: pytest tests/compression/test_compression.py -v
-      - name: Compression accuracy test
+      # The old src/distllm/core/compression_pipeline.py + compression_config.py
+      # (and tests/compression/test_compression.py) were deleted in 2c3a99c9.
+      # These five files are the surviving compression suites.
+      - run: |
+          pytest tests/core/test_adaptive_compression.py \
+            tests/core/test_adaptive_compression_hierarchy.py \
+            tests/core/test_adaptive_cache_compressor_roundtrip.py \
+            tests/core/test_compressed_speculative.py \
+            tests/dist/test_compression_fp8.py -v
+      - name: Compression import smoke
         run: |
           python -c "
-          from distllm.core.compression_pipeline import CompressionPipeline
-          print('Compression pipeline import OK')
+          from distllm.core.adaptive_compression import AdaptiveCompressionManager
+          from distllm.core.adaptive_compression_hierarchy import AdaptiveCompressionHierarchy
+          from distllm.core.adaptive_cache_compressor import AdaptiveCacheCompressor
+          from distllm.core.compressed_speculative import CompressedSpeculativeDecoder
+          print('Compression modules import OK')
           "

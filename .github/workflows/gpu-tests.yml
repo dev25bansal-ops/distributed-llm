@@ -62,6 +62,11 @@ jobs:
           # separate sdk/ package.
           pip install -e sdk/
 
+      # node_pb2*.py are gitignored build products; without them the
+      # whole-tree collection dies with "ImportError: cannot import name
+      # 'node_pb2' from 'distllm.dist'". Mirrors ci.yml's test job.
+      - uses: ./.github/actions/generate-protobuf
+
       - name: Verify GPU availability
         run: |
           python -c "
@@ -106,12 +111,20 @@ jobs:
         run: |
           pip install -e ".[self-hosted,dev,testing]"
 
-      - name: Run real model inference test
+      # WorkerNode -> node_service -> node_pb2 (imported by the integration
+      # test below); node_pb2*.py are gitignored build products.
+      - uses: ./.github/actions/generate-protobuf
+
+      - name: Run real multi-node GPU pipeline test
+        # tests/test_distributed.py was deleted in 2c3a99c9 (it imported the
+        # removed distllm.communication.grpc module). The surviving test that
+        # exercises two real WorkerNode gRPC servers over float16 and compares
+        # against a CPU reference is tests/e2e/multi_node/test_real_pipeline.py.
+        # It needs 2+ CUDA devices (module-level skipif otherwise) and picks
+        # its own tiny model (hf-internal-testing/tiny-bert) rather than
+        # ${{ env.MODEL_NAME }}: it must build a 2-layer partitioner model.
         run: |
-          python tests/test_distributed.py \
-            --model ${{ env.MODEL_NAME }} \
-            --compare \
-            --dtype float16
+          pytest tests/e2e/multi_node/test_real_pipeline.py -v --timeout=300
         timeout-minutes: 15
 
       - name: Run pipeline correctness tests
@@ -146,6 +159,10 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -e ".[self-hosted,dev,testing]"
+
+      # memory_profiler --local imports distllm.core.coordinator, whose
+      # import chain (distllm.dist.cross_cluster) needs node_pb2.
+      - uses: ./.github/actions/generate-protobuf
 
       - name: Run memory profiling
         # --memory-profile was a pytest-memory-profiler flag; that plugin is
@@ -193,6 +210,10 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -e ".[self-hosted,dev,testing]"
+
+      # PipelineOrchestrator (imported by test_soak) is from distllm.dist;
+      # its health_check path imports node_pb2.
+      - uses: ./.github/actions/generate-protobuf
 
       - name: Run soak test
         run: |
