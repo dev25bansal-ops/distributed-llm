@@ -129,7 +129,9 @@ class RemoteHttpStrategy:
 
     @property
     def _adapter(self) -> Any:
-        adapter = getattr(self._engine, "_remote_backend", None)
+        # Mock-safe lookup: plain getattr on a MagicMock engine would
+        # fabricate a truthy adapter instead of raising the ConfigError.
+        adapter = get_remote_backend(self._engine)
         if adapter is None:
             raise ConfigError(
                 "No remote backend configured",
