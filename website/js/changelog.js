@@ -68,7 +68,7 @@ const RELEASES = [
             from: 'v0.2.x',
             steps: [
                 'Update API endpoint URLs: `/chat/completions` → `/v1/chat/completions`',
-                'Set `API_KEY` environment variable or use `--no-auth` for development',
+                'Set `API_KEY` environment variable (there is no --no-auth bypass)',
                 'Convert `config.toml` to `config.yaml` (see migration tool)',
                 'Update SDK to v0.3.0+',
             ],

@@ -60,37 +60,37 @@
         <div class="wrap page">
             <div class="tag">Enterprise</div>
             <h1>Enterprise-Grade Distributed Inference</h1>
-            <p class="subtitle">Security, compliance, and production support for mission-critical LLM deployments.</p>
+            <p class="subtitle">Self-hosted deployment, security controls, and architecture patterns for production LLM deployments.</p>
 
             <!-- Hero Features -->
             <div class="enterprise-features">
                 <div class="ent-feature">
                     <div class="ent-feature-icon">🔒</div>
-                    <h2>Security First</h2>
-                    <p>mTLS, E2E encryption, RBAC, audit logging, and air-gapped deployment support.</p>
+                    <h2>Security Controls</h2>
+                    <p>API keys with role-based access control, gRPC TLS, cluster-key node auth, JSONL audit logging, and air-gapped deployment support.</p>
                 </div>
                 <div class="ent-feature">
                     <div class="ent-feature-icon">📋</div>
-                    <h2>Compliance Ready</h2>
-                    <p>SOC 2 Type II, ISO 27001, HIPAA BAA, and GDPR compliance roadmap.</p>
+                    <h2>Compliance Evidence</h2>
+                    <p>Control-mapping evidence scaffolding in <code>compliance/</code> for your own auditor. DistLLM is not certified against SOC 2, ISO 27001, HIPAA or GDPR.</p>
                 </div>
                 <div class="ent-feature">
                     <div class="ent-feature-icon">🏗️</div>
                     <h2>Production Architecture</h2>
-                    <p>Reference architectures for multi-region, high-availability deployments.</p>
+                    <p>Deployment patterns for multi-node clusters. The API server runs one coordinator; HA leader election exists in <code>CoordinatorConfig</code> but is not exposed through the API server.</p>
                 </div>
                 <div class="ent-feature">
                     <div class="ent-feature-icon">🛟</div>
-                    <h2>24/7 Support</h2>
-                    <p>Dedicated support engineer, SLA guarantees, and priority bug fixes.</p>
+                    <h2>Community Support</h2>
+                    <p>Best-effort support through GitHub issues. No commercial SLA or dedicated support engineer is offered.</p>
                 </div>
             </div>
 
             <!-- Security Whitepaper -->
             <section id="security" class="enterprise-section">
                 <div class="ent-section-header">
-                    <h2>Security Whitepaper</h2>
-                    <p>Comprehensive security architecture and threat model documentation.</p>
+                    <h2>Security Documentation</h2>
+                    <p>What DistLLM actually implements, and what it does not.</p>
                 </div>
 
                 <div class="ent-whitepaper">
@@ -98,20 +98,19 @@
                         <div class="whitepaper-cover">
                             <div class="whitepaper-logo">D</div>
                             <h3>DistLLM Security Architecture</h3>
-                            <p>Version 2.0 — June 2026</p>
+                            <p>Security page — updated 2026</p>
                         </div>
                         <div class="whitepaper-toc">
-                            <h3>Table of Contents</h3>
+                            <h3>Topics Covered</h3>
                             <ol>
-                                <li>Executive Summary</li>
-                                <li>Threat Model & Attack Surface</li>
-                                <li>Authentication & Authorization</li>
-                                <li>Data Encryption (At Rest & In Transit)</li>
-                                <li>Network Security & mTLS</li>
-                                <li>Audit Logging & Monitoring</li>
+                                <li>Authentication &amp; API Keys</li>
+                                <li>Roles &amp; Access Control</li>
+                                <li>Transport Encryption (gRPC TLS)</li>
+                                <li>Cluster Keys &amp; Node Auth</li>
+                                <li>Audit Logging</li>
                                 <li>Air-Gapped Deployment</li>
-                                <li>Vulnerability Management</li>
-                                <li>Incident Response</li>
+                                <li>Vulnerability Reporting</li>
+                                <li>Compliance Status</li>
                             </ol>
                         </div>
                     </div>
@@ -119,31 +118,31 @@
                         <a href="security.html" class="btn btn-primary">
                             Read security documentation
                         </a>
-                        <p class="whitepaper-meta">2.4 MB · 42 pages · Last updated June 2026</p>
+                        <p class="whitepaper-meta">HTML page · <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/master/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a></p>
                     </div>
                 </div>
 
                 <!-- Security Features Grid -->
                 <div class="ent-security-grid">
                     <div class="security-card">
-                        <h3>🔐 Mutual TLS (mTLS)</h3>
-                        <p>All node-to-node communication encrypted with client certificate authentication. No shared secrets.</p>
-                        <code>distllm cluster start --mtls --cert /path/to/certs</code>
+                        <h3>🔐 Transport Security (gRPC TLS)</h3>
+                        <p>Worker↔coordinator gRPC traffic is encrypted when <code>tls.enabled</code> is set with real certificate files. This is server-side TLS, not mTLS — client certificates are not verified; nodes authenticate with the shared <code>DISTLLM_CLUSTER_KEY</code>.</p>
+                        <code>distllm security cert create my-cluster.example.com</code>
                     </div>
                     <div class="security-card">
-                        <h3>🔑 RBAC & API Keys</h3>
-                        <p>Fine-grained role-based access control. Separate keys for admin, operator, and viewer roles.</p>
-                        <code>distllm auth create-key --role operator --scope "models,cluster"</code>
+                        <h3>🔑 RBAC &amp; API Keys</h3>
+                        <p>Six API-key roles: admin, user-admin, model-admin, inference-only, read-only, and auditor. Create keys against a running server with the admin key.</p>
+                        <code>distllm security api-key create operator --role user-admin</code>
                     </div>
                     <div class="security-card">
                         <h3>📝 Audit Logging</h3>
-                        <p>Every API call, authentication event, and configuration change logged with immutable audit trail.</p>
-                        <code>distllm config set audit.enabled true --format json</code>
+                        <p>One JSON line per request (request_id, method, path, status, model, duration, client IP). Set <code>DISTLLM_AUDIT_LOG</code> to append to a file. No admin-action events, syslog/OTel export, or built-in rotation.</p>
+                        <code>export DISTLLM_AUDIT_LOG=/var/log/distllm/audit.jsonl</code>
                     </div>
                     <div class="security-card">
                         <h3>🏰 Air-Gapped Deployment</h3>
-                        <p>Full offline installation support. No telemetry, no external dependencies, no internet required.</p>
-                        <code>distllm install --offline --bundle-path /mnt/distllm-bundle.tar.gz</code>
+                        <p>No outbound calls are required at runtime (telemetry is opt-in and off by default). Pre-stage the container image, model weights, and a pip wheelhouse/mirror; see <code>docs/air-gapped-deployment.md</code>.</p>
+                        <code>docker build -t distllm:0.7.0 . &amp;&amp; docker save -o distllm-image.tar distllm:0.7.0</code>
                     </div>
                 </div>
             </section>
@@ -151,49 +150,41 @@
             <!-- Compliance Roadmap -->
             <section id="compliance" class="enterprise-section">
                 <div class="ent-section-header">
-                    <h2>Compliance Roadmap</h2>
-                    <p>Our path to enterprise compliance certifications.</p>
+                    <h2>Compliance Status</h2>
+                    <p>DistLLM is <strong>not certified</strong> against SOC 2, ISO 27001, HIPAA or GDPR. There is no audit, no BAA, and no certification date. The repository's <code>compliance/</code> directory contains control-mapping evidence scaffolding for your auditor to review; nothing there asserts a certification.</p>
                 </div>
 
                 <div class="compliance-timeline">
-                    <div class="compliance-item completed">
-                        <div class="compliance-status">✅</div>
+                    <div class="compliance-item">
+                        <div class="compliance-status">📄</div>
                         <div class="compliance-content">
-                            <div class="compliance-date">Q1 2026</div>
-                            <h3>SOC 2 Type I</h3>
-                            <p>Security controls design assessment completed. Policies, procedures, and technical controls documented.</p>
+                            <div class="compliance-date">SOC 2</div>
+                            <h3>Evidence scaffolding only</h3>
+                            <p><code>compliance/soc2_control_mapping.md</code> maps DistLLM controls (access control, audit logging, encryption) to SOC 2 criteria. No Type I or Type II report exists.</p>
                         </div>
                     </div>
-                    <div class="compliance-item current">
-                        <div class="compliance-status">🔄</div>
+                    <div class="compliance-item">
+                        <div class="compliance-status">📄</div>
                         <div class="compliance-content">
-                            <div class="compliance-date">Q2 2026 (In Progress)</div>
-                            <h3>SOC 2 Type II</h3>
-                            <p>6-month observation period for security controls. Audit scheduled for August 2026.</p>
+                            <div class="compliance-date">ISO 27001</div>
+                            <h3>Not started</h3>
+                            <p>No ISMS certification or audit is in progress.</p>
                         </div>
                     </div>
-                    <div class="compliance-item upcoming">
-                        <div class="compliance-status">📅</div>
+                    <div class="compliance-item">
+                        <div class="compliance-status">📄</div>
                         <div class="compliance-content">
-                            <div class="compliance-date">Q3 2026</div>
-                            <h3>ISO 27001</h3>
-                            <p>Information Security Management System (ISMS) implementation. Stage 1 audit scheduled.</p>
+                            <div class="compliance-date">HIPAA</div>
+                            <h3>Not a covered entity</h3>
+                            <p>No Business Associate Agreement is offered and DistLLM is not a HIPAA covered entity. Self-hosted deployment keeps data on your infrastructure; your organization remains responsible for its own compliance.</p>
                         </div>
                     </div>
-                    <div class="compliance-item upcoming">
-                        <div class="compliance-status">📅</div>
+                    <div class="compliance-item">
+                        <div class="compliance-status">📄</div>
                         <div class="compliance-content">
-                            <div class="compliance-date">Q4 2026</div>
-                            <h3>HIPAA BAA</h3>
-                            <p>Business Associate Agreement readiness. PHI handling procedures and technical safeguards.</p>
-                        </div>
-                    </div>
-                    <div class="compliance-item upcoming">
-                        <div class="compliance-status">📅</div>
-                        <div class="compliance-content">
-                            <div class="compliance-date">Q1 2027</div>
-                            <h3>GDPR Compliance</h3>
-                            <p>Data processing agreements, DPO appointment, and EU data residency support.</p>
+                            <div class="compliance-date">GDPR</div>
+                            <h3>Deployment property, not a certification</h3>
+                            <p>Self-hosted deployment keeps prompts, weights and logs on your infrastructure; telemetry is opt-in. See <code>docs/GDPR.md</code> for the controls mapping. This is not legal advice.</p>
                         </div>
                     </div>
                 </div>
@@ -203,7 +194,7 @@
             <section id="architectures" class="enterprise-section">
                 <div class="ent-section-header">
                     <h2>Reference Architectures</h2>
-                    <p>Production-ready deployment patterns for common enterprise scenarios.</p>
+                    <p>Deployment patterns to adapt to your infrastructure.</p>
                 </div>
 
                 <div class="arch-grid">
@@ -228,9 +219,9 @@
                         </div>
                         <ul class="arch-specs">
                             <li>4-8 GPUs (A100/H100)</li>
-                            <li>Automatic failover</li>
-                            <li>Health probes and failover built in</li>
-                            <li>Latency you measure on your own hardware</li>
+                            <li>Health probes built in (unhealthy nodes removed from routing)</li>
+                            <li>Survivor nodes are relabeled on failure, but layer weights must be re-pulled — no transparent failover</li>
+                            <li>Two coordinators need external load balancing / failover; coordinator HA election is not exposed by the API server</li>
                         </ul>
                     </div>
 
@@ -256,15 +247,15 @@
                         </div>
                         <ul class="arch-specs">
                             <li>6-12 GPUs total</li>
-                            <li>Data residency compliance</li>
-                            <li>Automatic geo-routing</li>
-                            <li>Cross-region replication</li>
+                            <li>Separate clusters per region — no built-in cross-region routing or replication</li>
+                            <li>WAN mode (<code>DISTLLM_WIDE_AREA__ENABLED</code>) adds peer forwarding for high-latency links</li>
+                            <li>Federation/gossip modules exist in-tree but are not wired into the default server path</li>
                         </ul>
                     </div>
 
                     <div class="arch-card">
                         <div class="arch-card-header">
-                            <h3>🏥 Healthcare / HIPAA</h3>
+                            <h3>🏥 Healthcare / Regulated</h3>
                             <span class="arch-badge">Compliance</span>
                         </div>
                         <div class="arch-diagram">
@@ -283,9 +274,9 @@
                         </div>
                         <ul class="arch-specs">
                             <li>Air-gapped option</li>
-                            <li>PHI data isolation</li>
-                            <li>Audit logging</li>
-                            <li>BAA ready</li>
+                            <li>Data stays on your infrastructure</li>
+                            <li>Per-request audit logging (<code>DISTLLM_AUDIT_LOG</code>)</li>
+                            <li>Not HIPAA certified, no BAA offered — your organization owns its compliance</li>
                         </ul>
                     </div>
                 </div>
@@ -315,10 +306,9 @@
                         will link to your own write-up so a reader can verify it.
                     </p>
                     <p style="margin-top:24px">
-                        <a class="btn btn-primary" href="https://github.com/dev25bansal-ops/distributed-llm/discussions/categories/showcase" target="_blank" rel="noopener noreferrer">Share your deployment</a>
+                        <a class="btn btn-primary" href="https://github.com/dev25bansal-ops/distributed-llm/issues/new" target="_blank" rel="noopener noreferrer">Share your deployment</a>
                     </p>
                 </div>
-            </section>
             </section>
 
             <!-- Contact Sales -->
@@ -353,8 +343,8 @@
                         <div class="ent-contact-item">
                             <span class="ent-contact-icon">💬</span>
                             <div>
-                                <strong>Discussions</strong>
-                                <a href="https://github.com/dev25bansal-ops/distributed-llm/discussions" target="_blank" rel="noopener noreferrer">Ask a question</a>
+                                <strong>Questions</strong>
+                                <a href="https://github.com/dev25bansal-ops/distributed-llm/issues/new" target="_blank" rel="noopener noreferrer">Open an issue</a>
                             </div>
                         </div>
                     </div>

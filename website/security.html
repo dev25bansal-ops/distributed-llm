@@ -86,7 +86,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -94,87 +94,84 @@
         <div class="wrap page">
             <div class="tag">Security</div>
             <h1>Security Whitepaper</h1>
-            <p class="subtitle">How DistLLM protects your data, infrastructure, and inference workloads at every layer.</p>
+            <p class="subtitle">What DistLLM actually implements to protect your data, infrastructure, and inference workloads.</p>
 
             <div class="grid-2">
                 <div class="sec-card">
                     <div class="sec-card-icon">&#128274;</div>
                     <h2>Authentication</h2>
-                    <p>Multiple authentication methods for different trust levels.</p>
+                    <p>Authentication is always required; <code>--no-auth</code> is a no-op.</p>
                     <ul>
-                        <li><strong>API Keys</strong> — Scoped keys with configurable permissions and expiration</li>
-                        <li><strong>mTLS</strong> — Mutual TLS for worker-to-coordinator and coordinator-to-client</li>
-                        <li><strong>Cluster Keys</strong> — Shared secrets for cluster node authentication</li>
-                        <li><strong>JWT Tokens</strong> — Short-lived tokens for session-based access</li>
+                        <li><strong>API Keys</strong> — Bearer keys with roles (<code>admin</code>, <code>user-admin</code>, <code>model-admin</code>, <code>inference-only</code>, <code>read-only</code>, <code>auditor</code>) and optional expiry. Set <code>API_KEY</code>, or <code>API_KEYS</code>/<code>API_KEYS_FILE</code>; if none is set, a key is generated to <code>.distllm/api_key</code> (mode 0600).</li>
+                        <li><strong>gRPC TLS</strong> — The coordinator's worker-facing gRPC listener speaks TLS when <code>tls.enabled</code> with <code>cert_file</code> and <code>key_file</code>. This is server-side TLS only: client certificates are not verified, so it is not mTLS.</li>
+                        <li><strong>Cluster Keys</strong> — A shared secret (<code>DISTLLM_CLUSTER_KEY</code>) authenticates worker registration and weight-transfer RPCs; workers arm TLS with <code>--tls-cert</code>, <code>--tls-key</code>, <code>--tls-ca</code> (or run <code>--insecure</code>).</li>
+                        <li><strong>JWT Tokens</strong> — Short-lived JWT session tokens via the SSO auth module.</li>
                     </ul>
                 </div>
                 <div class="sec-card">
                     <div class="sec-card-icon">&#128272;</div>
                     <h2>Encryption</h2>
-                    <p>End-to-end encryption for all data in transit and at rest.</p>
+                    <p>Encryption is configuration-dependent: gRPC TLS when enabled, plain HTTP otherwise.</p>
                     <ul>
-                        <li><strong>TLS 1.3</strong> — All API and inter-node communication encrypted</li>
-                        <li><strong>E2E Encryption</strong> — Request/response payloads encrypted client-to-worker</li>
-                        <li><strong>KV Cache Encryption</strong> — In-memory cache encrypted with per-session keys</li>
-                        <li><strong>At-Rest</strong> — Model weights and configs encrypted on disk (optional)</li>
+                        <li><strong>TLS (gRPC)</strong> — Coordinator↔worker gRPC links are encrypted only when <code>tls.enabled</code> is set with real certificate files. The REST API itself serves plain HTTP unless you front it with a TLS reverse proxy (HSTS and security headers are emitted when <code>DISTLLM_TLS_ENABLED</code> or <code>DISTLLM_TRUST_PROXY_TLS</code> is set).</li>
+                        <li><strong>E2E transport (experimental)</strong> — An opt-in X25519 + XSalsa20-Poly1305 framing module (<code>DISTLLM_E2E_TRANSPORT=1</code>) for callers that establish keys; it is off by default and not wired into the server.</li>
+                        <li><strong>KV cache</strong> — No KV-cache encryption and no KV-cache quantization wired in the serving path; caches live in GPU memory in fp16.</li>
+                        <li><strong>At rest</strong> — DistLLM does not encrypt model weights or configs on disk; use OS/volume encryption for that.</li>
                     </ul>
                 </div>
                 <div class="sec-card">
                     <div class="sec-card-icon">&#128101;</div>
                     <h2>Access Control</h2>
-                    <p>Role-based access control with fine-grained permissions.</p>
+                    <p>Role-based API-key access control and request rate limiting.</p>
                     <ul>
-                        <li><strong>RBAC</strong> — Admin, Operator, Developer, and Viewer roles</li>
-                        <li><strong>Model ACLs</strong> — Per-model access restrictions</li>
-                        <li><strong>Rate Limiting</strong> — Token bucket per-user, per-model rate limits</li>
-                        <li><strong>IP Allowlists</strong> — Restrict access by IP range or CIDR block</li>
+                        <li><strong>RBAC</strong> — Six API-key roles: <code>admin</code>, <code>user-admin</code>, <code>model-admin</code>, <code>inference-only</code>, <code>read-only</code>, <code>auditor</code>. Admin routes such as <code>/v1/api-keys</code> and <code>/api/models/load</code> check the caller's role.</li>
+                        <li><strong>Rate Limiting</strong> — Token-bucket limiter keyed by client IP and/or API key (<code>DISTLLM_RATE_LIMIT_KEY_BY</code>); default 1000 requests per 60 s (<code>DISTLLM_RATE_LIMIT_REQUESTS</code>) plus a 30-per-60 s limiter for failed auth attempts.</li>
+                        <li><strong>Not included</strong> — There are no per-model ACLs and no IP allowlist/CIDR filter (put a reverse proxy or firewall in front for that).</li>
                     </ul>
                 </div>
                 <div class="sec-card">
                     <div class="sec-card-icon">&#128221;</div>
                     <h2>Audit Logging</h2>
-                    <p>Comprehensive audit trail for all operations.</p>
+                    <p>Per-request structured logging via the built-in <code>audit-log</code> plugin.</p>
                     <ul>
-                        <li><strong>Request Logging</strong> — Every API call logged with user, model, timestamp</li>
-                        <li><strong>Admin Actions</strong> — Configuration changes, key rotations, node events</li>
-                        <li><strong>Export Formats</strong> — JSON, syslog, OpenTelemetry export</li>
-                        <li><strong>Retention</strong> — Configurable retention with automatic rotation</li>
+                        <li><strong>Request Logging</strong> — One JSON line per request: request_id, timestamp, method, path, status, tenant, model, duration_ms, client_ip, user_agent.</li>
+                        <li><strong>Output</strong> — Set <code>DISTLLM_AUDIT_LOG=/path/audit.jsonl</code> to append to a file; otherwise entries go to stderr via loguru.</li>
+                        <li><strong>Not included</strong> — Admin-action audit events, built-in syslog/OpenTelemetry export, and log retention/rotation (use logrotate or an external pipeline).</li>
                     </ul>
                 </div>
             </div>
 
             <h2>Compliance</h2>
-            <p>DistLLM is designed to help organizations meet regulatory requirements for AI workloads.</p>
+            <p>DistLLM is <strong>not certified</strong> against SOC 2, ISO 27001, HIPAA or GDPR. The repository's <code>compliance/</code> directory contains control-mapping evidence scaffolding only; nothing there asserts a certification.</p>
             <div class="grid-2">
                 <div class="sec-card">
-                    <span class="badge badge-green">SOC 2 Ready</span>
-                    <h3>SOC 2 Type II</h3>
-                    <p>DistLLM's architecture supports SOC 2 compliance requirements including access controls, audit logging, encryption, and incident response. Self-hosted deployment keeps data within your perimeter.</p>
+                    <span class="badge badge-amber">Not certified</span>
+                    <h3>SOC 2 / ISO 27001</h3>
+                    <p>No third-party audit or attestation exists. <code>compliance/</code> maps DistLLM controls (access control, audit logging, encryption) to SOC 2 criteria as evidence scaffolding for your own auditor to review and sample.</p>
                 </div>
                 <div class="sec-card">
-                    <span class="badge badge-green">GDPR Compliant</span>
-                    <h3>GDPR</h3>
-                    <p>Data stays on your infrastructure by default. No telemetry, no phone-home, no third-party data sharing. Full data residency control for EU requirements.</p>
+                    <span class="badge badge-green">Self-hosted</span>
+                    <h3>GDPR &amp; data residency</h3>
+                    <p>Self-hosted deployment keeps prompts, model weights and logs on your infrastructure; telemetry is opt-in and off by default. This is a deployment property, not a certification or legal advice — see <code>docs/GDPR.md</code>.</p>
                 </div>
             </div>
 
             <h2>Vulnerability Reporting</h2>
-            <p>We take security seriously. If you discover a vulnerability in DistLLM, please report it responsibly.</p>
+            <p>If you discover a vulnerability in DistLLM, please report it responsibly (not in a public issue).</p>
             <div class="vuln-box">
                 <h3>How to Report</h3>
                 <ul>
-                    <li>Email: <a href="mailto:security@distllm.dev">security@distllm.dev</a></li>
-                    <li>PGP key available at <a href="https://dev25bansal-ops.github.io/distributed-llm/pgp-key.txt">distllm.dev/pgp-key.txt</a></li>
-                    <li>GitHub Security Advisories for private disclosure</li>
+                    <li>GitHub Security Advisories (preferred, private disclosure): <a href="https://github.com/dev25bansal-ops/distributed-llm/security/advisories/new" target="_blank" rel="noopener noreferrer">open a draft advisory</a></li>
+                    <li>Email: <a href="mailto:security@distllm.ai">security@distllm.ai</a> (per SECURITY.md; the domain is not yet configured, so GitHub advisories are the reliable channel)</li>
                 </ul>
-                <h3>Response Timeline</h3>
+                <h3>Response Timeline (per SECURITY.md)</h3>
                 <ul>
-                    <li><strong>Acknowledgment:</strong> Within 24 hours</li>
-                    <li><strong>Initial assessment:</strong> Within 72 hours</li>
-                    <li><strong>Fix timeline:</strong> Critical: 7 days, High: 14 days, Medium: 30 days</li>
-                    <li><strong>CVE assignment:</strong> Coordinated with reporters</li>
+                    <li><strong>Acknowledgment:</strong> Within 48 hours</li>
+                    <li><strong>Triage:</strong> Within 5 business days</li>
+                    <li><strong>Fix timeline:</strong> Critical: 7 days, High: 14 days, Medium: 30 days, Low: 60 days</li>
+                    <li><strong>Disclosure:</strong> Coordinated with the reporter; credit in the security advisory on request</li>
                 </ul>
-                <p style="margin-top:12px"><span class="badge badge-amber">Bug Bounty</span> We offer bounties for qualifying vulnerabilities. See our <a href="https://github.com/dev25bansal-ops/distributed-llm/security/policy" target="_blank" rel="noopener noreferrer">security policy</a> for scope and rewards.</p>
+                <p style="margin-top:12px"><span class="badge badge-amber">Bug Bounty</span> We do not currently offer a formal bug bounty program. Valid reports are credited in the advisory and release notes, and we send DistLLM swag. See the <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/master/SECURITY.md" target="_blank" rel="noopener noreferrer">security policy</a> for scope.</p>
             </div>
         </div>
     </main>

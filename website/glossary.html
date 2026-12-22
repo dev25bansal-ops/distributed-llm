@@ -78,7 +78,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -101,13 +101,13 @@
             <div class="term" id="tensor-parallelism">
                 <div class="term-category">Parallelism</div>
                 <h2>Tensor Parallelism</h2>
-                <p>A model distribution strategy where individual layers are split across multiple devices. Each device computes a portion of each layer's matrix multiplication. Requires high-bandwidth interconnect (NVLink) for efficiency. DistLLM supports tensor parallelism within pipeline stages.</p>
+                <p>A model distribution strategy where individual layers are split across multiple devices. Each device computes a portion of each layer's matrix multiplication. Requires high-bandwidth interconnect (NVLink) for efficiency. DistLLM ships tensor-parallel planner code (<code>dist/parallel.py</code>) and config, but pipeline parallelism is the serving path; tensor parallelism is not wired into the coordinator.</p>
             </div>
 
             <div class="term" id="kv-cache">
                 <div class="term-category">Memory</div>
                 <h2>KV Cache</h2>
-                <p>Key-Value cache stores previously computed attention keys and values during autoregressive generation. Avoids recomputing attention for all previous tokens at each step. Memory-intensive for long sequences — DistLLM supports KV cache quantization to reduce VRAM usage.</p>
+                <p>Key-Value cache stores previously computed attention keys and values during autoregressive generation. Avoids recomputing attention for all previous tokens at each step. Memory-intensive for long sequences. DistLLM's <code>KVCache</code> class has int4/int8 quantization code, but it is not enabled in the default serving path; the quantization config fields are stored but not applied.</p>
             </div>
 
             <div class="term" id="pagedattention">
@@ -119,7 +119,7 @@
             <div class="term" id="speculative-decoding">
                 <div class="term-category">Performance</div>
                 <h2>Speculative Decoding</h2>
-                <p>A technique to accelerate autoregressive generation by using a smaller "draft" model to predict multiple tokens, then verifying them in parallel with the large model. Achieves 2-3x speedup with identical output quality. DistLLM supports EAGLE-2, n-gram, and multi-draft strategies.</p>
+                <p>A technique to accelerate autoregressive generation by using a smaller "draft" model to predict multiple tokens, then verifying them in parallel with the large model. Can speed up generation when the draft predicts well. DistLLM includes draft-model, self-speculative (Medusa/EAGLE-style), n-gram, multi-draft and tree-draft strategies in <code>core/speculative_decoder.py</code>.</p>
             </div>
 
             <div class="term" id="continuous-batching">
@@ -131,7 +131,7 @@
             <div class="term" id="quantization">
                 <div class="term-category">Optimization</div>
                 <h2>Quantization (FP16 / INT8 / INT4)</h2>
-                <p>Reducing model weight precision to decrease memory usage and increase throughput. FP16 (16-bit float) is standard. INT8 halves memory with minimal quality loss. INT4 quarters memory with acceptable loss for most tasks. DistLLM supports GGUF, GPTQ, AWQ, and bitsandbytes quantization.</p>
+                <p>Reducing model weight precision to decrease memory usage and increase throughput. FP16 (16-bit float) is standard. INT8 halves memory with minimal quality loss. INT4 quarters memory with acceptable loss for most tasks. DistLLM works with bitsandbytes INT4/INT8 and GGUF (via llama.cpp); GPTQ/FP8 currently fall back to no quantization with a warning, and AWQ is not implemented.</p>
             </div>
 
             <div class="term" id="gguf">
@@ -197,19 +197,19 @@
             <div class="term" id="otel">
                 <div class="term-category">Observability</div>
                 <h2>OpenTelemetry</h2>
-                <p>A vendor-neutral observability framework for traces, metrics, and logs. DistLLM supports OpenTelemetry for distributed tracing across coordinator and worker nodes, enabling end-to-end request visualization in tools like Jaeger and SigNoz.</p>
+                <p>A vendor-neutral observability framework for traces, metrics, and logs. DistLLM can initialise OpenTelemetry tracing (gRPC instrumentation, W3C TraceContext propagation) when the <code>observability</code> extra is installed. The server calls tracing setup with sampling only; an OTLP export endpoint is not passed unless configured in code via <code>setup_tracing(endpoint=...)</code>.</p>
             </div>
 
             <div class="term" id="webgpu">
                 <div class="term-category">Compute</div>
                 <h2>WebGPU</h2>
-                <p>A web standard for GPU compute in browsers. Enables running machine learning inference directly in the browser using GPU shaders. DistLLM's experimental WebGPU backend allows browser-based clients to contribute GPU cycles to a cluster.</p>
+                <p>A web standard for GPU compute in browsers. Enables running machine learning inference directly in the browser using GPU shaders. DistLLM has a <code>webgpu_backend.py</code> placeholder (zero logits; WebRTC dispatch not implemented), so browser-based GPU contribution is not available.</p>
             </div>
 
             <div class="term" id="federated-learning">
                 <div class="term-category">Training</div>
                 <h2>Federated Learning</h2>
-                <p>A distributed machine learning approach where models are trained across multiple nodes without centralizing data. Each node trains locally and shares only gradient updates. DistLLM supports federated fine-tuning with differential privacy and secure aggregation protocols.</p>
+                <p>A distributed machine learning approach where models are trained across multiple nodes without centralizing data. Each node trains locally and shares only gradient updates. DistLLM includes a <code>FederatedFineTuner</code> and <code>distllm model federate train</code>; a demo in <code>examples/federated_training_demo.py</code> shows FedAvg with optional differential-privacy noise and RDP accounting. Secure aggregation is not wired into the CLI path.</p>
             </div>
         </div>
     </main>

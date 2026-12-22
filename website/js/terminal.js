@@ -5,22 +5,22 @@ import { escapeHtml } from './utils.js';
 
 const LINES = [
     { text: '# Install DistLLM', cls: 't-comment', prompt: false },
-    { text: 'pip install distributed-llm', cls: 't-cmd', prompt: true },
+    { text: 'pip install "distributed-llm[cli,self-hosted]"', cls: 't-cmd', prompt: true },
     { text: '', cls: '', prompt: false },
     { text: '# Start coordinator on your main machine', cls: 't-comment', prompt: false },
-    { text: 'distllm cluster start --model meta-llama/Llama-3.2-7B', cls: 't-cmd', prompt: true },
+    { text: 'export API_KEY="choose-a-secret-value" && distllm cluster start --model meta-llama/Llama-3.1-8B', cls: 't-cmd', prompt: true },
     { text: '✓ Coordinator started on 0.0.0.0:50050', cls: 't-output', prompt: false },
-    { text: '✓ Model loaded: Llama-3.2-7B (14GB, FP16)', cls: 't-output', prompt: false },
+    { text: '✓ Model loaded: Llama-3.1-8B (16GB, FP16)', cls: 't-output', prompt: false },
     { text: '✓ API server on http://localhost:8000', cls: 't-output', prompt: false },
     { text: '', cls: '', prompt: false },
     { text: '# Join from other devices', cls: 't-comment', prompt: false },
     { text: 'distllm cluster join', cls: 't-cmd', prompt: true },
     { text: '✓ Connected to coordinator at 192.168.1.100', cls: 't-output', prompt: false },
-    { text: '✓ Assigned layers 12-17 (RTX 4060, 8GB VRAM)', cls: 't-output', prompt: false },
+    { text: '✓ Layers 12-17 registered (RTX 4060, 8GB VRAM)', cls: 't-output', prompt: false },
     { text: '', cls: '', prompt: false },
     { text: '# Query the OpenAI-compatible API', cls: 't-comment', prompt: false },
     { text: 'curl http://localhost:8000/v1/chat/completions \\', cls: 't-cmd', prompt: true },
-    { text: '  -d \'{"model":"llama-3.2-7b","messages":[...]}\'', cls: 't-str', prompt: false },
+    { text: '  -d \'{"model":"meta-llama/Llama-3.1-8B","messages":[...]}\'', cls: 't-str', prompt: false },
     { text: '{"choices":[{"message":{"content":"Hi! How can I help?"}}]}', cls: 't-output', prompt: false },
 ];
 

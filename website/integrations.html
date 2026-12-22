@@ -52,7 +52,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="integrations.html" class="active">Integrations</a><a href="api.html">API</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -65,61 +65,61 @@
             <!-- One-Click Deploy -->
             <section class="integrations-section">
                 <div class="integrations-section-header">
-                    <h2>One-Click Deploy</h2>
-                    <p>Deploy DistLLM to your favorite platform in seconds.</p>
+                    <h2>Deploy DistLLM</h2>
+                    <p>Ways to run DistLLM from this repository.</p>
                 </div>
 
                 <div class="deploy-buttons-grid">
-                    <a href="https://railway.app/new/template/distllm" target="_blank" rel="noopener noreferrer" class="deploy-button railway">
-                        <div class="deploy-button-logo">🚂</div>
+                    <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/master/docker-compose.yml" target="_blank" rel="noopener noreferrer" class="deploy-button railway">
+                        <div class="deploy-button-logo">🐳</div>
                         <div class="deploy-button-info">
-                            <div class="deploy-button-name">Railway</div>
-                            <div class="deploy-button-desc">$5/mo · Auto-scaling · Private networking</div>
+                            <div class="deploy-button-name">Docker Compose</div>
+                            <div class="deploy-button-desc">Coordinator + 2 workers · layer split included</div>
                         </div>
                         <div class="deploy-button-arrow">→</div>
                     </a>
 
-                    <a href="https://render.com/deploy?repo=https://github.com/dev25bansal-ops/deploy-render" target="_blank" rel="noopener noreferrer" class="deploy-button render">
-                        <div class="deploy-button-logo">🎨</div>
+                    <a href="https://github.com/dev25bansal-ops/distributed-llm/pkgs/container/distributed-llm" target="_blank" rel="noopener noreferrer" class="deploy-button render">
+                        <div class="deploy-button-logo">📦</div>
                         <div class="deploy-button-info">
-                            <div class="deploy-button-name">Render</div>
-                            <div class="deploy-button-desc">$7/mo · Managed SSL · Auto-deploy from Git</div>
+                            <div class="deploy-button-name">Container image (GHCR)</div>
+                            <div class="deploy-button-desc">ghcr.io/dev25bansal-ops/distributed-llm · CUDA images</div>
                         </div>
                         <div class="deploy-button-arrow">→</div>
                     </a>
 
-                    <a href="https://fly.io/launch/distllm" target="_blank" rel="noopener noreferrer" class="deploy-button flyio">
-                        <div class="deploy-button-logo">🪁</div>
-                        <div class="deploy-button-info">
-                            <div class="deploy-button-name">Fly.io</div>
-                            <div class="deploy-button-desc">$5/mo · Global edge · GPU instances</div>
-                        </div>
-                        <div class="deploy-button-arrow">→</div>
-                    </a>
-
-                    <a href="https://huggingface.co/new-space?template=distllm/distllm" target="_blank" rel="noopener noreferrer" class="deploy-button huggingface">
-                        <div class="deploy-button-logo">🤗</div>
-                        <div class="deploy-button-info">
-                            <div class="deploy-button-name">HuggingFace Spaces</div>
-                            <div class="deploy-button-desc">Free tier · GPU upgrade · Community showcase</div>
-                        </div>
-                        <div class="deploy-button-arrow">→</div>
-                    </a>
-
-                    <a href="https://colab.research.google.com/github/distributed-llm/deploy-colab/blob/main/distllm_colab.ipynb" target="_blank" rel="noopener noreferrer" class="deploy-button colab">
+                    <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/examples/notebooks" target="_blank" rel="noopener noreferrer" class="deploy-button flyio">
                         <div class="deploy-button-logo">📓</div>
                         <div class="deploy-button-info">
-                            <div class="deploy-button-name">Google Colab</div>
-                            <div class="deploy-button-desc">Free GPU · No setup · Interactive notebook</div>
+                            <div class="deploy-button-name">Colab / Kaggle notebooks</div>
+                            <div class="deploy-button-desc">Worker notebooks that join your laptop's cluster</div>
                         </div>
                         <div class="deploy-button-arrow">→</div>
                     </a>
 
-                    <a href="https://github.com/codespaces/new?repo=distributed-llm/distributed-llm" target="_blank" rel="noopener noreferrer" class="deploy-button codespaces">
+                    <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/integrations/kubernetes" target="_blank" rel="noopener noreferrer" class="deploy-button huggingface">
+                        <div class="deploy-button-logo">☸️</div>
+                        <div class="deploy-button-info">
+                            <div class="deploy-button-name">Kubernetes</div>
+                            <div class="deploy-button-desc">Helm chart + operator sources in integrations/kubernetes</div>
+                        </div>
+                        <div class="deploy-button-arrow">→</div>
+                    </a>
+
+                    <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/integrations/terraform" target="_blank" rel="noopener noreferrer" class="deploy-button colab">
+                        <div class="deploy-button-logo">🏗️</div>
+                        <div class="deploy-button-info">
+                            <div class="deploy-button-name">Terraform provider</div>
+                            <div class="deploy-button-desc">Build from integrations/terraform/provider</div>
+                        </div>
+                        <div class="deploy-button-arrow">→</div>
+                    </a>
+
+                    <a href="https://codespaces.new/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer" class="deploy-button codespaces">
                         <div class="deploy-button-logo">💻</div>
                         <div class="deploy-button-info">
                             <div class="deploy-button-name">GitHub Codespaces</div>
-                            <div class="deploy-button-desc">60hrs/mo free · Full IDE · Pre-configured</div>
+                            <div class="deploy-button-desc">Dev container from the repo's .devcontainer config</div>
                         </div>
                         <div class="deploy-button-arrow">→</div>
                     </a>
@@ -129,8 +129,8 @@
             <!-- Community Integrations -->
             <section class="integrations-section">
                 <div class="integrations-section-header">
-                    <h2>Community Integrations</h2>
-                    <p>Plugins and integrations built by the community.</p>
+                    <h2>Integrations</h2>
+                    <p>Packages and assets maintained in the DistLLM repository (under <code>integrations/</code>, <code>deploy/</code>).</p>
                 </div>
 
                 <div class="integrations-filters">
@@ -148,18 +148,17 @@
                             <div class="integration-logo">🦜</div>
                             <div class="integration-meta">
                                 <h3>LangChain</h3>
-                                <span class="integration-author">by LangChain</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge official">Official</span>
+                            <span class="integration-badge official">In repo</span>
                         </div>
-                        <p class="integration-desc">Use DistLLM as a LangChain LLM provider. Drop-in replacement for OpenAI.</p>
+                        <p class="integration-desc">Use DistLLM as a LangChain ChatModel, LLM, Embeddings and Tool provider. Source in <code>integrations/langchain</code> (not yet on PyPI).</p>
                         <div class="integration-stats">
-                            <span>⭐ 2.1k</span>
-                            <span>📦 45k/mo</span>
+                            <span>📁 integrations/langchain</span>
                         </div>
                         <div class="integration-install">
-                            <code>pip install langchain-distllm</code>
-                            <button class="copy-btn" data-copy="pip install langchain-distllm">Copy</button>
+                            <code>pip install -e integrations/langchain</code>
+                            <button class="copy-btn" data-copy="pip install -e integrations/langchain">Copy</button>
                         </div>
                     </div>
 
@@ -168,18 +167,17 @@
                             <div class="integration-logo">🦙</div>
                             <div class="integration-meta">
                                 <h3>LlamaIndex</h3>
-                                <span class="integration-author">by LlamaIndex</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge official">Official</span>
+                            <span class="integration-badge official">In repo</span>
                         </div>
-                        <p class="integration-desc">RAG pipelines with DistLLM backend. Supports streaming and embeddings.</p>
+                        <p class="integration-desc">LlamaIndex LLM/embedding integration for DistLLM. Source in <code>integrations/llamaindex</code> (not yet on PyPI).</p>
                         <div class="integration-stats">
-                            <span>⭐ 1.8k</span>
-                            <span>📦 32k/mo</span>
+                            <span>📁 integrations/llamaindex</span>
                         </div>
                         <div class="integration-install">
-                            <code>pip install llama-index-llms-distllm</code>
-                            <button class="copy-btn" data-copy="pip install llama-index-llms-distllm">Copy</button>
+                            <code>pip install -e integrations/llamaindex</code>
+                            <button class="copy-btn" data-copy="pip install -e integrations/llamaindex">Copy</button>
                         </div>
                     </div>
 
@@ -188,18 +186,17 @@
                             <div class="integration-logo">🤖</div>
                             <div class="integration-meta">
                                 <h3>CrewAI</h3>
-                                <span class="integration-author">by CrewAI</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge">Community</span>
+                            <span class="integration-badge">In repo</span>
                         </div>
-                        <p class="integration-desc">Multi-agent orchestration with DistLLM as the underlying LLM provider.</p>
+                        <p class="integration-desc">CrewAI LLM provider for DistLLM. Source in <code>integrations/crewai</code> (not a CrewAI extra).</p>
                         <div class="integration-stats">
-                            <span>⭐ 890</span>
-                            <span>📦 12k/mo</span>
+                            <span>📁 integrations/crewai</span>
                         </div>
                         <div class="integration-install">
-                            <code>pip install crewai[distllm]</code>
-                            <button class="copy-btn" data-copy="pip install crewai[distllm]">Copy</button>
+                            <code>pip install -e integrations/crewai</code>
+                            <button class="copy-btn" data-copy="pip install -e integrations/crewai">Copy</button>
                         </div>
                     </div>
 
@@ -209,18 +206,17 @@
                             <div class="integration-logo">📊</div>
                             <div class="integration-meta">
                                 <h3>Grafana</h3>
-                                <span class="integration-author">by DistLLM</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge official">Official</span>
+                            <span class="integration-badge official">In repo</span>
                         </div>
-                        <p class="integration-desc">Pre-built dashboards for DistLLM metrics. GPU utilization, latency, throughput.</p>
+                        <p class="integration-desc">Pre-built dashboard JSON and provisioning (<code>deploy/monitoring/grafana</code>). <code>distllm system observe</code> generates Grafana provisioning automatically.</p>
                         <div class="integration-stats">
-                            <span>⭐ 1.2k</span>
-                            <span>📦 8k/mo</span>
+                            <span>📁 deploy/monitoring</span>
                         </div>
                         <div class="integration-install">
-                            <code>distllm monitoring install grafana</code>
-                            <button class="copy-btn" data-copy="distllm monitoring install grafana">Copy</button>
+                            <code>distllm system observe</code>
+                            <button class="copy-btn" data-copy="distllm system observe">Copy</button>
                         </div>
                     </div>
 
@@ -229,18 +225,17 @@
                             <div class="integration-logo">🔭</div>
                             <div class="integration-meta">
                                 <h3>OpenTelemetry</h3>
-                                <span class="integration-author">by DistLLM</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge official">Official</span>
+                            <span class="integration-badge official">In repo</span>
                         </div>
-                        <p class="integration-desc">Distributed tracing and metrics export to any OTLP-compatible backend.</p>
+                        <p class="integration-desc">Tracing setup (W3C TraceContext, gRPC instrumentation) and Prometheus metrics. Requires the <code>observability</code> extra; passes an OTLP endpoint only when configured via <code>setup_tracing(endpoint=...)</code>.</p>
                         <div class="integration-stats">
-                            <span>⭐ 650</span>
-                            <span>📦 5k/mo</span>
+                            <span>📦 distributed-llm[observability]</span>
                         </div>
                         <div class="integration-install">
-                            <code>pip install distllm-otel</code>
-                            <button class="copy-btn" data-copy="pip install distllm-otel">Copy</button>
+                            <code>pip install "distributed-llm[observability,monitoring]"</code>
+                            <button class="copy-btn" data-copy="pip install &quot;distributed-llm[observability,monitoring]&quot;">Copy</button>
                         </div>
                     </div>
 
@@ -250,18 +245,17 @@
                             <div class="integration-logo">☁️</div>
                             <div class="integration-meta">
                                 <h3>Terraform</h3>
-                                <span class="integration-author">by HashiCorp</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge">Community</span>
+                            <span class="integration-badge">In repo</span>
                         </div>
-                        <p class="integration-desc">Terraform provider for DistLLM cluster management. Infrastructure as code.</p>
+                        <p class="integration-desc">Terraform provider for DistLLM cluster management. Build and install from source in <code>integrations/terraform/provider</code>.</p>
                         <div class="integration-stats">
-                            <span>⭐ 420</span>
-                            <span>📦 3k/mo</span>
+                            <span>📁 integrations/terraform</span>
                         </div>
                         <div class="integration-install">
-                            <code>terraform install hashicorp/distllm</code>
-                            <button class="copy-btn" data-copy="terraform install hashicorp/distllm">Copy</button>
+                            <code>cd integrations/terraform/provider &amp;&amp; make install</code>
+                            <button class="copy-btn" data-copy="cd integrations/terraform/provider && make install">Copy</button>
                         </div>
                     </div>
 
@@ -270,18 +264,17 @@
                             <div class="integration-logo">🐳</div>
                             <div class="integration-meta">
                                 <h3>Docker</h3>
-                                <span class="integration-author">by DistLLM</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge official">Official</span>
+                            <span class="integration-badge official">In repo</span>
                         </div>
-                        <p class="integration-desc">Official Docker images with GPU support. Docker Compose templates included.</p>
+                        <p class="integration-desc">CUDA images published to GitHub Container Registry. One image serves API, coordinator or worker via <code>DISTLLM_ROLE</code>. Compose files ship in the repo.</p>
                         <div class="integration-stats">
-                            <span>⭐ 3.2k</span>
-                            <span>📦 120k/mo</span>
+                            <span>📦 ghcr.io/dev25bansal-ops/distributed-llm</span>
                         </div>
                         <div class="integration-install">
-                            <code>docker pull ghcr.io/distributed-llm/coordinator</code>
-                            <button class="copy-btn" data-copy="docker pull ghcr.io/distributed-llm/coordinator">Copy</button>
+                            <code>docker pull ghcr.io/dev25bansal-ops/distributed-llm:latest</code>
+                            <button class="copy-btn" data-copy="docker pull ghcr.io/dev25bansal-ops/distributed-llm:latest">Copy</button>
                         </div>
                     </div>
 
@@ -291,18 +284,17 @@
                             <div class="integration-logo">⚡</div>
                             <div class="integration-meta">
                                 <h3>vLLM</h3>
-                                <span class="integration-author">by vLLM</span>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge official">Official</span>
+                            <span class="integration-badge official">Optional extra</span>
                         </div>
-                        <p class="integration-desc">Use vLLM as the per-node inference backend. PagedAttention + pipeline parallelism.</p>
+                        <p class="integration-desc">vLLM backend classes ship behind the <code>backends</code> extra. Not wired into the coordinator's default serving path yet.</p>
                         <div class="integration-stats">
-                            <span>⭐ 2.8k</span>
-                            <span>📦 67k/mo</span>
+                            <span>📦 distributed-llm[backends]</span>
                         </div>
                         <div class="integration-install">
-                            <code>pip install distllm[vllm]</code>
-                            <button class="copy-btn" data-copy="pip install distllm[vllm]">Copy</button>
+                            <code>pip install "distributed-llm[backends]"</code>
+                            <button class="copy-btn" data-copy="pip install &quot;distributed-llm[backends]&quot;">Copy</button>
                         </div>
                     </div>
 
@@ -310,19 +302,18 @@
                         <div class="integration-header">
                             <div class="integration-logo">🎯</div>
                             <div class="integration-meta">
-                                <h3>Weights & Biases</h3>
-                                <span class="integration-author">by WandB</span>
+                                <h3>Weights &amp; Biases</h3>
+                                <span class="integration-author">by DistLLM Contributors</span>
                             </div>
-                            <span class="integration-badge">Community</span>
+                            <span class="integration-badge">In repo</span>
                         </div>
-                        <p class="integration-desc">Log inference metrics, model performance, and cost tracking to W&B.</p>
+                        <p class="integration-desc">Log inference metrics and performance to W&amp;B. Source in <code>integrations/wandb</code> (not yet on PyPI; a <code>wandb</code> extra also exists).</p>
                         <div class="integration-stats">
-                            <span>⭐ 340</span>
-                            <span>📦 2k/mo</span>
+                            <span>📁 integrations/wandb</span>
                         </div>
                         <div class="integration-install">
-                            <code>pip install distllm-wandb</code>
-                            <button class="copy-btn" data-copy="pip install distllm-wandb">Copy</button>
+                            <code>pip install -e integrations/wandb</code>
+                            <button class="copy-btn" data-copy="pip install -e integrations/wandb">Copy</button>
                         </div>
                     </div>
                 </div>
@@ -345,7 +336,7 @@
                             <li>At least basic tests</li>
                         </ul>
                     </div>
-                    <a href="https://github.com/dev25bansal-ops/distributed-llm/issues/new?template=integration-submission.md" class="btn btn-primary" target="_blank" rel="noopener noreferrer">
+                    <a href="https://github.com/dev25bansal-ops/distributed-llm/issues/new" class="btn btn-primary" target="_blank" rel="noopener noreferrer">
                         📤 Submit Integration
                     </a>
                 </div>

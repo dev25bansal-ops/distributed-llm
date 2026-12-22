@@ -46,7 +46,7 @@ const MACHINE_OPTIONS = [
 ];
 
 const USECASE_OPTIONS = [
-  { id: 'chat', label: 'Chat', icon: '💬', model: 'meta-llama/Llama-3.2-7B' },
+  { id: 'chat', label: 'Chat', icon: '💬', model: 'meta-llama/Llama-3.1-8B' },
   { id: 'code', label: 'Code', icon: '⌨️', model: 'Qwen/Qwen2.5-Coder-7B' },
   { id: 'research', label: 'Research', icon: '🔬', model: 'mistralai/Mistral-7B-Instruct' },
   { id: 'all', label: 'Everything', icon: '🚀', model: 'meta-llama/Llama-3.1-70B' },
@@ -62,7 +62,7 @@ export function initQuickstartWizard() {
     gpu: null,
     machines: '1',
     useCase: 'chat',
-    model: 'meta-llama/Llama-3.2-7B',
+    model: 'meta-llama/Llama-3.1-8B',
   };
 
   function detectOS() {
@@ -267,7 +267,7 @@ export function initQuickstartWizard() {
     // Install
     if (isWin) {
       lines.push('# Install');
-      lines.push('pip install distributed-llm' + (hasGpu ? '[backends]' : ''));
+      lines.push('pip install "distributed-llm[cli,self-hosted' + (hasGpu ? ',backends' : '') + ']"');
       lines.push('');
       lines.push('# Start coordinator (in one terminal)');
       lines.push('distllm cluster start --model ' + model + ' --qr');
@@ -278,9 +278,10 @@ export function initQuickstartWizard() {
       }
     } else {
       lines.push('# 1. Install');
-      lines.push('pip install distributed-llm' + (hasGpu ? '[backends]' : ''));
+      lines.push('pip install "distributed-llm[cli,self-hosted' + (hasGpu ? ',backends' : '') + ']"');
       lines.push('');
-      lines.push('# 2. Start coordinator');
+      lines.push('# 2. Set an API key (auth is always required), then start coordinator');
+      lines.push('export API_KEY="choose-a-secret-value"');
       lines.push('distllm cluster start --model ' + model + ' --qr');
       lines.push('');
       if (machineCount > 1) {
@@ -295,7 +296,7 @@ export function initQuickstartWizard() {
     if (!hasGpu) {
       lines.push('');
       lines.push('# Note: No GPU detected. Using CPU backend (llama.cpp).');
-      lines.push('# For better performance, add --quantization bitsandbytes_4bit');
+      lines.push('# For quantization, run: distllm cluster deploy ' + model + ' --quantization bitsandbytes_4bit');
     }
 
     return lines.join('\n');

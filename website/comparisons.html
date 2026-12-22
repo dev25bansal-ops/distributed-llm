@@ -52,7 +52,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="comparisons.html" class="active">Comparisons</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -91,7 +91,7 @@
                             </div>
                             <div class="comp-item">
                                 <div class="comp-item-label">Petals</div>
-                                <div class="comp-item-value">BitNet-style model sharding. Optimized for specific models (Llama, Falcon). Limited GPU support.</div>
+                                <div class="comp-item-value">BitNet-style model sharding. Optimized for specific models (Llama, Falcon). Limited GPU support (third-party project; capabilities not verified by us).</div>
                             </div>
                         </div>
                     </div>
@@ -101,11 +101,11 @@
                         <div class="comp-compare">
                             <div class="comp-item">
                                 <div class="comp-item-label">DistLLM</div>
-                                <div class="comp-item-value">Any HuggingFace model. Auto-partitioning. No model-specific code required.</div>
+                                <div class="comp-item-value">HuggingFace transformers models split by layer across nodes. Requires explicit layer ranges when workers join; no model-specific code for standard decoder architectures.</div>
                             </div>
                             <div class="comp-item">
                                 <div class="comp-item-label">Petals</div>
-                                <div class="comp-item-value">Requires model-specific integration. Currently supports ~10 models.</div>
+                                <div class="comp-item-value">Requires model-specific integration (third-party; model count not verified by us).</div>
                             </div>
                         </div>
                     </div>
@@ -115,7 +115,7 @@
                         <div class="comp-compare">
                             <div class="comp-item">
                                 <div class="comp-item-label">DistLLM</div>
-                                <div class="comp-item-value">CLI-first. Docker Compose. OpenAI-compatible API. 5-minute setup.</div>
+                                <div class="comp-item-value">CLI-first. Docker Compose ships in the repo. OpenAI-compatible API.</div>
                             </div>
                             <div class="comp-item">
                                 <div class="comp-item-label">Petals</div>
@@ -148,7 +148,7 @@
                                 <li>You want to run any model without modification</li>
                                 <li>You have your own GPUs (not joining a public swarm)</li>
                                 <li>You need predictable, low-latency performance</li>
-                                <li>You want production-grade security and monitoring</li>
+                                <li>You want a self-hosted stack with API-key RBAC, audit logging, and Prometheus metrics</li>
                             </ul>
                         </div>
                         <div class="comp-verdict-item petals">
@@ -195,9 +195,9 @@
                             </tr>
                             <tr>
                                 <td>Cost (70B model, 1M tokens)</td>
-                                <td class="comp-highlight">~$0.01 (your electricity)</td>
-                                <td>~$0.50-2.00</td>
-                                <td>~$0.30-1.50</td>
+                                <td class="comp-highlight">Electricity only (hardware excluded)</td>
+                                <td>~$0.50-2.00 (list-price estimate)</td>
+                                <td>~$0.30-1.50 (list-price estimate)</td>
                             </tr>
                             <tr>
                                 <td>Data Privacy</td>
@@ -219,19 +219,19 @@
                             </tr>
                             <tr>
                                 <td>GPU Types</td>
-                                <td>Any (NVIDIA, AMD, Apple)</td>
+                                <td>CUDA, ROCm and Metal detected; GPU worker loading verified on CUDA</td>
                                 <td>NVIDIA only</td>
                                 <td>NVIDIA only</td>
                             </tr>
                             <tr>
                                 <td>Cold Start</td>
-                                <td class="comp-highlight">None (always running)</td>
+                                <td class="comp-highlight">Model load time at startup</td>
                                 <td>5-30 seconds</td>
                                 <td>10-60 seconds</td>
                             </tr>
                             <tr>
                                 <td>Custom Models</td>
-                                <td class="comp-highlight">Any HuggingFace model</td>
+                                <td class="comp-highlight">HuggingFace transformers models</td>
                                 <td>Any (with setup)</td>
                                 <td>Any (with setup)</td>
                             </tr>
@@ -247,6 +247,7 @@
 
                 <div class="comp-verdict">
                     <h3>Cost Analysis</h3>
+                    <p style="color:var(--text-secondary);font-size:14px;line-height:1.7;max-width:66ch;margin-bottom:12px">Illustrative estimates only: self-hosted cost is your electricity (hardware excluded); cloud figures are list-price estimates we have not verified.</p>
                     <div class="comp-cost-chart">
                         <div class="cost-scenario">
                             <h4>Scenario: Running Llama 3.1 70B 24/7</h4>
@@ -287,7 +288,7 @@
                         <div class="comp-logo vllm">V</div>
                     </div>
                     <h2>DistLLM + vLLM</h2>
-                    <p class="comp-subtitle">They complement each other — vLLM per-node, DistLLM cross-node</p>
+                    <p class="comp-subtitle">vLLM is a single-node engine; DistLLM splits a model across nodes. The two are not wired together in the default serving path yet.</p>
                 </div>
 
                 <div class="comp-integration">
@@ -341,7 +342,7 @@
                             <div class="comp-benefit">
                                 <span class="benefit-icon">🎯</span>
                                 <div>
-                                    <strong>Together</strong>: Run 70B+ models across 3-4 machines, each using vLLM for optimal per-node performance.
+                                    <strong>Current state</strong>: vLLM/SGLang/llama.cpp packages are optional extras, but the coordinator's default serving path does not select them yet — a vLLM-per-node backend is not wired into <code>cluster start</code>.
                                 </div>
                             </div>
                         </div>
@@ -350,16 +351,17 @@
                     <div class="comp-card">
                         <h3>Setup</h3>
                         <div class="comp-code">
-                            <pre><code># Start vLLM on each node
-distllm cluster start \\
-  --backend vllm \\
-  --model meta-llama/Llama-3.1-70B \\
-  --quantization bitsandbytes_4bit
+                            <pre><code># Start the coordinator on the first machine
+export API_KEY="choose-a-secret-value"
+distllm cluster start --model meta-llama/Llama-3.1-70B
 
-# DistLLM automatically:
-# 1. Partitions model layers across nodes
-# 2. Routes tokens through the pipeline
-# 3. Handles failover and load balancing</code></pre>
+# On each additional machine, join with its layer range
+distllm cluster join --coordinator 192.168.1.100:50050 \
+  --model meta-llama/Llama-3.1-70B \
+  --start-layer 0 --end-layer 39 --total-layers 80
+
+# Layer ranges are explicit at join time; there is no --backend or
+# --quantization flag on `cluster start`.</code></pre>
                         </div>
                     </div>
                 </div>
