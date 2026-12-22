@@ -1270,7 +1270,10 @@ class GossipProtocol:
         state = self.state
         now = time.time()
         state.last_exchange_time = now
-        state._last_exchange_seq = state._change_seq
+        # NOTE: do NOT advance `_last_exchange_seq` here. This advertisement
+        # carries only block hashes, not cache entries — advancing the cache
+        # delta cursor would silently drop every cache entry written since the
+        # previous advertise() from the next `advertise(delta_only=True)`.
 
         return {
             "node_id": state.node_id,
