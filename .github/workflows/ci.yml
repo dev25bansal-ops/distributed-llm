@@ -307,6 +307,13 @@ jobs:
       # generate it at build time; the host checkout needs the same step.
       - uses: ./.github/actions/generate-protobuf
       - name: Run integration tests against cluster
+        env:
+          # tests/dist/integration/* authenticate with TEST_API_KEY (the
+          # compose stack sets API_KEY=integration-test-api-key on the
+          # coordinator). Without this the host-side tests send no
+          # Authorization header -> every protected route 401s, and the
+          # retries trip the rate limiter (429). Mirrors nightly-integration.yml.
+          TEST_API_KEY: integration-test-api-key
         run: |
           # Two install requirements, each learned from a distinct failure:
           #

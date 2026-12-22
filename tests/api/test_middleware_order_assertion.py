@@ -45,7 +45,12 @@ def _built_stack(app) -> list[str]:
         if inner is None:
             break
         obj = inner
-    skip = {"ServerErrorMiddleware", "ExceptionMiddleware", "AsyncExitStackMiddleware"}
+    skip = {
+        "ServerErrorMiddleware",
+        "ExceptionMiddleware",
+        "AsyncExitStackMiddleware",
+        "AppBodyLimitMiddleware",  # FastAPI >= 0.168 auto-added layer
+    }
     return [n for n in names if n not in skip]
 
 

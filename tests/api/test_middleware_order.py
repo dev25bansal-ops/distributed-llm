@@ -92,6 +92,10 @@ from fastapi.testclient import TestClient
 _FRAMEWORK_LAYERS = {
     "ServerErrorMiddleware",
     "ExceptionTelemetryMiddleware",
+    # auto-added by FastAPI >= 0.168 when max_body_size is configured
+    # (default None still inserts the middleware); it is a framework layer,
+    # not part of distllm's MIDDLEWARE_ORDER table.
+    "AppBodyLimitMiddleware",
     "ExceptionMiddleware",
     "AsyncExitStackMiddleware",
     "APIRouter",
