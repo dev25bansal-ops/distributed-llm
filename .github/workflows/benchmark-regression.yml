@@ -57,7 +57,18 @@ jobs:
         # No --flamegraph (it takes a cProfile .stats file, not a directory)
         # and no --git-aware (diff vs HEAD is empty on a committed checkout;
         # this workflow is already path-filtered to src/benchmarks/pyproject).
+        #
+        # First run ever: there is no `benchmark-baseline` artifact yet (it is
+        # uploaded by the "Save as new baseline" step below, which only runs
+        # on a push to the default branch). Fail-closed (regression_check.py
+        # exits 1 on a missing baseline) deadlocked the bootstrap: the push
+        # run could never save a baseline. Skip the gate only when the
+        # baseline file is absent; a present baseline still gates hard.
         run: |
+          if [ ! -f benchmarks/baseline/results.json ]; then
+            echo "::notice::No benchmark baseline yet — seeding from this run; regression gate runs from the next push."
+            exit 0
+          fi
           python benchmarks/regression_check.py \
             --baseline benchmarks/baseline/results.json \
             --current benchmarks/results.json \
