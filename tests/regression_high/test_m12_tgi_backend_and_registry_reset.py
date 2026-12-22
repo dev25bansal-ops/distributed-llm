@@ -43,8 +43,9 @@ def test_tgi_backend_adapter_import_safe():
     # Adapter class exists and is a BackendAdapter.
     assert issubclass(TGIBackendAdapter, BackendAdapter)
 
-    # NEW-4: TGI's runtime dependency is httpx (imported at tgi_backend.py:17),
-    # not the unused text_generation client. is_available() tracks httpx.
+    # NEW-4: TGI's runtime dependency is httpx (imported lazily inside the
+    # HTTP methods), not the unused text_generation client. is_available()
+    # tracks httpx.
     if importlib.util.find_spec("httpx") is not None:
         assert TGIBackendAdapter.is_available() is True
     else:

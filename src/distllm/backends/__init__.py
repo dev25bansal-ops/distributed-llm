@@ -91,9 +91,11 @@ __all__ = [
 # ── Known optional engine SDKs ───────────────────────────────────────────
 # Maps backend registration name → tuple of module paths whose absence is an
 # expected, non-critical dependency gap for that backend.  Multiple modules
-# are listed when the adapter module imports more than one optional dependency
-# at module scope (e.g. triton imports numpy at triton_backend.py:28;
-# ollama/tgi import httpx at ollama_backend.py:8 / tgi_backend.py:17).
+# are listed when the adapter needs more than one optional dependency
+# (e.g. triton uses tritonclient + numpy; ollama/tgi make HTTP calls
+# through httpx).  Most are now imported lazily inside the load/generate
+# paths, so these matter for the availability/load error classification and
+# for older modules that still import them at module scope.
 # These are expected to fail when the SDK isn't installed; such failures stay
 # at debug level. Any other exception indicates a real bug and gets logged
 # at warning level (operator-visible at default log level).
@@ -108,8 +110,8 @@ _OPTIONAL_ENGINE_SDKS: dict[str, tuple[str, ...]] = {
     "mlx": ("mlx",),
     "webgpu": ("aiortc",),
     "nim": (),             # No required Python package; network-only dependency
-    "ollama": ("httpx",),  # httpx imported at module scope (ollama_backend.py:8)
-    "tgi": ("httpx",),     # httpx imported at module scope (tgi_backend.py:17)
+    "ollama": ("httpx",),
+    "tgi": ("httpx",),
 }
 
 

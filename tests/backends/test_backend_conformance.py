@@ -42,6 +42,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import types
 import warnings
 from pathlib import Path
 
@@ -439,7 +440,8 @@ def test_lifecycle_state_attribute_documented_by_protocol():
 
     protocol.py:22-35: "Adapters start UNINITIALIZED, move to LOADING while
     load_model() runs, then READY ... and SHUTDOWN once shutdown() has run."
-    Only vllm and llamacpp actually expose ``.state``.
+    ``BackendAdapter`` now defines a class-level ``state`` default and every
+    adapter assigns transitions in load_model()/shutdown().
     """
     lacking: list[str] = []
     wrong: list[tuple[str, object]] = []
@@ -624,7 +626,12 @@ def test_generate_signature_matches_protocol(backend):
 
 
 def test_generate_is_synchronous_returning_text(backend):
-    """Protocol documents a synchronous ``-> str`` generate, not a coroutine."""
+    """Protocol documents a synchronous ``-> str`` generate, not a coroutine.
+
+    Ollama and TGI are async HTTP adapters that return ``{"text", "tokens"}``
+    (kept for caller compatibility) — the two documented exceptions that
+    remain xfailed.
+    """
     name, cls = backend
     if cls.generate is BackendAdapter.generate:
         pytest.skip(
@@ -664,6 +671,129 @@ def test_generate_stream_contract_if_present(backend):
             "triton_backend.py:737 / nim_backend.py:495 / ollama_backend.py:99 "
             "/ tgi_backend.py:117)"
         )
+
+
+def _make_fake_sampling_params(captured):
+    class _SamplingParams:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+            self.kwargs = kwargs
+
+    return _SamplingParams
+
+
+def _make_fake_outputs():
+    from types import SimpleNamespace
+
+    return [
+        SimpleNamespace(outputs=[SimpleNamespace(text="generated text")]),
+        SimpleNamespace(outputs=[SimpleNamespace(text="second")]),
+    ]
+
+
+def _fake_engine(captured_outputs):
+    class _FakeLLM:
+        def __init__(self, outputs):
+            self.outputs = outputs
+            self.calls = []
+
+        def generate(self, prompts, sampling_params, **kwargs):
+            self.calls.append((prompts, sampling_params, kwargs))
+            if kwargs.get("stream"):
+                return iter(self.outputs)
+            return self.outputs[: len(prompts)]
+
+    return _FakeLLM(captured_outputs)
+
+
+@pytest.mark.parametrize(
+    "name,module_name,engine_attr",
+    [("vllm", "vllm", "_llm"), ("tensorrt", "tensorrt_llm", "_engine")],
+)
+def test_generate_protocol_single_prompt_overload(name, module_name, engine_attr, monkeypatch):
+    """vLLM/TensorRT ``generate()`` accept the protocol's single-prompt shape.
+
+    The native engines are list-batched (``LLM.generate(prompts,
+    sampling_params)``), but the adapter API is not fundamentally list-only:
+    a str prompt + int max_tokens/float temperature builds a SamplingParams
+    internally and returns the generated text (protocol.py:144-157).
+    """
+    cls = get_backend(name)
+    if cls is None:
+        pytest.skip(f"{name} not registered")
+    captured: list[dict] = []
+    fake_mod = types.ModuleType(module_name)
+    fake_mod.SamplingParams = _make_fake_sampling_params(captured)
+    monkeypatch.setitem(sys.modules, module_name, fake_mod)
+
+    inst = _instance(name, cls)
+    engine = _fake_engine(_make_fake_outputs())
+    setattr(inst, engine_attr, engine)
+
+    result = inst.generate("hello", max_tokens=16, temperature=0.2, top_p=0.9)
+    assert result == "generated text"
+    assert captured == [{"temperature": 0.2, "max_tokens": 16, "top_p": 0.9}]
+    assert engine.calls[0][0] == ["hello"], "single prompt must be wrapped in a list"
+
+
+@pytest.mark.parametrize(
+    "name,module_name,engine_attr",
+    [("vllm", "vllm", "_llm"), ("tensorrt", "tensorrt_llm", "_engine")],
+)
+def test_generate_legacy_batch_shape_still_works(name, module_name, engine_attr, monkeypatch):
+    """Legacy ``generate(prompts: list[str], sampling_params)`` stays intact."""
+    cls = get_backend(name)
+    if cls is None:
+        pytest.skip(f"{name} not registered")
+    captured: list[dict] = []
+    fake_mod = types.ModuleType(module_name)
+    fake_mod.SamplingParams = _make_fake_sampling_params(captured)
+    monkeypatch.setitem(sys.modules, module_name, fake_mod)
+
+    inst = _instance(name, cls)
+    engine = _fake_engine(_make_fake_outputs())
+    setattr(inst, engine_attr, engine)
+
+    sentinel_sp = object()
+    outputs = inst.generate(["a", "b"], sentinel_sp)
+    assert isinstance(outputs, list) and len(outputs) == 2
+    assert engine.calls[0][0] == ["a", "b"]
+    assert engine.calls[0][1] is sentinel_sp
+    assert captured == [], "explicit sampling_params must not build a new one"
+
+
+def test_vllm_generate_protocol_overload_rejects_double_sampling_params(monkeypatch):
+    """Non-int second positional (legacy SamplingParams) + sampling_params= is a TypeError."""
+    from distllm.backends.vllm_backend import VLLMNodeAdapter
+
+    inst = VLLMNodeAdapter(model_name="org/model")
+    inst._llm = _fake_engine(_make_fake_outputs())
+    fake_mod = types.ModuleType("vllm")
+    fake_mod.SamplingParams = _make_fake_sampling_params([])
+    monkeypatch.setitem(sys.modules, "vllm", fake_mod)
+
+    with pytest.raises(TypeError, match="sampling_params twice"):
+        inst.generate(["a"], object(), sampling_params=object())
+
+
+def test_vllm_generate_stream_accepts_single_prompt_shape(monkeypatch):
+    """vLLM ``generate_stream(prompt, max_tokens=..., temperature=...)`` yields outputs."""
+    from distllm.backends.vllm_backend import VLLMNodeAdapter
+
+    captured: list[dict] = []
+    fake_mod = types.ModuleType("vllm")
+    fake_mod.SamplingParams = _make_fake_sampling_params(captured)
+    monkeypatch.setitem(sys.modules, "vllm", fake_mod)
+
+    inst = VLLMNodeAdapter(model_name="org/model")
+    engine = _fake_engine(_make_fake_outputs())
+    inst._llm = engine
+
+    streamed = list(inst.generate_stream("hello", max_tokens=4, temperature=0.0))
+    assert len(streamed) == 2
+    assert captured == [{"temperature": 0.0, "max_tokens": 4}]
+    assert engine.calls[0][0] == ["hello"]
+    assert engine.calls[0][2] == {"stream": True}
 
 
 # ── Cross-cutting registration / laziness checks ────────────────────────

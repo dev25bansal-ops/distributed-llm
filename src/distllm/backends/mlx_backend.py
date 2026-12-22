@@ -23,7 +23,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import validate_model_name
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
 
 
@@ -58,6 +58,7 @@ class MLXNodeAdapter(BackendAdapter):
 
     def load_model(self) -> None:
         """Load model via mlx-lm into Apple Silicon unified memory."""
+        self.state = BackendState.LOADING
         try:
             from mlx_lm import load as mlx_load
 
@@ -69,6 +70,7 @@ class MLXNodeAdapter(BackendAdapter):
             )
             logger.info(f"[MLX] Model loaded: {self.model_name}")
         except ImportError as e:
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 "mlx-lm not installed. Run: pip install mlx mlx-lm",
@@ -76,8 +78,11 @@ class MLXNodeAdapter(BackendAdapter):
         except Exception as e:
             self._model = None
             self._tokenizer = None
+            self.state = BackendState.ERROR
             logger.error(f"[MLX] Failed to load model {self.model_name}: {e}")
             raise ModelLoadError(self.model_name, str(e)) from e
+        else:
+            self.state = BackendState.READY
 
     def forward(
         self,
@@ -170,6 +175,8 @@ class MLXNodeAdapter(BackendAdapter):
         self._tokenizer = None
         import gc
         gc.collect()
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     def health_check(self) -> bool:
         """Check if MLX and model are available."""

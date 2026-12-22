@@ -28,6 +28,8 @@ Limitations:
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 from typing import Any
 
 from distllm._optional_deps import optional_import
@@ -36,15 +38,26 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import resolve_trust_remote_code, validate_model_name
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
 
-try:
-    import onnxruntime as ort
 
-    HAS_ONNX = True
-except ImportError:
-    HAS_ONNX = False
+def _find_spec(name: str) -> bool:
+    """True when *name* is importable, WITHOUT importing it (lazy SDK check)."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+# Backward-compatible module flag: evaluates lazily on attribute lookup so
+# importing this module never imports onnxruntime (heavy).
+def __getattr__(name: str):
+    if name == "HAS_ONNX":
+        return _find_spec("onnxruntime")
+    if name == "ort":
+        return importlib.import_module("onnxruntime")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ONNXNodeAdapter(BackendAdapter):
@@ -102,12 +115,17 @@ class ONNXNodeAdapter(BackendAdapter):
         self._session = None
 
     def load_model(self) -> None:
-        if not HAS_ONNX:
+        self.state = BackendState.LOADING
+        if not _find_spec("onnxruntime"):
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 "onnxruntime not installed. Install with: "
                 "pip install onnxruntime onnxruntime-gpu",
             )
+
+        # Lazy: onnxruntime is heavy and only needed once a model is loaded.
+        ort = importlib.import_module("onnxruntime")
 
         logger.info(f"[ONNX] Loading model: {self.model_name}")
 
@@ -139,8 +157,10 @@ class ONNXNodeAdapter(BackendAdapter):
             )
         except Exception as e:
             self._session = None
+            self.state = BackendState.ERROR
             logger.error(f"[ONNX] Failed to load model: {e}")
             raise ModelLoadError(self.model_name, str(e)) from e
+        self.state = BackendState.READY
 
     def forward(
         self,
@@ -176,6 +196,8 @@ class ONNXNodeAdapter(BackendAdapter):
         self._session = None
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
         logger.info("[ONNX] Engine shut down")
 
     def generate(
@@ -222,6 +244,7 @@ class ONNXNodeAdapter(BackendAdapter):
         if self._execution_provider:
             return [self._execution_provider]
 
+        ort = importlib.import_module("onnxruntime")
         available = ort.get_available_providers()
         preferred = ["CUDAExecutionProvider", "ROCMExecutionProvider",
                      "DmlExecutionProvider", "OpenVINOExecutionProvider",
@@ -234,7 +257,7 @@ class ONNXNodeAdapter(BackendAdapter):
 
     @classmethod
     def is_available(cls) -> bool:
-        return HAS_ONNX
+        return _find_spec("onnxruntime")
 
     @classmethod
     def priority_for(cls, device_type: str) -> int:
