@@ -145,8 +145,13 @@ class BatchItemResult:
 class BatchJob:
     id: str
     status: str
+    input_file_id: str = ""
+    created_at: int | float = 0
+    completed_at: int | float | None = None
+    output_file_id: str | None = None
+    error_file_id: str | None = None
+    request_counts: dict[str, int] | None = None
     total_items: int = 0
-    created_at: float = 0.0
     message: str = ""
     pending: int = 0
     running: int = 0
@@ -155,7 +160,6 @@ class BatchJob:
     timed_out: int = 0
     cancelled: int = 0
     total_cost: float = 0.0
-    completed_at: float | None = None
     items: list[BatchItemResult] = field(default_factory=list)
 
     @property
@@ -285,3 +289,60 @@ class ApiError(Exception):
         self.status_code = status_code
         self.error_type = error_type
         self.request_id = request_id
+
+
+class AuthenticationError(ApiError):
+    def __init__(self, message: str = "Authentication failed", request_id: str | None = None):
+        super().__init__(message, status_code=401, error_type="authentication_error", request_id=request_id)
+
+
+class RateLimitError(ApiError):
+    def __init__(self, message: str = "Rate limit exceeded", retry_after: float | None = None, request_id: str | None = None):
+        super().__init__(message, status_code=429, error_type="rate_limit_error", request_id=request_id)
+        self.retry_after = retry_after
+
+
+class TimeoutError(ApiError):
+    def __init__(self, message: str = "Request timed out", request_id: str | None = None):
+        super().__init__(message, status_code=504, error_type="timeout_error", request_id=request_id)
+
+
+class ModelNotFoundError(ApiError):
+    def __init__(self, model: str, request_id: str | None = None):
+        super().__init__(
+            f"Model '{model}' not found",
+            status_code=404,
+            error_type="model_not_found",
+            request_id=request_id,
+        )
+        self.model = model
+
+
+class ServiceUnavailableError(ApiError):
+    def __init__(self, message: str = "Service unavailable", retry_after: float | None = None, request_id: str | None = None):
+        super().__init__(message, status_code=503, error_type="service_unavailable", request_id=request_id)
+        self.retry_after = retry_after
+
+
+class InvalidRequestError(ApiError):
+    def __init__(self, message: str = "Invalid request", param: str | None = None, request_id: str | None = None):
+        super().__init__(message, status_code=400, error_type="invalid_request_error", request_id=request_id)
+        self.param = param
+
+
+class UnsupportedEndpointError(ApiError):
+    """Raised by SDK methods whose endpoint this server does not serve.
+
+    The client mirrors the OpenAI surface, which includes audio, image and
+    moderation routes. A DistLLM cluster does not expose all of them:
+    moderation is enforced inline by ContentModerationMiddleware rather than at
+    /v1/moderations, and there is no audio or image subsystem. Calling those
+    methods used to send the request and surface a bare 404; this makes the
+    reason explicit before the round trip.
+    """
+    def __init__(self, method: str, endpoint: str, reason: str = "", request_id: str | None = None):
+        detail = f"{method}() targets {endpoint}, which this server does not expose"
+        if reason:
+            detail += f": {reason}"
+        super().__init__(detail, status_code=501, error_type="unsupported_endpoint", request_id=request_id)
+        self.endpoint = endpoint

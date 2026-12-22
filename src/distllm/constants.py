@@ -86,6 +86,10 @@ SPOT_DRAIN_TIMEOUT: float = 30.0
 # --- Retry ---
 MAX_RETRIES: int = 3
 RETRY_DELAY: float = 1.0
+# Floor (seconds) applied when honoring a server-provided Retry-After header,
+# so a tiny/zero value cannot cause a tight retry loop. Mirrors
+# sdk/src/distllm_sdk/constants.py:RETRY_AFTER_FLOOR.
+RETRY_AFTER_FLOOR: float = 0.5
 
 # --- HSTS ---
 HSTS_MAX_AGE: int = 31536000

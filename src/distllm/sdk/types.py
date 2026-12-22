@@ -1,9 +1,14 @@
-"""Type definitions for the DistLLM SDK."""
+"""Type definitions for the DistLLM SDK.
+
+This module and the standalone ``sdk/src/distllm_sdk/types.py`` mirror each
+other: ``distllm.sdk`` (bundled with the server wheel) and ``distllm_sdk``
+(the standalone package under ``sdk/``) must stay at feature parity.  Keep
+dataclass fields and error classes in sync across the two trees;
+``tests/sdk/test_sdk_parity.py`` pins the shared surface.
+"""
 
 from dataclasses import dataclass, field
 from typing import Any
-
-from pydantic import BaseModel, Field
 
 # --- Response dataclasses (typed, lightweight) ---
 
@@ -15,6 +20,10 @@ class UsageInfo:
     total_tokens: int = 0
     tokens_per_second: float = 0.0
     estimated_cost: float = 0.0  # USD
+    cost_usd: float = 0.0
+    gpu_time_seconds: float = 0.0
+    savings_vs_cloud_usd: float = 0.0
+    ttft_ms: float = 0.0
 
 
 @dataclass
@@ -122,17 +131,67 @@ class ModelList:
 
 
 # --- Batch API types ---
+#
+# Two shapes exist on the server: the OpenAI file-based shape (id, input_file_id,
+# request_counts) and the DistLLM in-memory batch route's shape (batch_id,
+# total_items, items, ...).  BatchJob carries the union so both routes parse.
+
+@dataclass
+class BatchItem:
+    """An inline batch submission item."""
+    prompt: str
+    request_id: str = ""
+    max_tokens: int = 128
+    temperature: float = 0.7
+
+
+@dataclass
+class BatchItemResult:
+    """Result of a single item within a background batch."""
+    request_id: str = ""
+    prompt: str = ""
+    max_tokens: int = 0
+    temperature: float = 0.0
+    status: str = ""
+    result: Any = None
+    error: str | None = None
+    cost: float = 0.0
+    started_at: float | None = None
+    completed_at: float | None = None
+
 
 @dataclass
 class BatchJob:
     id: str
-    status: str  # validating, in_progress, finalizing, completed, failed, cancelled
-    input_file_id: str
-    created_at: int
-    completed_at: int | None = None
+    status: str  # validating, in_progress, finalizing, completed, failed, cancelled, pending, running, partially_completed
+    input_file_id: str = ""
+    created_at: int | float = 0
+    completed_at: int | float | None = None
     output_file_id: str | None = None
     error_file_id: str | None = None
     request_counts: dict[str, int] | None = None
+    total_items: int = 0
+    message: str = ""
+    pending: int = 0
+    running: int = 0
+    completed: int = 0
+    failed: int = 0
+    timed_out: int = 0
+    cancelled: int = 0
+    total_cost: float = 0.0
+    items: list[BatchItemResult] = field(default_factory=list)
+
+    @property
+    def batch_id(self) -> str:
+        return self.id
+
+
+@dataclass
+class BatchCancelResult:
+    batch_id: str
+    status: str
+    cancelled_items: int = 0
+    message: str = ""
 
 
 @dataclass
@@ -241,6 +300,39 @@ class TimeoutError_(ApiError):
     """Raised when a request times out."""
     def __init__(self, message: str = "Request timed out", request_id: str | None = None):
         super().__init__(message, status_code=504, error_type="timeout_error", request_id=request_id)
+
+
+# The standalone distllm_sdk package exposes this class as ``TimeoutError``
+# (its module does not shadow the builtin because it is re-exported from
+# ``distllm_sdk.errors``).  Bundled ``distllm.sdk`` exposes the same class
+# under both names so the two trees share one error vocabulary.
+TimeoutError = TimeoutError_
+
+
+class ModelNotFoundError(ApiError):
+    """Raised when the requested model does not exist."""
+    def __init__(self, model: str, request_id: str | None = None):
+        super().__init__(
+            f"Model '{model}' not found",
+            status_code=404,
+            error_type="model_not_found",
+            request_id=request_id,
+        )
+        self.model = model
+
+
+class ServiceUnavailableError(ApiError):
+    """Raised when the cluster is temporarily unavailable."""
+    def __init__(self, message: str = "Service unavailable", retry_after: float | None = None, request_id: str | None = None):
+        super().__init__(message, status_code=503, error_type="service_unavailable", request_id=request_id)
+        self.retry_after = retry_after
+
+
+class InvalidRequestError(ApiError):
+    """Raised for malformed or rejected requests."""
+    def __init__(self, message: str = "Invalid request", param: str | None = None, request_id: str | None = None):
+        super().__init__(message, status_code=400, error_type="invalid_request_error", request_id=request_id)
+        self.param = param
 
 
 class UnsupportedEndpointError(ApiError):

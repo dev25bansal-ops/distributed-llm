@@ -1,5 +1,12 @@
-"""DistLLM SDK - Python client for Distributed LLM API."""
+"""DistLLM SDK - Python client for Distributed LLM API.
 
+Mirrors the standalone ``distllm_sdk`` package (``sdk/src/distllm_sdk``):
+both trees must export the same public surface.  ``timeout`` is exposed as
+``TimeoutError`` (parity with distllm_sdk) and ``TimeoutError_`` (kept for
+backwards compatibility with the earlier bundled-only spelling).
+"""
+
+from distllm import __version__ as __version__
 from distllm.sdk.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerConfig,
@@ -10,6 +17,9 @@ from distllm.sdk.client import DistLLMClient, DistLLMClientSync, PoolConfig, Ret
 from distllm.sdk.types import (
     ApiError,
     AuthenticationError,
+    BatchCancelResult,
+    BatchItem,
+    BatchItemResult,
     BatchJob,
     BatchList,
     CallStats,
@@ -25,12 +35,16 @@ from distllm.sdk.types import (
     FineTuningJob,
     ImageGenerationResponse,
     ImageObject,
+    InvalidRequestError,
     ModelInfo,
     ModelList,
+    ModelNotFoundError,
     ModerationResponse,
     ModerationResult,
     RateLimitError,
+    ServiceUnavailableError,
     SpeechResponse,
+    TimeoutError,
     TimeoutError_,
     TranscriptionResponse,
     UnsupportedEndpointError,
@@ -38,6 +52,7 @@ from distllm.sdk.types import (
 )
 
 __all__ = [
+    "__version__",
     # Clients
     "DistLLMClient",
     "DistLLMClientSync",
@@ -61,7 +76,10 @@ __all__ = [
     "EmbeddingResponse",
     "EmbeddingObject",
     # Batch
+    "BatchItem",
+    "BatchItemResult",
     "BatchJob",
+    "BatchCancelResult",
     "BatchList",
     # Audio
     "TranscriptionResponse",
@@ -84,6 +102,10 @@ __all__ = [
     "ApiError",
     "AuthenticationError",
     "RateLimitError",
+    "TimeoutError",
     "TimeoutError_",
+    "ModelNotFoundError",
+    "ServiceUnavailableError",
+    "InvalidRequestError",
     "UnsupportedEndpointError",
 ]
