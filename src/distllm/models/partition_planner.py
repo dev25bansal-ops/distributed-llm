@@ -20,10 +20,25 @@ if TYPE_CHECKING:
 # deferred to first call via `_get_auto_config()`; a torch-free install gets
 # an ImportError at the call site that would have imported transformers.
 def _get_auto_config():
-    """Resolve ``transformers.AutoConfig`` on first use (torch-free import)."""
+    """Resolve ``transformers.AutoConfig`` on first use (torch-free import).
+
+    A module-level ``AutoConfig`` attribute (e.g. installed by a test via
+    ``monkeypatch.setattr(..., "AutoConfig", Fake)``) takes precedence, so the
+    pre-existing patch points keep working after the import was deferred.
+    """
+    patched = globals().get("AutoConfig")
+    if patched is not None:
+        return patched
     import importlib
 
     return importlib.import_module("transformers").AutoConfig
+
+
+def __getattr__(name: str) -> Any:
+    """PEP 562: expose ``AutoConfig`` lazily for module-attribute access."""
+    if name == "AutoConfig":
+        return _get_auto_config()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "partition_model_across_nodes",
