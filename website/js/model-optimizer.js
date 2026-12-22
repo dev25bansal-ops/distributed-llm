@@ -208,7 +208,7 @@ export function initModelOptimizer() {
     resultsDiv.querySelectorAll('.opt-copy-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const config = JSON.parse(btn.dataset.config);
-        const cli = `distllm deploy --hf ${config.model} --quantization bitsandbytes_${config.quant.toLowerCase()} --nodes ${config.gpus}`;
+        const cli = `distllm cluster deploy ${config.model} --quantization bitsandbytes_${config.quant.toLowerCase()} --nodes ${config.gpus}`;
         navigator.clipboard.writeText(cli).then(() => {
           btn.textContent = 'Copied!';
           setTimeout(() => { btn.textContent = 'Copy CLI Config'; }, 2000);

@@ -85,7 +85,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -131,7 +131,7 @@
                 </ul>
             </div>
 
-            <div class="release">
+            <div class="release" id="release-030">
                 <div class="release-head">
                     <span class="release-ver">v0.3.0</span>
                     <span class="release-date">2026-05-14</span>
@@ -149,16 +149,16 @@
                 </ul>
                 <h3>Breaking Changes</h3>
                 <ul>
-                    <li>API now requires authentication by default (pass <code>--no-auth</code> to disable)</li>
+                    <li>API now requires authentication by default (the <code>--no-auth</code> bypass was later removed and is now a no-op)</li>
                     <li>Config file format changed from TOML to YAML</li>
                     <li>Default port changed from <code>8080</code> to <code>8000</code></li>
                 </ul>
                 <div class="migration">
                     <h4>Migration Guide</h4>
-                    <p>1. Rename <code>config.toml</code> to <code>config.yaml</code> or run <code>distllm config migrate</code><br>
+                    <p>1. Rename <code>config.toml</code> to <code>config.yaml</code> (no automatic migration command exists; validate with <code>distllm config validate</code>)<br>
                     2. Update port references: <code>8080</code> → <code>8000</code><br>
-                    3. Generate an API key: <code>distllm auth create-key --name default</code><br>
-                    4. Pass key in requests: <code>Authorization: Bearer your-key</code></p>
+                    3. Set the API key: <code>export API_KEY="choose-a-secret-value"</code> before starting the server (or create a key on a running server with <code>distllm security api-key create default --role admin</code>)<br>
+                    4. Pass key in requests: <code>Authorization: Bearer $API_KEY</code></p>
                 </div>
             </div>
 
@@ -172,7 +172,7 @@
                 <ul>
                     <li>Multi-node pipeline parallelism across LAN</li>
                     <li>mDNS auto-discovery for worker nodes</li>
-                    <li>Automatic layer partitioning based on VRAM</li>
+                    <li>Layer partitioning by layer range (workers join with explicit <code>--start-layer</code>/<code>--end-layer</code>)</li>
                     <li>gRPC inter-node communication with TLS</li>
                     <li>Worker health monitoring and straggler detection</li>
                     <li>QR code for easy worker joining</li>
@@ -191,7 +191,7 @@
                     <li>HuggingFace model loading via <code>AutoModel</code></li>
                     <li>Streaming chat completions</li>
                     <li>FP16 and INT8 quantization support</li>
-                    <li>Basic CLI: <code>distllm serve</code>, <code>distllm benchmark</code></li>
+                    <li>Basic CLI entry points (the original <code>distllm serve</code> command no longer exists — use <code>distllm system api</code> or <code>distllm cluster start</code>)</li>
                     <li>Docker image for quick deployment</li>
                 </ul>
             </div>

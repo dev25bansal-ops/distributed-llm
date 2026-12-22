@@ -120,10 +120,10 @@ const CONVERSATION_FLOW = [
         message: "Almost there! Let's discuss security requirements.",
         question: "What level of security do you need?",
         options: [
-            { id: 'development', label: 'Development (No auth needed)', icon: '🔓' },
-            { id: 'staging', label: 'Staging (Basic auth + TLS)', icon: '🔒' },
-            { id: 'production', label: 'Production (Full security suite)', icon: '🛡️' },
-            { id: 'compliance', label: 'Compliance (HIPAA/SOC2/GDPR)', icon: '📋' },
+            { id: 'development', label: 'Development (single node, API key)', icon: '🔓' },
+            { id: 'staging', label: 'Staging (API key + cluster key)', icon: '🔒' },
+            { id: 'production', label: 'Production (API key + cluster key + audit log)', icon: '🛡️' },
+            { id: 'compliance', label: 'Regulated (API key + cluster key + audit log)', icon: '📋' },
         ],
         field: 'security',
     },
@@ -240,23 +240,23 @@ function generateRuleBasedPlan(profile) {
     };
     const quantization = quantMap[profile.hardware] || 'int4';
 
-    // Security config
-    const securityConfig = {
-        'development': '--no-auth',
-        'staging': '--auth api-key --tls',
-        'production': '--auth mtls --tls --cors --rate-limit',
-        'compliance': '--auth mtls --tls --cors --rate-limit --audit-log --encryption',
+    // Security setup (all deployments require an API key; there is no no-auth mode)
+    const securityEnv = {
+        'development': 'export API_KEY="choose-a-secret-value"',
+        'staging': 'export API_KEY="choose-a-secret-value"\nexport DISTLLM_CLUSTER_KEY="shared-cluster-secret"',
+        'production': 'export API_KEY="choose-a-secret-value"\nexport DISTLLM_CLUSTER_KEY="shared-cluster-secret"\nexport DISTLLM_AUDIT_LOG=/var/log/distllm/audit.jsonl',
+        'compliance': 'export API_KEY="choose-a-secret-value"\nexport DISTLLM_CLUSTER_KEY="shared-cluster-secret"\nexport DISTLLM_AUDIT_LOG=/var/log/distllm/audit.jsonl',
     };
-    const secFlag = securityConfig[profile.security] || '--no-auth';
+    const secEnv = securityEnv[profile.security] || securityEnv.development;
 
-    // Network config
-    const networkConfig = {
+    // Network setup (WAN forwarding is opt-in via DISTLLM_WIDE_AREA__ENABLED)
+    const networkEnv = {
         'lan': '',
-        'wan': '--wan --transport quic',
-        'multi-cloud': '--wan --transport quic --nat-traversal',
-        'hybrid': '--wan --transport quic',
+        'wan': 'export DISTLLM_WIDE_AREA__ENABLED=true',
+        'multi-cloud': 'export DISTLLM_WIDE_AREA__ENABLED=true',
+        'hybrid': 'export DISTLLM_WIDE_AREA__ENABLED=true',
     };
-    const netFlag = networkConfig[profile.network] || '';
+    const netEnv = networkEnv[profile.network] || '';
 
     // Build recommendation
     recommendations.push(`## 📋 Your Deployment Plan
@@ -264,7 +264,7 @@ function generateRuleBasedPlan(profile) {
 ### Recommended Configuration
 - **Model**: ${recommendedModel}
 - **Quantization**: ${quantization.toUpperCase()}
-- **Backend**: vLLM (NVIDIA) or llama.cpp (CPU/AMD/Apple)
+- **Inference**: PyTorch transformers backend (cluster start has no --backend flag)
 - **Security**: ${profile.security || 'Development'}
 - **Network**: ${profile.network || 'LAN'}`);
 
@@ -275,23 +275,26 @@ function generateRuleBasedPlan(profile) {
 version: '3.8'
 services:
   coordinator:
-    image: ghcr.io/distributed-llm/coordinator:latest
+    image: ghcr.io/dev25bansal-ops/distributed-llm:latest
     ports:
       - "8000:8000"
       - "50050:50050"
+    environment:
+      - API_KEY=\${API_KEY:?set API_KEY}
+      - DISTLLM_ROLE=api
     command: >
-      distllm cluster start
-        --model ${recommendedModel}
-        --quantization ${quantization}
-        ${secFlag}
-        ${netFlag}
-    volumes:
-      - ./models:/models
+      distllm-api --host 0.0.0.0 --port 8000
+        --model ${recommendedModel} --local
 
   worker1:
-    image: ghcr.io/distributed-llm/worker:latest
-    depends_on: [coordinator]
-    command: distllm cluster join --coordinator coordinator
+    image: ghcr.io/dev25bansal-ops/distributed-llm:latest
+    environment:
+      - API_KEY=\${API_KEY:?set API_KEY}
+      - DISTLLM_ROLE=worker
+    command: >
+      distllm-node --model ${recommendedModel}
+        --coordinator-host coordinator --coordinator-port 50050
+        --start-layer 0 --end-layer 1 --total-layers 2 --port 50051
     deploy:
       resources:
         reservations:
@@ -303,20 +306,21 @@ services:
     recommendations.push(`### 🚀 Quick Start Commands
 
 \`\`\`bash
-# Install
-pip install distributed-llm[backends]
+# Install (CLI + self-hosted model loading)
+pip install "distributed-llm[cli,self-hosted]"
 
-# Start coordinator
-distllm cluster start \\
-  --model ${recommendedModel} \\
-  --quantization ${quantization} \\
-  ${secFlag} ${netFlag}
+# ${secEnv}
+${netEnv}
 
-# Join worker (on another machine)
-distllm cluster join --coordinator <coordinator-ip>
+# Start coordinator (auth is always on)
+distllm cluster start --model ${recommendedModel}
+
+# Join worker (on another machine) with its layer range
+distllm cluster join --coordinator <coordinator-ip>:50050 \\
+  --model ${recommendedModel} --start-layer 0 --end-layer 39 --total-layers 80
 \`\`\``);
 
-    // Performance estimate
+    // Performance estimate (unverified)
     const perfEstimates = {
         'consumer-nvidia': { int4: '50-90 tok/s', int8: '35-60 tok/s', fp16: '20-40 tok/s' },
         'datacenter-nvidia': { int4: '100-180 tok/s', int8: '70-120 tok/s', fp16: '40-80 tok/s' },
@@ -325,11 +329,10 @@ distllm cluster join --coordinator <coordinator-ip>
     };
     const perf = perfEstimates[profile.hardware]?.[quantization] || '30-60 tok/s';
 
-    recommendations.push(`### 📊 Expected Performance
+    recommendations.push(`### 📊 Expected Performance (illustrative estimate — not measured)
 - **Throughput**: ${perf} (single GPU)
-- **Latency P50**: 15-30ms
 - **VRAM Usage**: ~${modelSize === 'small' ? '4-8' : modelSize === 'medium' ? '8-16' : modelSize === 'large' ? '35-70' : '70-140'}GB
-- **Concurrent Requests**: 5-20 (depending on batch size)`);
+- Measure on your own hardware with \`distllm benchmark run --model ${recommendedModel}\`.`);
 
     // Tips based on experience level
     if (profile.experience === 'beginner') {

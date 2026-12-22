@@ -62,11 +62,11 @@ const SHOWCASE = [
 // ── FAQ from Knowledge Base ────────────────────────────────────────────
 
 const FAQ_KB = [
-    { q: 'How do I run 70B models on consumer GPUs?', a: 'Use pipeline parallelism: `distllm deploy --hf meta-llama/Llama-3.1-70b --nodes 4`. DistLLM splits the model across your GPUs automatically.' },
-    { q: 'Is DistLLM compatible with OpenAI SDK?', a: 'Yes! Set `base_url="http://localhost:8000/v1"` in any OpenAI SDK. It works with Python, JS, Go, and Rust SDKs.' },
-    { q: 'How do I connect multiple laptops?', a: 'Start the coordinator on one laptop, then run `distllm cluster join --coordinator <IP>` on others. Both must be on the same network or use Tailscale.' },
-    { q: 'What models are supported?', a: 'Any HuggingFace model: Llama, Qwen, Mistral, Mixtral, Falcon, Phi, DeepSeek, CodeLlama, and more.' },
-    { q: 'How much cheaper is DistLLM vs OpenAI?', a: '~10x cheaper. A 70B model costs ~$0.01/1K tokens on DistLLM vs $0.002-$0.015/1K on cloud APIs.' },
+    { q: 'How do I run 70B models on consumer GPUs?', a: 'Use pipeline parallelism: start with `distllm cluster start --model meta-llama/Llama-3.1-70B`, then on each worker run `distllm cluster join --coordinator <IP>:50050 --model meta-llama/Llama-3.1-70B --start-layer N --end-layer M --total-layers 80`.' },
+    { q: 'Is DistLLM compatible with OpenAI SDK?', a: 'Yes — set `base_url="http://localhost:8000/v1"` and pass your API key. Client SDKs live in `sdk/` (Python published as `distllm.sdk`; JS, Go and Rust in-repo).' },
+    { q: 'How do I connect multiple laptops?', a: 'Start the coordinator on one laptop, then run `distllm cluster join --coordinator <IP>:50050` on others. Both must be on the same network or use Tailscale.' },
+    { q: 'What models are supported?', a: 'HuggingFace transformers models: Llama, Qwen, Mistral, Mixtral, Falcon, Phi, DeepSeek, CodeLlama, and more.' },
+    { q: 'How much cheaper is DistLLM vs OpenAI?', a: 'Self-hosted DistLLM costs electricity only (hardware excluded). We do not publish a per-token price comparison.' },
     { q: 'Can I use DistLLM with LangChain?', a: 'Yes! Use `ChatOpenAI(base_url="http://localhost:8000/v1")`. Same for LlamaIndex, CrewAI, Haystack, and any OpenAI-compatible framework.' },
 ];
 
@@ -189,7 +189,7 @@ export function initCommunityHub() {
     function showDiscussions() {
         const wrapper = buildElement('div', { className: 'comm-content' }, [
             buildElement('p', { style: 'font-size:13px;color:#888;margin-bottom:12px;', textContent: 'Join the conversation on GitHub Discussions.' }),
-            buildElement('iframe', { className: 'discuss-frame', src: 'https://github.com/dev25bansal-ops/distributed-llm/discussions', loading: 'lazy' }),
+            buildElement('iframe', { className: 'discuss-frame', src: 'https://github.com/dev25bansal-ops/distributed-llm/issues', loading: 'lazy' }),
         ]);
         content.appendChild(wrapper);
     }

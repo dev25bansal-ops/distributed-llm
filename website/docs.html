@@ -52,7 +52,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html" class="active">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -87,38 +87,40 @@
                 <p>Everything you need to run distributed LLM inference with DistLLM.</p>
 
                 <h2 id="installation">Installation</h2>
-                <pre><code># Core package
-pip install distributed-llm
+                <pre><code># Core library + CLI (typer/rich)
+pip install "distributed-llm[cli]"
 
-# Self-hosted model loading
-pip install "distributed-llm[self-hosted]"
+# Self-hosted model loading (torch, transformers)
+pip install "distributed-llm[cli,self-hosted]"
 
-# vLLM, SGLang, and llama.cpp backends
+# vLLM, SGLang, and llama.cpp backends (installed as optional packages)
 pip install "distributed-llm[backends]"
 
 # All extras
 pip install "distributed-llm[all]"</code></pre>
 
                 <h2 id="quick-start">Quick Start</h2>
-                <pre><code># 1. Start coordinator and API
-distllm cluster start --model meta-llama/Llama-3.2-7B --qr
+                <pre><code># 1. Start coordinator and API (auth is always on; API_KEY seeds an admin key)
+export API_KEY="choose-a-secret-value"
+distllm cluster start --model meta-llama/Llama-3.2-1B --qr
 
 # 2. Join workers on the same LAN
 distllm cluster join --discover
 
 # 3. Or run a single-node API for development
-distllm system api --model meta-llama/Llama-3.2-1B --local --no-auth
+distllm system api --model meta-llama/Llama-3.2-1B --local
 
 # 4. Query the OpenAI-compatible API
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"meta-llama/Llama-3.2-7B","messages":[{"role":"user","content":"Hello!"}]}'</code></pre>
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{"model":"meta-llama/Llama-3.2-1B","messages":[{"role":"user","content":"Hello!"}]}'</code></pre>
 
                 <h2 id="configuration">Configuration</h2>
                 <p>DistLLM uses YAML configuration with environment variable overrides:</p>
                 <pre><code># config.yaml
 model:
-  name: "meta-llama/Llama-3.2-7B"
+  name: "meta-llama/Llama-3.2-1B"
   dtype: "float16"
 
 coordinator:
@@ -128,8 +130,10 @@ coordinator:
 
 tls:
   enabled: true
-  cert_dir: "certs"</code></pre>
-                <p>Environment variables override YAML: <code>DISTLLM_MODEL_NAME</code>, <code>DISTLLM_COORDINATOR_HOST</code>, etc.</p>
+  # gRPC TLS for worker connections. Both files must exist on disk.
+  cert_file: "/etc/distllm/tls/cert.pem"
+  key_file: "/etc/distllm/tls/key.pem"</code></pre>
+                <p>Environment variables override YAML. Nested keys use the <code>DISTLLM_</code> prefix and a double underscore: <code>DISTLLM_MODEL__NAME</code>, <code>DISTLLM_COORDINATOR__HOST</code>, etc.</p>
 
                 <h2 id="architecture">Architecture</h2>
                 <p>DistLLM uses a coordinator-worker architecture with pipeline parallelism:</p>
@@ -140,9 +144,9 @@ tls:
                 </ul>
 
                 <h2 id="pipeline-parallelism">Pipeline Parallelism</h2>
-                <p>The model is split across devices by layers. Start the coordinator, then let workers join with automatically assigned or manually provided layer ranges.</p>
+                <p>The model is split across devices by layers. Start the coordinator, then have each worker join with its layer range (<code>--start-layer</code>, <code>--end-layer</code>, <code>--total-layers</code>).</p>
                 <pre><code># Start coordinator
-distllm cluster start --model meta-llama/Llama-3.2-7B --port 50050 --api-port 8000
+distllm cluster start --model meta-llama/Llama-3.1-8B --port 50050 --api-port 8000
 
 # Worker with explicit layer assignment
 distllm cluster join --coordinator 192.168.1.100 --port 50050 \
@@ -151,7 +155,7 @@ distllm cluster join --coordinator 192.168.1.100 --port 50050 \
                 <h2 id="auto-discovery">Auto-Discovery</h2>
                 <p>On trusted LANs, DistLLM can discover worker nodes with mDNS so operators do not have to hand-edit coordinator IPs for every machine.</p>
                 <pre><code># Coordinator
-distllm cluster start --model meta-llama/Llama-3.2-7B --qr
+distllm cluster start --model meta-llama/Llama-3.1-8B --qr
 
 # Workers
 distllm cluster join --discover</code></pre>
@@ -183,34 +187,34 @@ curl http://localhost:8000/v1/health/liveness
 curl http://localhost:8000/metrics</code></pre>
 
                 <h2 id="docker">Docker Deployment</h2>
-                <pre><code># docker-compose.yml
-services:
-  coordinator:
-    image: ghcr.io/distributed-llm/coordinator:latest
-    ports: ["8000:8000", "50050:50050"]
-  worker:
-    image: ghcr.io/distributed-llm/worker:latest
-    deploy:
-      resources:
-        reservations:
-          devices: [{capabilities: [gpu]}]</code></pre>
+                <p>The repository ships a ready-to-run <code>docker-compose.yml</code> (coordinator + two workers, with an explicit layer split):</p>
+                <pre><code># From a clone of the repository
+docker compose up -d
+
+# Or run the published image directly (single-node API)
+docker run -d --gpus all -p 8000:8000 \
+  ghcr.io/dev25bansal-ops/distributed-llm:latest \
+  distllm-api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port 8000</code></pre>
+                <p>Images live under <code>ghcr.io/dev25bansal-ops/</code>: <code>distributed-llm</code> (API/coordinator/worker, one image selected by <code>DISTLLM_ROLE</code>) and <code>coordinator</code> (multi-arch coordinator/operator builds from the release workflow). A separate <code>worker</code> image does not exist.</p>
 
                 <h2 id="kubernetes">Kubernetes Deployment</h2>
                 <p>Run the coordinator behind a service and workers as GPU-scheduled deployments or daemonsets. Use readiness probes before routing production traffic.</p>
                 <pre><code>helm install distllm ./integrations/kubernetes/helm/distllm \
-  --set model.name=meta-llama/Llama-3.2-7B \
-  --set workers.replicas=3</code></pre>
+  --set image.repository=ghcr.io/dev25bansal-ops/distributed-llm \
+  --set image.tag=latest</code></pre>
+                <p>The chart deploys a single Deployment (REST on 8000, gRPC on 50051) with a GPU request. Its templates set no container command/args and only <code>DISTLLM_CONFIG</code> in the pod environment, so the image entrypoint needs <code>DISTLLM_ROLE</code> (e.g. <code>coordinator</code>) before it starts; the model is not a Helm value.</p>
 
                 <h2 id="multi-node">Multi-Node Deployment</h2>
                 <p>For multiple physical machines, keep coordinator and workers on a low-latency network, enable TLS, and size layer partitions by each node's available VRAM.</p>
                 <pre><code># Coordinator
-distllm cluster start --model meta-llama/Llama-3.2-70B --port 50050 --api-port 8000 --qr
+distllm cluster start --model meta-llama/Llama-3.1-70B --port 50050 --api-port 8000 --qr
 
 # Workers
 distllm cluster join --coordinator 192.168.1.100 --port 50050
 
-# API-only local development
-distllm system api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port 8000 --no-auth</code></pre>
+# API-only local development (auth is always required; set API_KEY first)
+export API_KEY="choose-a-secret-value"
+distllm system api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port 8000</code></pre>
 
                 <h2 id="models">Model Compatibility</h2>
                 <p>The repository includes a compatibility matrix for Llama, Mistral, Mixtral, Qwen, DeepSeek, Falcon, Phi, Gemma, and CodeLlama, plus backend and quantization guidance.</p>
@@ -225,21 +229,25 @@ distllm system api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port
                 </table>
 
                 <h2 id="performance">Performance Tuning</h2>
-                <p>DistLLM exposes tuning flags for pipeline overlap, PagedAttention, chunked prefill, KV cache quantization, activation compression, and WAN transport.</p>
-                <pre><code>export DISTLLM_ENABLE_PIPELINE_OVERLAP=true
-export DISTLLM_PAGED_ATTENTION=true
-export DISTLLM_CHUNKED_PREFILL=true
-export DISTLLM_KV_CACHE_QUANT_BITS=8
+                <p>Chunked prefill is on by default; PagedAttention is initialised automatically when a model is loaded locally (block count via <code>DISTLLM_PAGED_NUM_BLOCKS</code>). WAN forwarding is opt-in. Settings use nested <code>DISTLLM_</code> environment variables (double underscore between levels).</p>
+                <pre><code># Chunked prefill (default: enabled)
+export DISTLLM_CHUNKED_PREFILL__ENABLED=true
+# Wide-area (peer forwarding over WAN) is off by default
+export DISTLLM_WIDE_AREA__ENABLED=true
 
-distllm benchmark run --model llama-3-8b
-distllm benchmark compare --baseline results/baseline.json</code></pre>
+# Benchmark against the running server; --json prints JSON to stdout
+distllm benchmark run --model meta-llama/Llama-3.2-1B
+# Save a baseline first (default ~/.distllm/benchmarks/baseline.json), then compare
+distllm benchmark compare --model meta-llama/Llama-3.2-1B --save-baseline
+distllm benchmark compare --model meta-llama/Llama-3.2-1B</code></pre>
 
                 <h2 id="security">Security</h2>
                 <p>For production, enable TLS, API keys, cluster keys, rate limiting, audit logging, restricted CORS, and firewall rules.</p>
                 <pre><code>export API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export DISTLLM_CLUSTER_KEY="shared-cluster-secret"
 
-distllm security cert create --hostname my-cluster.example.com
+# Writes ./certs/{common_name}.crt and .key; point tls.cert_file/tls.key_file at them
+distllm security cert create my-cluster.example.com
 distllm system api --model meta-llama/Llama-3.2-1B --local</code></pre>
 
                 <h2 id="observability">Observability</h2>
@@ -251,7 +259,7 @@ distllm system schedule-viz --output schedule.html</code></pre>
                 <h2 id="integrations">Integrations</h2>
                 <p>DistLLM includes integration packages and examples for LangChain, LlamaIndex, CrewAI, Haystack, LiteLLM, AutoGen, Semantic Kernel, OpenWebUI, Dify, Ollama compatibility, FastAPI middleware, Kubernetes, Terraform, Ansible, and Grafana.</p>
 
-                <p>See the <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/main/docs" target="_blank" rel="noopener noreferrer">full documentation on GitHub</a> for more details.</p>
+                <p>See the <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/docs" target="_blank" rel="noopener noreferrer">full documentation on GitHub</a> for more details.</p>
             </main>
         </div>
     </div>

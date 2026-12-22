@@ -90,7 +90,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -127,8 +127,8 @@
                     </thead>
                     <tbody>
                         <tr><th scope="row">Llama 3.2 1B</th><td>1× RTX 4060</td><td class="num">~140</td><td>Estimated</td></tr>
-                        <tr><th scope="row">Llama 3.2 7B (FP16)</th><td>1× RTX 4090</td><td class="num">~85</td><td>Estimated</td></tr>
-                        <tr><th scope="row">Mistral 7B</th><td>1× RTX 4090</td><td class="num">~90</td><td>Estimated</td></tr>
+                        <tr><th scope="row">Llama 3.1 8B (FP16)</th><td>1× RTX 4090</td><td class="num">~85</td><td>Estimated</td></tr>
+                        <tr><th scope="row">Mistral 7B (v0.3)</th><td>1× RTX 4090</td><td class="num">~90</td><td>Estimated</td></tr>
                         <tr><th scope="row">Llama 3.1 8B</th><td>2× RTX 3080</td><td class="num">~65</td><td>Estimated</td></tr>
                         <tr><th scope="row">Llama 3.1 70B (INT4)</th><td>2× RTX 4090</td><td class="num">~30</td><td>Estimated</td></tr>
                         <tr><th scope="row">DeepSeek V2 236B</th><td>8× A100 80 GB</td><td class="num">—</td><td>Not projected</td></tr>
@@ -152,7 +152,7 @@
                 </div>
                 <div class="method-card">
                     <h3>Reproducing it</h3>
-                    <p>Run <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">distllm benchmark run</code>. Raw output lands in <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">benchmarks/</code>. If you run it on other hardware, we want the numbers.</p>
+                    <p>Run <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">distllm benchmark run --model &lt;model&gt;</code> against a running server; <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">--json</code> prints JSON to stdout. To compare runs, save a baseline with <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">distllm benchmark compare --model &lt;model&gt; --save-baseline</code>. If you run it on other hardware, we want the numbers.</p>
                 </div>
             </div>
 

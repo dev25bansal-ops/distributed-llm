@@ -90,7 +90,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -114,18 +114,18 @@
                         <tr><th scope="row">Typical Latency (P95)</th><td class="highlight-col">Not published<sup>1</sup></td><td colspan="4">Not verified by us</td></tr>
                         <tr><th scope="row">Self-Hosted</th><td class="highlight-col yes">&#10004; Free</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
                         <tr><th scope="row">Data Privacy</th><td class="highlight-col yes">&#10004; Full control</td><td>API only</td><td>API only</td><td>API only</td><td>API only</td></tr>
-                        <tr><th scope="row">Custom Models</th><td class="highlight-col yes">&#10004; Any HF model</td><td class="no">&#10008;</td><td>&#10004; Fine-tune</td><td>&#10004; Fine-tune</td><td>&#10004; Fine-tune</td></tr>
+                        <tr><th scope="row">Custom Models</th><td class="highlight-col yes">&#10004; Any HuggingFace transformers model</td><td class="no">&#10008;</td><td>&#10004; Fine-tune</td><td>&#10004; Fine-tune</td><td>&#10004; Fine-tune</td></tr>
                         <tr><th scope="row">Streaming</th><td class="highlight-col yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td></tr>
                         <tr><th scope="row">OpenAI-Compatible API</th><td class="highlight-col yes">&#10004;</td><td class="yes">&#10004; Native</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td></tr>
                         <tr><th scope="row">Multi-Node</th><td class="highlight-col yes">&#10004; Native</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
                         <tr><th scope="row">GPU Control</th><td class="highlight-col yes">&#10004; Your hardware</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
-                        <tr><th scope="row">Rate Limits</th><td class="highlight-col">Unlimited</td><td>Tier-based</td><td>Tier-based</td><td>Tier-based</td><td>Tier-based</td></tr>
+                        <tr><th scope="row">Rate Limits</th><td class="highlight-col">Configurable (default 1000 req / 60 s per client)</td><td>Tier-based</td><td>Tier-based</td><td>Tier-based</td><td>Tier-based</td></tr>
                         <tr><th scope="row">Offline / Air-Gapped</th><td class="highlight-col yes">&#10004;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
                     </tbody>
                 </table>
             </div>
 
-            <div class="note">* DistLLM is free open-source software. Cost is your hardware + electricity. Typical electricity cost: $0.0003–$0.003/1K tokens depending on GPU and local rates. Hardware amortization not included.</div>
+            <div class="note">* DistLLM is free open-source software. Cost is your hardware + electricity. Electricity cost is roughly $0.0003–$0.003 per 1K tokens depending on GPU and local rates (illustrative estimate, not a measured figure). Hardware amortization not included.</div>
 
             <div class="note"><sup>1</sup> We publish no latency figures because we have not measured a 70B model on a multi-GPU cluster. The one latency number this project has actually measured is a 24.4&nbsp;ms P50 time-to-first-token on a 1.1B model running on a single laptop GPU — not comparable to the 70B services in this table. The competitors' latencies shown previously were also unverified by us and have been removed rather than presented as fact.</div>
 
@@ -138,7 +138,7 @@
                 <div><div class="calc-label">Fireworks</div><div class="calc-value" style="color:var(--dim)">$9</div></div>
             </div>
 
-            <div class="note" style="margin-top:24px">Estimates based on public pricing as of June 2026. DistLLM cost assumes electricity at $0.30/kWh with 2× RTX 4090. Cloud provider prices may vary by tier, region, and volume discounts. See the <a href="index.html#pricing" style="color:var(--green)">pricing calculator</a> for your specific workload.</div>
+            <div class="note" style="margin-top:24px">Illustrative estimates only — cloud prices in the table above are unverified by us and may vary by tier, region, and volume discounts. DistLLM cost assumes electricity at $0.30/kWh with 2× RTX 4090. See the <a href="index.html#pricing" style="color:var(--green)">pricing calculator</a> for your specific workload.</div>
         </div>
     </main>
 

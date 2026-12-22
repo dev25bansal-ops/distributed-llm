@@ -52,7 +52,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="learn.html" class="active">Learn</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -110,12 +110,12 @@
                                     <div class="terminal" id="terminal1">
                                         <div class="terminal-header">
                                             <span class="terminal-title">Terminal</span>
-                                            <button class="terminal-copy" data-copy="pip install distributed-llm">Copy</button>
+                                            <button class="terminal-copy" data-copy="pip install &quot;distributed-llm[cli,self-hosted]&quot;">Copy</button>
                                         </div>
                                         <div class="terminal-body">
                                             <div class="terminal-line">
                                                 <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">pip install distributed-llm</span>
+                                                <span class="terminal-cmd">pip install "distributed-llm[cli,self-hosted]"</span>
                                             </div>
                                             <div class="terminal-output">
 Collecting distributed-llm
@@ -125,6 +125,7 @@ Successfully installed distributed-llm-0.6.2.2
                                             </div>
                                         </div>
                                     </div>
+                                    <p style="font-size:13px;opacity:.8;margin-top:8px">Include <code>[cli]</code> for the <code>distllm</code> command (typer/rich) and <code>[self-hosted]</code> for torch/transformers. Authentication is always on: set <code>export API_KEY="choose-a-secret-value"</code> before starting the server; there is no <code>--no-auth</code> bypass.</p>
                                 </div>
                             </div>
                             <div class="tutorial-step">
@@ -134,16 +135,20 @@ Successfully installed distributed-llm-0.6.2.2
                                     <div class="terminal">
                                         <div class="terminal-header">
                                             <span class="terminal-title">Terminal</span>
-                                            <button class="terminal-copy" data-copy="distllm cluster start --model Qwen/Qwen2.5-3B --local --no-auth">Copy</button>
+                                            <button class="terminal-copy" data-copy="export API_KEY=&quot;choose-a-secret-value&quot; &amp;&amp; distllm cluster start --model Qwen/Qwen2.5-3B --local">Copy</button>
                                         </div>
                                         <div class="terminal-body">
                                             <div class="terminal-line">
                                                 <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">distllm cluster start --model Qwen/Qwen2.5-3B --local --no-auth</span>
+                                                <span class="terminal-cmd">export API_KEY="choose-a-secret-value"</span>
+                                            </div>
+                                            <div class="terminal-line">
+                                                <span class="terminal-prompt">$</span>
+                                                <span class="terminal-cmd">distllm cluster start --model Qwen/Qwen2.5-3B --local</span>
                                             </div>
                                             <div class="terminal-output">
 [INFO] Starting coordinator on port 50050
-[INFO] Loading model Qwen/Qwen2.5-3B...
+[INFO] Loading model Qwen/Qwen2.5-3B...  <span style="opacity:.6">(illustrative)</span>
 [INFO] Model loaded in 12.3s
 [INFO] API server running on http://localhost:8000
 [INFO] Ready for connections!
@@ -161,7 +166,8 @@ Successfully installed distributed-llm-0.6.2.2
                                             <span class="terminal-title">Terminal</span>
                                             <button class="terminal-copy" data-copy="curl http://localhost:8000/v1/chat/completions \
   -H &quot;Content-Type: application/json&quot; \
-  -d &#39;{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello!&quot;}]}&#39;">Copy</button>
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -d &#39;{&quot;model&quot;:&quot;Qwen/Qwen2.5-3B&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello!&quot;}]}&#39;">Copy</button>
                                         </div>
                                         <div class="terminal-body">
                                             <div class="terminal-line">
@@ -172,7 +178,10 @@ Successfully installed distributed-llm-0.6.2.2
                                                 <span class="terminal-cmd">  -H "Content-Type: application/json" \</span>
                                             </div>
                                             <div class="terminal-line">
-                                                <span class="terminal-cmd">  -d '{"messages":[{"role":"user","content":"Hello!"}]}'</span>
+                                                <span class="terminal-cmd">  -H "Authorization: Bearer $API_KEY" \</span>
+                                            </div>
+                                            <div class="terminal-line">
+                                                <span class="terminal-cmd">  -d '{"model":"Qwen/Qwen2.5-3B","messages":[{"role":"user","content":"Hello!"}]}'</span>
                                             </div>
                                             <div class="terminal-output">
 {
@@ -350,7 +359,7 @@ Successfully installed distributed-llm-0.6.2.2
                                 <li><strong>Stage 3 (GPU 2)</strong>: Processes layers 16-23</li>
                                 <li><strong>Stage 4 (GPU 3)</strong>: Processes layers 24-31, produces output token</li>
                             </ol>
-                            <p><strong>Trade-off</strong>: scaling is real but sub-linear. Our own measurement is 1.66× throughput at 2 nodes (83.2% efficiency) over 1&nbsp;GbE; we have not measured 4 GPUs. Expect gains to depend heavily on interconnect.</p>
+                            <p><strong>Trade-off</strong>: scaling is real but sub-linear. A reported measurement (not re-confirmed in this repository — see <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/master/docs/BENCHMARKS.md#throughput-benchmarks" target="_blank" rel="noopener noreferrer">BENCHMARKS.md</a>) puts 2 nodes at 1.66× throughput (83.2% efficiency) over 1&nbsp;GbE; we have not measured 4 GPUs. Expect gains to depend heavily on interconnect.</p>
                         </div>
                     </div>
 

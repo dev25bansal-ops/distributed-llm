@@ -77,7 +77,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -90,11 +90,11 @@
             <div class="grid">
                 <div class="card">
                     <div class="card-icon">&#129657;</div>
-                    <span class="card-badge">HIPAA Compliant</span>
+                    <span class="card-badge">On-Premise</span>
                     <h2>Healthcare</h2>
                     <p>Run clinical AI models on-premise to analyze patient records, assist diagnosis, and summarize medical literature without data leaving the hospital network.</p>
                     <ul class="card-features">
-                        <li>HIPAA-compliant inference with audit logging</li>
+                        <li>Self-hosted inference with per-request audit logging (not HIPAA certified; no BAA offered)</li>
                         <li>Patient data never leaves your network</li>
                         <li>Medical record summarization</li>
                         <li>Clinical decision support</li>
@@ -105,10 +105,10 @@
                     <div class="card-icon">&#128176;</div>
                     <span class="card-badge">On-Premise</span>
                     <h2>Finance</h2>
-                    <p>Deploy trading models and risk analysis on your own infrastructure. Meet regulatory requirements while maintaining sub-millisecond latency for time-sensitive operations.</p>
+                    <p>Deploy trading models and risk analysis on your own infrastructure. Meet regulatory requirements while maintaining low latency for time-sensitive operations on your hardware.</p>
                     <ul class="card-features">
                         <li>On-premise trading model inference</li>
-                        <li>Regulatory compliance (SOX, PCI-DSS)</li>
+                        <li>Self-hosted data control (your organization owns SOX/PCI-DSS compliance)</li>
                         <li>Real-time risk analysis</li>
                         <li>Fraud detection pipelines</li>
                     </ul>
@@ -157,12 +157,12 @@
                     <div class="card-icon">&#128300;</div>
                     <span class="card-badge">Federated Learning</span>
                     <h2>Research</h2>
-                    <p>Run federated learning experiments across distributed GPU clusters. Train models on sensitive datasets without centralizing data, with built-in differential privacy.</p>
+                    <p>Run federated LoRA fine-tuning experiments across distributed GPU clusters (<code>distllm model federate train</code>). Train models on private datasets without centralizing data; a demo shows optional differential-privacy noise and accounting.</p>
                     <ul class="card-features">
-                        <li>Federated learning with differential privacy</li>
-                        <li>Secure aggregation protocols</li>
+                        <li>Federated LoRA fine-tuning (<code>FederatedFineTuner</code>)</li>
+                        <li>Optional differential-privacy noise + RDP accounting (demo)</li>
+                        <li>Secure aggregation not wired into the CLI path</li>
                         <li>Cross-institution collaboration</li>
-                        <li>Reproducible experiment tracking</li>
                     </ul>
                 </div>
             </div>
