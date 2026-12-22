@@ -228,6 +228,9 @@ class GossipTransport:
         self._transfer = KVCacheTransfer(max_bandwidth=max_bandwidth)
         self._session = None
         self._hmac_key: str | None = hmac_key
+        # Previous key accepted during a rotation overlap window (mirrors
+        # GossipProtocol._overlap_hmac_key); None outside an overlap.
+        self._overlap_hmac_key: str | None = None
         # Wire scheme for peer calls.  Explicit arg wins; otherwise the
         # DISTLLM_GOSSIP_SCHEME env var; default plain "http" (legacy).
         # "https" uses the same peer host:port but TLS (httpx verifies certs).
@@ -294,10 +297,15 @@ class GossipTransport:
             # Unserializable / huge-int / deeply nested hostile bodies are
             # simply invalid signatures, never a verifier crash.
             return False
-        expected = hmac.new(
-            self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
-        ).hexdigest()
-        return hmac.compare_digest(signature, expected)
+        for key in (self._hmac_key, self._overlap_hmac_key):
+            if not key:
+                continue
+            expected = hmac.new(
+                key.encode(), msg=serialized, digestmod=hashlib.sha256
+            ).hexdigest()
+            if hmac.compare_digest(signature, expected):
+                return True
+        return False
 
     def _get_session(self):
         if self._session is None:

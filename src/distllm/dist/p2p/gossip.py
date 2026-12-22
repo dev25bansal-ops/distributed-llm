@@ -1432,6 +1432,24 @@ class GossipReplicator:
                 if not getattr(self._client._transport, '_hmac_key', None):
                     self._client._transport._hmac_key = hmac_key
 
+    def _sync_transport_hmac_key(self) -> None:
+        """Refresh the client transport's HMAC key from the protocol.
+
+        Called after ``check_key_rotation()``: rotation replaces
+        ``protocol._hmac_key`` (and stores the old one as the overlap key),
+        so a transport still holding the old key would sign outgoing messages
+        with a key the protocol no longer treats as current.
+        """
+        transport = getattr(self._client, "_transport", None)
+        if transport is None:
+            return
+        current = getattr(self._protocol, "_hmac_key", None)
+        if current and getattr(transport, "_hmac_key", None) != current:
+            transport._hmac_key = current
+        overlap = getattr(self._protocol, "_overlap_hmac_key", None)
+        if hasattr(transport, "_overlap_hmac_key") and getattr(transport, "_overlap_hmac_key", None) != overlap:
+            transport._overlap_hmac_key = overlap
+
     def start(self) -> None:
         if self._running:
             return
@@ -1578,6 +1596,11 @@ class GossipReplicator:
         if self._enable_key_rotation:
             self._protocol._cleanup_overlap_key()
             self._protocol.check_key_rotation()
+            # Keep the wire transport in step with the protocol's key: the
+            # transport received the key once at construction and would
+            # otherwise keep signing with the pre-rotation key (the peer
+            # rejects every response during the rotation overlap).
+            self._sync_transport_hmac_key()
 
         # Use adaptive fanout based on current cluster size
         effective_fanout = self._compute_fanout()
