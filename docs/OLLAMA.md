@@ -4,14 +4,14 @@
 > `OllamaBackendAdapter` is a registered DistLLM backend under the name `ollama`.
 > Setting `hardware.preferred_backend: ollama` in `config.yaml` (or
 > `DISTLLM_HARDWARE__PREFERRED_BACKEND=ollama`) makes the API server
-> (`distllm api` / `api/server.py` → `create_coordinator`) serve coordinator
+> (`distllm-api --config config.yaml` / `python -m distllm.api.server --config config.yaml` → `create_coordinator`) serve coordinator
 > requests through that Ollama server via `RemoteHttpStrategy`:
 > `coordinator.generate()`, `generate_async()`, SSE streaming,
 > `/v1/completions`, `/v1/chat/completions`, and the readiness probes all
 > reach the Ollama `/api/generate` endpoint. What is **not** wired: Ollama is
 > generate-only so it can never be a layer-parallel cluster **worker**
 > (`distllm cluster join`); there is no CLI command to add an Ollama node;
-> `distllm run` / `distllm-coordinator` do not honour `preferred_backend`;
+> `distllm system run` / `distllm-coordinator` / `distllm system api` do not load `DistLLMSettings` into `create_coordinator`, so they do not honour `preferred_backend`;
 > and token counts/usage and `response_format` constraints on the remote path
 > are estimated/not applied. See [NOT YET SUPPORTED](#not-yet-supported) for
 > the exact gaps. Design: [`docs/arch/ollama_registry_integration_design.md`](arch/ollama_registry_integration_design.md).
@@ -317,7 +317,8 @@ the coordinator automatically:
 
 ```bash
 # config.yaml has hardware.preferred_backend: ollama + ollama.base_url: http://MACHINE_B:11434
-distllm api --host 0.0.0.0 --port 8000
+distllm-api --config config.yaml --host 0.0.0.0 --port 8000
+# (equivalently: python -m distllm.api.server --config config.yaml --host 0.0.0.0 --port 8000)
 ```
 
 Then every request path reaches the Ollama server:
@@ -391,8 +392,8 @@ document does not invent them.
 | Capability | Status | Evidence |
 |---|---|---|
 | Set `ollama.base_url` / `timeout_s` / `keep_alive` via `config.yaml` or env var | **SUPPORTED.** `OllamaSettings` section `ollama:` in `config.yaml` / `DISTLLM_OLLAMA__BASE_URL`, `DISTLLM_OLLAMA__TIMEOUT_S`, `DISTLLM_OLLAMA__KEEP_ALIVE`; build the adapter with `OllamaBackendConfig.from_settings(settings)`. | `config/_backends.py:84-107`; `config/settings.py:238`; `backends/ollama_backend.py:19-36` |
-| `hardware.preferred_backend: ollama` accepted and honoured by the API server coordinator | **SUPPORTED.** `create_coordinator()` reads it, selects the adapter with `select_backend(preferred_backend="ollama", require_forward=False)`, builds it from `settings.ollama` and passes `remote_backend=` to `Coordinator`; the engine serves through `RemoteHttpStrategy`. (`distllm run` / `distllm-coordinator` do not load settings into `create_coordinator`, so only the API-server entry point honours it.) | `api/server_coordinator.py::_configured_preferred_backend`, `_build_remote_backend`; `core/coordinator_config.py` (`preferred_backend`, `ollama` fields); `core/inference_engine.py::_select_strategy` |
-| CLI command to add an Ollama node / select it as a cluster backend | **NOT YET SUPPORTED.** No CLI command references `ollama` (the only CLI hit is `distllm model search --source ollama`, which searches the online ollama.com library catalogue and does not contact any Ollama server). `distllm api` with `preferred_backend: ollama` in config/env is the supported entry point. | `cli/main.py:653-702`; `models/catalog.py:189-233` |
+| `hardware.preferred_backend: ollama` accepted and honoured by the API server coordinator | **SUPPORTED.** `create_coordinator()` reads it, selects the adapter with `select_backend(preferred_backend="ollama", require_forward=False)`, builds it from `settings.ollama` and passes `remote_backend=` to `Coordinator`; the engine serves through `RemoteHttpStrategy`. (`distllm system run` / `distllm-coordinator` / `distllm system api` do not load settings into `create_coordinator`, so only the `distllm-api` / `python -m distllm.api.server` entry point honours it.) | `api/server_coordinator.py::_configured_preferred_backend`, `_build_remote_backend`; `core/coordinator_config.py` (`preferred_backend`, `ollama` fields); `core/inference_engine.py::_select_strategy` |
+| CLI command to add an Ollama node / select it as a cluster backend | **NOT YET SUPPORTED.** No CLI command references `ollama` (the only CLI hit is `distllm model search --source ollama`, which searches the online ollama.com library catalogue and does not contact any Ollama server). `distllm-api --config config.yaml` (or `python -m distllm.api.server --config config.yaml`) with `preferred_backend: ollama` in config/env is the supported entry point. | `cli/main.py:653-702`; `models/catalog.py:189-233` |
 | Coordinator routing completions to Ollama (single-node serving) | **SUPPORTED.** `api/server_coordinator.py::create_coordinator()` resolves the registry adapter when `hardware.preferred_backend == "ollama"` and passes it as `Coordinator(remote_backend=...)`; `InferenceEngine._select_strategy()` returns `RemoteHttpStrategy`, which bridges the async adapter to sync generate/stream. Streaming (`api/streaming.py`), `/v1/completions`, `/v1/chat/completions`, `/health`, `/ready` all handle the remote path. Pinned by [`tests/lint/test_backend_registry_separation.py`](../tests/lint/test_backend_registry_separation.py) (the coordinator factory is the only serving registry consumer). Integration design: [`docs/arch/ollama_registry_integration_design.md`](arch/ollama_registry_integration_design.md). | `api/server_coordinator.py::_build_remote_backend`; `core/strategies/remote_http.py`; `core/inference_engine.py::__init__/_select_strategy`; `api/streaming.py::_generate_tokens`; `api/routes/health.py::readiness_check` |
 | Cluster **worker** layer-parallel use of Ollama (`distllm cluster join` / `forward()`) | **NOT YET SUPPORTED (and impossible as designed).** Ollama is generate-only (`supports_forward() is False`); `WorkerNode.load_model()` builds a `ModelPartitioner` directly and `select_backend()` never returns Ollama for the pipeline forward path. | `dist/worker.py:75,121-135,223`; `backends/protocol.py:261-279`; `backends/registry.py:489-511` |
 | `distllm benchmark verify run --backend ollama` running through Ollama | **NOT YET SUPPORTED / ignored.** `select_backend(preferred_backend="ollama")` uses the default `require_forward=True`, which filters out generate-only backends and auto-selects another backend; `AccuracyVerifier` always uses `ModelPartitioner` and never reads `_backend_name`. | `cli/verify.py:41`; `verification/runner.py:74-91`; `backends/registry.py:489-511` |
@@ -417,7 +418,7 @@ All failure behavior below is the adapter's actual error handling.
 | `forward()` raises `NotImplementedError: OllamaBackendAdapter is generate-only and does not support layer-level forward()` | You tried to use the Ollama adapter as a pipeline worker (`forward()` path). | `GenerateOnly.forward()` always raises; `supports_forward() is False`. | Expected — Ollama cannot do layer-level forward. Use `generate()` / `generate_stream()` only. |
 | `select_backend(preferred_backend="ollama")` does not return Ollama | Default `require_forward=True` filters generate-only backends; a warning is logged and auto-select returns another backend. | `registry.py:489-511`. | Call `select_backend(preferred_backend="ollama", require_forward=False)` or `get_backend("ollama")` directly. |
 | `distllm benchmark verify run --backend ollama` still runs on PyTorch | The verify runner ignores the backend for execution and uses `ModelPartitioner`. | `verification/runner.py:74-91`, `_backend_name` is never read. | Not supported — see [NOT YET SUPPORTED](#not-yet-supported). |
-| `preferred_backend: ollama` in config/env does not change what runs | You started `distllm run` or `distllm-coordinator` (neither loads `DistLLMSettings` into `create_coordinator`), or `local=True` was passed together with a non-remote path. | Only `create_coordinator(settings=...)` — used by `distllm api` / `api/server.py` — reads `settings.hardware.preferred_backend`. | Start the API server with the config (`distllm api --config config.yaml`), or pass `Coordinator(model_name=..., remote_backend=adapter)` directly (Step 7). |
+| `preferred_backend: ollama` in config/env does not change what runs | You started `distllm system run`, `distllm system api`, or `distllm-coordinator` (none loads `DistLLMSettings` into `create_coordinator`), or `local=True` was passed together with a non-remote path. | Only `create_coordinator(settings=...)` — used by `distllm-api` / `python -m distllm.api.server --config ...` — reads `settings.hardware.preferred_backend`. | Start the API server with the config (`distllm-api --config config.yaml`), or pass `Coordinator(model_name=..., remote_backend=adapter)` directly (Step 7). |
 | `/ready` returns 503 `Remote backend 'OllamaBackendAdapter' is not reachable` | `load_model()` (`GET {base_url}/api/tags`) returned False — server down / wrong `ollama.base_url`. | `api/routes/health.py::readiness_check` probes `adapter.load_model()` in a thread; False → 503. | Fix connectivity (`curl http://MACHINE_B:11434/api/tags`), then retry — no restart needed. |
 | `coordinator.generate()` raises `NetworkError: Remote backend request failed: ...` | The adapter raised an `httpx.HTTPError` (non-2xx from `/api/generate`, connection refused, timeout). | `RemoteHttpStrategy._wrap_error` wraps `httpx.HTTPError` as `NetworkError` with a remediation hint; the API renders it as a 500 with the message. | Check the model tag (`ollama pull <tag>`) and `ollama.base_url` / `timeout_s`. |
 | `generate_batch()` / `RequestPipeline.generate_async()` raises `BatchError: ... not supported with a remote backend adapter` | The scheduler batch path decodes token ids with the local tokenizer and cannot drive a generate-only adapter. | `RequestPipeline._reject_remote_backend` raises `BatchError`. | Use `coordinator.generate()` (or `coordinator.generate_async()`, which falls back to the background-thread path). |
@@ -430,8 +431,8 @@ All failure behavior below is the adapter's actual error handling.
   hand-off. `supports_forward()` is `False`.
 - **Single-node coordinator backend only.** The API server honours
   `hardware.preferred_backend: ollama` (Step 7), but Ollama can never be a
-  layer-parallel **worker** (`distllm cluster join`), and `distllm run` /
-  `distllm-coordinator` do not wire settings into the coordinator yet. Token
+  layer-parallel **worker** (`distllm cluster join`), and `distllm system run` /
+  `distllm-coordinator` / `distllm system api` do not wire settings into the coordinator yet. Token
   counts/usage on the remote path are estimated (no local tokenizer), and
   `response_format` constraints / logprobs / structured-output masks are not
   applied to remote generations (the Ollama adapter does not accept token-level

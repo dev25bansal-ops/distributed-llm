@@ -173,7 +173,7 @@ new seam (this design) rather than a one-line change.
   (`core/coordinator_cli.py`) do not load `DistLLMSettings` into
   `create_coordinator`** in the same way the API server does, so
   `preferred_backend: ollama` from `config.yaml`/env is honoured by
-  `distllm api` / `api/server.py` (`create_coordinator(..., settings=settings)`)
+  `distllm-api --config config.yaml` / `python -m distllm.api.server` (`create_coordinator(..., settings=settings)`)
   only — other entry points keep their existing call signatures.  They still
   accept `remote_backend=` on `Coordinator` directly.
 - **Token counts on the remote path are estimated** (char heuristic) in
