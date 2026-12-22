@@ -33,8 +33,6 @@ jobs:
         run: pip install -e ".[dev,testing]"
       - uses: ./.github/actions/generate-protobuf
 
-      - uses: ./.github/actions/generate-protobuf
-
       - name: Download previous baseline
         # Artifact holds results.json at its root; extract into its own dir so
         # it cannot collide with the fresh run's benchmarks/results.json.
@@ -43,9 +41,6 @@ jobs:
           name: benchmark-baseline
           path: benchmarks/baseline/
         continue-on-error: true
-
-      - name: Generate protobuf modules
-        run: make proto
 
       - name: Run pytest benchmarks
         run: |

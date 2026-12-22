@@ -273,6 +273,11 @@ jobs:
     needs: [lint]
     steps:
       - uses: actions/checkout@v4
+      # The host-side generate-protobuf step below runs pip/python; without
+      # setup-python the runner's bare interpreter is not guaranteed.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Start cluster
         run: |
           docker compose -f tests/dist/integration/docker-compose.yml up --build -d coordinator node_0 node_1
