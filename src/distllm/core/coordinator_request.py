@@ -119,8 +119,16 @@ class RequestHandler:
         c = self.coordinator
         request_id = kwargs.pop("request_id", None) or str(uuid.uuid4())
 
+        # NEW-3: a remote backend coordinator has no local tokenizer and the
+        # batch scheduler cannot drive a generate-only adapter; go straight to
+        # the background-thread path (which calls generate() →
+        # RemoteHttpStrategy → adapter.generate()).
+        from distllm.core.strategies.remote_http import get_remote_backend
+
+        remote_backend = get_remote_backend(c)
+
         # Try the real batch scheduler path first
-        if c._batch_scheduler is not None and c.tokenizer is not None:
+        if remote_backend is None and c._batch_scheduler is not None and c.tokenizer is not None:
             try:
                 from distllm.core.request_pipeline import RequestPipeline
 

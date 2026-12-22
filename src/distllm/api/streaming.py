@@ -150,12 +150,15 @@ def ensure_streaming_available(coord: Any) -> None:
     call this before returning a StreamingResponse so the failure surfaces as
     a real HTTP error (500, code ``config_error``) instead.
 
-    Mirrors the dispatch conditions of :func:`_generate_tokens`: the local
-    partitioner (directly or on the inference engine) serves single-node
+    Mirrors the dispatch conditions of :func:`_generate_tokens`: a configured
+    remote backend adapter (NEW-3) streams through ``RemoteHttpStrategy``; the
+    local partitioner (directly or on the inference engine) serves single-node
     installs; a non-empty ``node_order`` serves distributed pipelines.
     """
     if coord is None:
         # Routes raise their own 503 when no coordinator is loaded at all.
+        return
+    if _remote_backend_of(coord) is not None:
         return
     partitioner = getattr(coord, "local_partitioner", None)
     if partitioner is None:
@@ -166,6 +169,18 @@ def ensure_streaming_available(coord: Any) -> None:
     raise ConfigError(
         "No nodes registered in the pipeline", context={"action": "stream"}
     )
+
+
+def _remote_backend_of(coord: Any) -> Any:
+    """Return *coord*'s remote backend adapter, or None.
+
+    ``object.__getattribute__``-based lookup keeps MagicMock coordinators
+    (which fabricate any attribute on ``getattr``) from reading as having a
+    remote backend configured.
+    """
+    from distllm.core.strategies.remote_http import get_remote_backend
+
+    return get_remote_backend(coord)
 
 
 async def _stream_zero_tokens(
@@ -270,6 +285,32 @@ async def _generate_tokens(
     local_tokenizer = getattr(local_coord, 'tokenizer', None)
     local_partitioner = getattr(local_coord, 'local_partitioner', None)
     local_node_order = getattr(local_coord, 'node_order', None) or []
+
+    # NEW-3: a configured remote backend adapter (e.g. Ollama) streams
+    # directly from the adapter's async generate_stream(). It wins over the
+    # local/distributed branches, mirroring InferenceEngine._select_strategy
+    # precedence. There is no local tokenizer on this path, so no
+    # token-level constraint is built (logprobs are remote-unsupported too).
+    remote_backend = _remote_backend_of(local_coord)
+    if remote_backend is not None:
+        from distllm.core.strategies.remote_http import RemoteHttpStrategy
+
+        try:
+            engine = object.__getattribute__(local_coord, "_inference_engine")
+        except AttributeError:
+            engine = local_coord
+        if engine is None:
+            engine = local_coord
+        strategy = RemoteHttpStrategy(engine)
+        stream_start = time.monotonic()
+        first = True
+        async for token_text in strategy.generate_stream_nowait(
+            prompt, max_tokens, temperature, top_p, top_k,
+        ):
+            ttft = (time.monotonic() - stream_start) if first else None
+            first = False
+            yield token_text, None, ttft
+        return
 
     # Build constraint from response_format if provided
     constraint = None

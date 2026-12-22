@@ -1504,7 +1504,11 @@ class Coordinator:
 
     def start(self, blocking: bool = True, on_stop: Callable | None = None,
               health_check_interval_s: float = 10.0) -> None:
-        if self.tokenizer is None:
+        # NEW-3: a remote backend coordinator serves from the remote server
+        # (e.g. Ollama) and its model_name is an Ollama tag, not a HuggingFace
+        # repo — do not attempt to download a tokenizer for it.  Token counts
+        # for the remote path are estimated (api/routes/chat.py).
+        if self.tokenizer is None and getattr(self._inference_engine, "_remote_backend", None) is None:
             self.tokenizer = AutoTokenizer.from_pretrained(
                 self.model_name,
                 trust_remote_code=self.trust_remote_code,

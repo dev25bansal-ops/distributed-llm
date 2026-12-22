@@ -403,7 +403,7 @@ class InferenceEngine:
                 — the engine picks the best strategy automatically based on
                 the model and draft-model configuration.
         """
-        if self._remote_backend is not None:
+        if getattr(self, "_remote_backend", None) is not None:
             if spec_method:
                 logger.debug(
                     f"spec_method='{spec_method}' ignored: remote backend "
