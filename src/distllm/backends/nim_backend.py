@@ -35,7 +35,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import validate_model_name
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
 
 # ── Constants ────────────────────────────────────────────────────────
@@ -226,6 +226,7 @@ class NimNodeAdapter(BackendAdapter):
         """
         logger.info(f"[NIM] Connecting to NIM endpoint at {self.api_url}")
 
+        self.state = BackendState.LOADING
         # Test connectivity
         try:
             import httpx
@@ -258,6 +259,7 @@ class NimNodeAdapter(BackendAdapter):
 
             logger.info(f"[NIM] NIM endpoint ready: {self.api_url}")
         except ImportError as e:
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 "httpx is required for the NIM backend. "
@@ -267,10 +269,12 @@ class NimNodeAdapter(BackendAdapter):
             # Failed-load path: release the HTTP client created above so a
             # later health_check()/generate() cannot observe a half-connected
             # session after load_model() raised.
+            self.state = BackendState.ERROR
             self._close_session()
             raise
         except Exception as e:
             self._session = None
+            self.state = BackendState.ERROR
             logger.error(f"[NIM] Failed to connect to {self.api_url}: {e}")
             raise ModelLoadError(self.model_name, str(e)) from e
 
@@ -300,6 +304,8 @@ class NimNodeAdapter(BackendAdapter):
             except Exception:
                 # CQ-08: intentional fail-open: fallback default assigned on failure.
                 self._tokenizer = None
+
+        self.state = BackendState.READY
 
     def forward(
         self,
@@ -742,6 +748,8 @@ class NimNodeAdapter(BackendAdapter):
                 torch.cuda.empty_cache()
 
         self._tokenizer = None
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     # ── Tokenizer ────────────────────────────────────────────────────
 

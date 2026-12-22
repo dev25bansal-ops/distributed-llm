@@ -50,12 +50,18 @@ def test_load_model_raises_oomerror(monkeypatch):
 
 
 def test_forward_raises_oomerror(monkeypatch):
+    from distllm.backends.protocol import BackendState
+
     adapter = object.__new__(VLLMNodeAdapter)
     adapter.model_name = "test/model"
     adapter._llm = types.SimpleNamespace()
     adapter._tokenizer = types.SimpleNamespace(decode=lambda *a, **k: "x")
     adapter._is_pipeline_mode = False
     adapter._model = types.SimpleNamespace()
+    # BackendAdapter now carries a class-level ``state`` default
+    # (UNINITIALIZED); forward() rejects non-READY states, so mark this
+    # fake loaded adapter READY to reach the generate() OOM path under test.
+    adapter.state = BackendState.READY
 
     def boom_generate(*a, **k):
         raise torch.cuda.OutOfMemoryError("CUDA out of memory")

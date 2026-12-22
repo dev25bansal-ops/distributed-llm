@@ -25,16 +25,22 @@ import time
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
-import numpy as np
 from distllm._optional_deps import optional_import
 
 torch = optional_import("torch")
 from loguru import logger
 
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
 
 # ── Helpers ──────────────────────────────────────────────────────────
+
+def _require_numpy():
+    """Import numpy lazily (heavy; only needed on the infer/generate paths)."""
+    import numpy as np
+
+    return np
+
 
 _TRITON_PROTOCOLS = ("http", "grpc")
 """Supported Triton client protocols."""
@@ -74,8 +80,9 @@ def _import_tritonclient(protocol: str):
             ) from e
 
 
-def _np_to_triton_dtype(np_dtype: np.dtype) -> str:
+def _np_to_triton_dtype(np_dtype: Any) -> str:
     """Map a NumPy dtype to a Triton data-type string."""
+    np = _require_numpy()
     mapping = {
         np.dtype("bool"): "TYPE_BOOL",
         np.dtype("int8"): "TYPE_INT8",
@@ -209,6 +216,7 @@ class TritonNodeAdapter(BackendAdapter):
             f"[Triton] Connecting to {self.triton_url} "
             f"(protocol={self.protocol}, model={self.model_name})"
         )
+        self.state = BackendState.LOADING
 
         try:
             client_mod, grpc_pb2, infer_resp_cls = _import_tritonclient(self.protocol)
@@ -233,15 +241,18 @@ class TritonNodeAdapter(BackendAdapter):
                     **self._client_kwargs,
                 )
         except ImportError:
+            self.state = BackendState.ERROR
             raise
         except Exception as e:
             self._client = None
+            self.state = BackendState.ERROR
             logger.error(f"[Triton] Failed to create client for {self.triton_url}: {e}")
             raise ModelLoadError(self.model_name, str(e)) from e
 
         # Verify server is live and model is ready
         if not self._probe_server_ready():
             self._client = None
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 f"Triton server at {self.triton_url} is not ready",
@@ -249,6 +260,7 @@ class TritonNodeAdapter(BackendAdapter):
 
         if not self._probe_model_ready():
             self._client = None
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 f"Model {self.model_name!r} is not ready on Triton at {self.triton_url}. "
@@ -308,6 +320,7 @@ class TritonNodeAdapter(BackendAdapter):
             f"[Triton] Model {self.model_name} ready on {self.triton_url}"
         )
         self._load_tokenizer()
+        self.state = BackendState.READY
 
     # ── Tokenizer ────────────────────────────────────────────────────
 
@@ -447,7 +460,7 @@ class TritonNodeAdapter(BackendAdapter):
         return self._forward_grpc(input_np)
 
     def _forward_http(
-        self, input_np: np.ndarray
+        self, input_np: Any
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]]]:
         """HTTP protocol forward pass."""
         import tritonclient.http as http_client
@@ -482,7 +495,7 @@ class TritonNodeAdapter(BackendAdapter):
         return logits, []
 
     def _forward_grpc(
-        self, input_np: np.ndarray
+        self, input_np: Any
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]]]:
         """gRPC protocol forward pass."""
         import tritonclient.grpc as grpc_client
@@ -646,6 +659,7 @@ class TritonNodeAdapter(BackendAdapter):
             )
         if not prompts:
             return []
+        np = _require_numpy()
         seqs: list[list[int]] = [self._encode(p) for p in prompts]
         prompt_lens = [len(s) for s in seqs]
         finished = [len(s) == 0 for s in seqs]
@@ -687,7 +701,7 @@ class TritonNodeAdapter(BackendAdapter):
 
         return client_mod, client_mod.InferInput, client_mod.InferRequestedOutput
 
-    def _infer_once(self, input_np: np.ndarray) -> Any:
+    def _infer_once(self, input_np: Any) -> Any:
         """One Infer RPC for an int32 ``(batch, seq)`` array."""
         _, infer_input_cls, infer_output_cls = self._infer_module()
         input_name = self._get_input_name("input_ids")
@@ -717,6 +731,7 @@ class TritonNodeAdapter(BackendAdapter):
         previous behaviour); ``temperature``/``top_p`` are accepted for
         signature compatibility and ignored.
         """
+        np = _require_numpy()
         hist = list(input_ids)
         for _ in range(max_tokens):
             window = hist[-self.max_context:] if self.max_context else hist
@@ -762,6 +777,7 @@ class TritonNodeAdapter(BackendAdapter):
         input_ids = self._encode(prompt)
         if not input_ids:
             return
+        np = _require_numpy()
         hist = list(input_ids)
         emitted = 0  # number of generated ids already yielded
         for _ in range(max_tokens):
@@ -904,6 +920,8 @@ class TritonNodeAdapter(BackendAdapter):
             self._model_config = {}
             self._tokenizer = None
             logger.info(f"[Triton] Connection to {self.triton_url} closed")
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     # ── Metadata classmethods ────────────────────────────────────────
 

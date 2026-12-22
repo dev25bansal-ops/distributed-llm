@@ -10,9 +10,13 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import resolve_trust_remote_code, validate_model_name
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
-from distllm.models.partitioner import ModelPartitioner
+
+# NOTE: ``distllm.models.partitioner`` is imported lazily inside
+# ``load_model()`` — importing it at module scope drags in torch and
+# transformers, defeating the lazy built-in registration done by
+# ``distllm.backends._register_builtins``.
 
 
 class PyTorchNodeAdapter(BackendAdapter):
@@ -59,7 +63,7 @@ class PyTorchNodeAdapter(BackendAdapter):
         self.total_layers = total_layers
         self._trust_remote_code = resolve_trust_remote_code(trust_remote_code)
 
-        self.partitioner: ModelPartitioner | None = None
+        self.partitioner: Any | None = None
         self._is_first = layer_start == 0
         self._is_last = layer_end >= total_layers - 1
 
@@ -71,6 +75,9 @@ class PyTorchNodeAdapter(BackendAdapter):
 
     def load_model(self):
         """Load assigned model layers via ModelPartitioner."""
+        from distllm.models.partitioner import ModelPartitioner
+
+        self.state = BackendState.LOADING
         target_device = self._get_device()
 
         try:
@@ -87,9 +94,11 @@ class PyTorchNodeAdapter(BackendAdapter):
             )
         except Exception as e:
             self.partitioner = None
+            self.state = BackendState.ERROR
             logger.error(f"[PyTorch] Failed to load model {self.model_name}: {e}")
             raise ModelLoadError(self.model_name, str(e)) from e
 
+        self.state = BackendState.READY
         logger.info(
             f"[PyTorch] Model loaded: {self.model_name} "
             f"layers {self.layer_start}-{self.layer_end} of {self.total_layers}"
@@ -147,6 +156,8 @@ class PyTorchNodeAdapter(BackendAdapter):
                 # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
                 pass
             logger.info("[PyTorch] Engine shut down")
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     @classmethod
     def display_name(cls) -> str:

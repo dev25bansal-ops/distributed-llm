@@ -13,6 +13,8 @@ models on NVIDIA GPUs.
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import warnings
 from typing import Any
 
@@ -22,7 +24,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import validate_model_path
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError, OOMError
 
 
@@ -36,13 +38,21 @@ _EXPERIMENTAL_WARNING = (
     "API surface and behavior may change without notice."
 )
 
-try:
-    from exllamav2 import ExLlamaV2Config, ExLlamaV2Tokenizer
-    from exllamav2.generator import ExLlamaV2BaseGenerator, ExLlamaV2Sampler
 
-    HAS_EXLLAMA = True
-except ImportError:
-    HAS_EXLLAMA = False
+def _find_spec(name: str) -> bool:
+    """True when *name* is importable, WITHOUT importing it (lazy SDK check)."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+# Backward-compatible module flag: evaluates lazily on attribute lookup so
+# importing this module never imports exllamav2 (heavy).
+def __getattr__(name: str):
+    if name == "HAS_EXLLAMA":
+        return _find_spec("exllamav2")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ExLlamaV2NodeAdapter(BackendAdapter):
@@ -95,7 +105,9 @@ class ExLlamaV2NodeAdapter(BackendAdapter):
         self._generator = None
 
     def load_model(self) -> None:
-        if not HAS_EXLLAMA:
+        self.state = BackendState.LOADING
+        if not _find_spec("exllamav2"):
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 "exllamav2 not installed. Install with: "
@@ -121,10 +133,12 @@ class ExLlamaV2NodeAdapter(BackendAdapter):
             logger.info(f"[ExLlamaV2] Model loaded: {self.model_name}")
         except Exception as e:
             self._model = None
+            self.state = BackendState.ERROR
             logger.error(f"[ExLlamaV2] Failed to load model: {e}")
             if _is_oom(e):
                 raise OOMError(self.model_name, detail=str(e)) from e
             raise ModelLoadError(self.model_name, str(e)) from e
+        self.state = BackendState.READY
 
     def forward(
         self,
@@ -227,6 +241,8 @@ class ExLlamaV2NodeAdapter(BackendAdapter):
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             logger.info("[ExLlamaV2] Engine shut down")
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     def generate(
         self,
@@ -260,7 +276,7 @@ class ExLlamaV2NodeAdapter(BackendAdapter):
 
     @classmethod
     def is_available(cls) -> bool:
-        return HAS_EXLLAMA
+        return _find_spec("exllamav2")
 
     @classmethod
     def priority_for(cls, device_type: str) -> int:
