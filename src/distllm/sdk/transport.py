@@ -106,7 +106,9 @@ def _parse_error_body(response: httpx.Response) -> dict:
     body: dict = {}
     try:
         parsed = response.json()
-    except (json.JSONDecodeError, httpx.DecodingError, ValueError):
+    except (json.JSONDecodeError, httpx.DecodingError, ValueError, httpx.ResponseNotRead, RuntimeError):
+        # ResponseNotRead: an async stream's body is not buffered, so the
+        # non-streaming error path cannot read it (best-effort body parse).
         return body
     if isinstance(parsed, dict):
         body = parsed
@@ -314,12 +316,24 @@ def _raise_stream_error(response: httpx.Response) -> None:
     ApiError hierarchy); the streaming methods previously called
     ``response.raise_for_status()`` directly, so callers catching
     ``ApiError`` missed streaming failures (httpx.HTTPStatusError leaked).
+    For an async stream use :func:`_araise_stream_error` instead — the body
+    of an ``async with client.stream(...)`` response is async-only.
     """
     status = getattr(response, "status_code", None)
     if not isinstance(status, int) or status < 400:
         return
     with contextlib.suppress(Exception):
         response.read()
+    raise _map_http_error(status, _parse_error_body(response))
+
+
+async def _araise_stream_error(response: httpx.Response) -> None:
+    """Async twin of :func:`_raise_stream_error` — awaits the error body."""
+    status = getattr(response, "status_code", None)
+    if not isinstance(status, int) or status < 400:
+        return
+    with contextlib.suppress(Exception):
+        await response.aread()
     raise _map_http_error(status, _parse_error_body(response))
 
 
@@ -335,4 +349,5 @@ __all__ = [
     "_async_request_raw_with_retry",
     "_sync_request_raw_with_retry",
     "_raise_stream_error",
+    "_araise_stream_error",
 ]

@@ -15,6 +15,7 @@ from distllm_sdk.errors import AuthenticationError, RateLimitError, TimeoutError
 from distllm_sdk.streaming import parse_sse_stream_async, parse_sse_stream_sync
 from distllm_sdk.transport import (
     RetryConfig,
+    _araise_stream_error,
     _compute_delay,
     _enum_value,
     _map_http_error,
@@ -491,7 +492,7 @@ class DistLLMClient(_BaseClient):
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            _raise_stream_error(response)
+            await _araise_stream_error(response)
             async for event in parse_sse_stream_async(response):
                 if "choices" in event and event["choices"]:
                     delta = event["choices"][0].get("delta", {})
@@ -537,7 +538,7 @@ class DistLLMClient(_BaseClient):
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            _raise_stream_error(response)
+            await _araise_stream_error(response)
             # Yield text STRINGS matching chat_completions_stream (W2-39 /
             # A2-8): the parser emits full SSE event dicts, but callers
             # expect the same item type from both stream methods. The server

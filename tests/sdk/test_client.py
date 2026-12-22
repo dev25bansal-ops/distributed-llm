@@ -1522,3 +1522,95 @@ class TestTypesExceptions:
         from distllm.sdk.types import ApiError
         e = ApiError("msg", request_id="req-1")
         assert e.request_id == "req-1"
+
+
+# ===========================================================================
+# Streaming error mapping (finding #7): a non-2xx SSE response raises the
+# typed ApiError hierarchy, including when the body is async-only (unbuffered).
+# ===========================================================================
+
+
+class _AsyncOnlyStream(httpx.AsyncByteStream):
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    async def __aiter__(self):
+        yield self._data
+
+
+class _SyncOnlyStream(httpx.SyncByteStream):
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def __iter__(self):
+        yield self._data
+
+
+def _error_stream_transport(status: int, message: str, *, sync: bool):
+    body = json.dumps({"error": {"message": message}}).encode()
+
+    def handler(request):
+        stream = _SyncOnlyStream(body) if sync else _AsyncOnlyStream(body)
+        return httpx.Response(
+            status, stream=stream, headers={"content-type": "application/json"}
+        )
+
+    return httpx.MockTransport(handler)
+
+
+class TestStreamingErrorMapping:
+    @pytest.mark.asyncio
+    async def test_async_chat_stream_non_2xx_raises_typed_api_error(self):
+        from distllm.sdk.types import RateLimitError
+
+        client = DistLLMClient(
+            transport=_error_stream_transport(429, "slow down", sync=False)
+        )
+        try:
+            with pytest.raises(RateLimitError) as exc_info:
+                async for _ in client.chat_completions_stream(
+                    [{"role": "user", "content": "hi"}]
+                ):
+                    pass
+            assert "slow down" in str(exc_info.value)
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
+    async def test_async_completions_stream_non_2xx_raises_typed_api_error(self):
+        from distllm.sdk.types import ApiError
+
+        client = DistLLMClient(
+            transport=_error_stream_transport(503, "down", sync=False)
+        )
+        try:
+            with pytest.raises(ApiError):
+                async for _ in client.completions_stream(prompt="hi"):
+                    pass
+        finally:
+            await client.close()
+
+    def test_sync_chat_stream_non_2xx_raises_typed_api_error(self):
+        from distllm.sdk.types import RateLimitError
+
+        client = DistLLMClientSync(
+            transport=_error_stream_transport(429, "slow down", sync=True)
+        )
+        try:
+            with pytest.raises(RateLimitError) as exc_info:
+                list(client.chat_completions_stream([{"role": "user", "content": "hi"}]))
+            assert "slow down" in str(exc_info.value)
+        finally:
+            client.close()
+
+    def test_sync_completions_stream_non_2xx_raises_typed_api_error(self):
+        from distllm.sdk.types import ApiError
+
+        client = DistLLMClientSync(
+            transport=_error_stream_transport(500, "boom", sync=True)
+        )
+        try:
+            with pytest.raises(ApiError):
+                list(client.completions_stream(prompt="hi"))
+        finally:
+            client.close()

@@ -128,6 +128,18 @@ class TestQuickstart:
                 "gpu_memory_gb": 8.0, "ram_gb": 16.0, "cpu_cores": 4,
             },
         )
+
+        # Pin the hub lookup: the real API is rate-limited/flaky, and a
+        # network error is deliberately non-blocking, which would turn this
+        # into an offline-only failure.
+        def not_found(self, *a, **k):
+            from huggingface_hub.errors import RepositoryNotFoundError
+
+            request = httpx.Request("GET", "https://huggingface.co/api/models/my/own-model")
+            response = httpx.Response(404, request=request)
+            raise RepositoryNotFoundError("not found", response=response)
+
+        monkeypatch.setattr("huggingface_hub.HfApi.model_info", not_found)
         result = runner.invoke(
             app, ["quickstart", "--model", "my/own-model", "--no-start"]
         )
