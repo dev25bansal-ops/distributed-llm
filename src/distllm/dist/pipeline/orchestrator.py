@@ -28,26 +28,52 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-# Optional dependency detection for torch
-_TORCH_AVAILABLE: bool
-try:
+if TYPE_CHECKING:
     import torch
-    _TORCH_AVAILABLE = True
-except ImportError:
-    _TORCH_AVAILABLE = False
+
+
+# torch is an [self-hosted]-extra dependency. This module is imported by
+# core/cluster_manager.py (and therefore by core/coordinator.py) on the
+# coordinator startup path, so a module-scope ``import torch`` made every such
+# import pay torch's ~500 MB import cost. ``_TORCH_AVAILABLE`` and
+# ``_require_torch()`` stay available as lazily-resolved attributes; torch is
+# resolved on first use via ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:
+        return None
+    globals()["torch"] = _t
+    globals()["_TORCH_AVAILABLE"] = True
+    return _t
 
 
 def _require_torch() -> None:
     """Raise a helpful ImportError if torch is not installed."""
-    if not _TORCH_AVAILABLE:
+    if _get_torch() is None:
         raise ImportError(
             "torch is required for pipeline orchestrator; "
             "install with pip install distributed-llm[self-hosted]"
         )
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        mod = _get_torch()
+        if mod is None:
+            raise AttributeError("module 'distllm.dist.pipeline.orchestrator' has no attribute 'torch'")
+        return mod
+    if name == "_TORCH_AVAILABLE":
+        return _get_torch() is not None
+    raise AttributeError(f"module 'distllm.dist.pipeline.orchestrator' has no attribute {name!r}")
 
 
 from distllm.dist.config import WideAreaConfig
@@ -591,6 +617,9 @@ class PipelineOrchestrator:
         Returns:
             Output logits from the last node.
         """
+        torch = _get_torch()
+        if torch is None:
+            _require_torch()
         start_time = time.time()
         self._stats["micro_batched_runs"] += 1
 

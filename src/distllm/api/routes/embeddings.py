@@ -12,8 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # torch is an [self-hosted]-extra dependency; this route module is imported
-# by the api package on the server startup path. The future import above
-# keeps annotations lazy and the guard below defers the import: the server
+# by the api package on the server startup path (api.server -> routes ->
+# embeddings), so a module-scope torch import made every API import pay
+# torch's ~500 MB import cost. The future import above keeps annotations lazy
+# and resolution is deferred to first use via ``_get_torch()``: the server
 # starts without the ML stack and a request that needs tensors gets a clear
 # error instead of a module-load crash.
 class _TorchNotInstalled:
@@ -24,10 +26,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.api.routes.embeddings' has no attribute {name!r}")
 
 from ..api_state import g
 from ..errors import error_openapi_entry
@@ -245,6 +260,7 @@ async def create_embeddings(request: EmbeddingRequest):
                 detail="Embedding generation requires a loaded model. Use --local flag or connect to worker nodes.",
             )
 
+        torch = _get_torch()
         model = coord.local_partitioner.full_model
         device = next(model.parameters()).device
         normalize = request.normalize

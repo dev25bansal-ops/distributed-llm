@@ -365,3 +365,367 @@ def test_deferred_torch_still_raises_helpful_error_when_absent():
     r = _run_import(code)
     assert r["ok"], r["error"]
 
+
+# ── distllm.api package init is a PEP 562 lazy map (PERF-2) ─────────────────
+
+
+def test_import_distllm_api_does_not_load_torch_or_transformers():
+    """distllm/api/__init__.py used to import middleware + server eagerly,
+    executing the whole server stack (coordinator -> torch + transformers,
+    ~650 MB RSS).  The package init is now a lazy map, so a bare
+    `import distllm.api` must stay torch/transformers-free."""
+    r = _run_import("import distllm.api")
+    assert r["ok"], r["error"]
+    assert r["torch"] is False, "import distllm.api pulled torch into sys.modules"
+    assert r["transformers"] is False, (
+        "import distllm.api pulled transformers into sys.modules"
+    )
+
+
+def test_import_distllm_api_loads_no_submodules_eagerly():
+    code = (
+        "import sys, distllm.api\n"
+        "loaded = sorted(m for m in sys.modules if m.startswith('distllm.api.'))\n"
+        "assert not loaded, loaded\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+def test_distllm_api_lazy_map_matches_original_public_api():
+    code = (
+        "import distllm.api as api\n"
+        "expected = {'app', 'create_coordinator', 'main', 'AuthMiddleware'}\n"
+        "assert set(api.__all__) == expected, api.__all__\n"
+        "assert set(dir(api)) == expected, dir(api)\n"
+        "assert set(api._LAZY_IMPORTS) == expected\n"
+        "for name, (mod, attr) in api._LAZY_IMPORTS.items():\n"
+        "    assert name == attr, (name, attr)\n"
+        "    assert mod in ('distllm.api.middleware', 'distllm.api.server'), mod\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+def test_from_distllm_api_auth_middleware_is_torch_free():
+    """AuthMiddleware lives in api.middleware (no torch); resolving it through
+    the package lazy map must not drag in the server stack."""
+    r = _run_import("from distllm.api import AuthMiddleware")
+    assert r["ok"], r["error"]
+    assert r["torch"] is False
+    assert r["transformers"] is False
+
+
+def test_distllm_api_middleware_import_is_torch_free():
+    r = _run_import("import distllm.api.middleware")
+    assert r["ok"], r["error"]
+    assert r["torch"] is False
+    assert r["transformers"] is False
+
+
+def test_distllm_api_submodule_from_imports_still_work():
+    """Attribute-style `from distllm.api import <submodule>` imports must keep
+    working with the lazy package init (PEP 562 falls through to submodules)."""
+    code = (
+        "from distllm.api import ip_utils as _ipu\n"
+        "from distllm.api import errors as _errors\n"
+        "assert _ipu.__name__ == 'distllm.api.ip_utils'\n"
+        "assert _errors.__name__ == 'distllm.api.errors'\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+def test_distllm_api_submodules_import_directly_after_lazy_init():
+    """A lazy package init must not break direct submodule imports (the eager
+    init used to hide the routes/health.py -> server.py circular import)."""
+    for mod in (
+        "distllm.api.routes",
+        "distllm.api.routes.health",
+        "distllm.api.routes.chat",
+        "distllm.api.routes.completion",
+        "distllm.api.middleware",
+        "distllm.api.server",
+    ):
+        r = _run_import(f"import {mod}")
+        assert r["ok"], f"import {mod} failed: {r['error']}"
+
+
+# ── Deferred torch in modules behind lazy package facades (PERF-2) ──────────
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import distllm.core.structured_output",
+        "from distllm import JSONSchemaConstraint",
+        "import distllm.core.token_generator",
+        "from distllm.core import TokenGenerator",
+        "import distllm.models.adapter",
+        "from distllm import AdapterManager",
+        "import distllm.core.protocols",
+        "from distllm.core import INodeClient",
+    ],
+)
+def test_deferred_torch_modules_are_torch_free(code):
+    """structured_output / token_generator / adapter / protocols used to
+    import torch (or call optional_import('torch'), which imports the real
+    module when installed) at module scope; torch is now resolved on first
+    use only."""
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+    assert r["torch"] is False, f"`{code}` pulled torch into sys.modules"
+    assert r["transformers"] is False
+
+
+def test_deferred_torch_still_resolves_at_call_time():
+    """Deferral must not break the tensor paths: exercise the runtime lookups."""
+    code = (
+        "import torch\n"
+        "from distllm.core.structured_output import JSONSchemaConstraint\n"
+        "from distllm.core.token_generator import TokenGenerator\n"
+        "from distllm.models.adapter import AdapterManager\n"
+        "from distllm.core import protocols\n"
+        "assert protocols.torch is torch\n"
+        "logits = torch.zeros(1, 8)\n"
+        "tg = TokenGenerator()\n"
+        "tokens, _ = tg.sample(logits, temperature=0.0)\n"
+        "assert tokens.shape == (1,)\n"
+        "assert hasattr(AdapterManager, 'quantize_adapter')\n"
+        "import torch as _t\n"
+        "assert _t is torch\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+
+
+
+# ── Partitioner cluster (partitioner / partition_planner / fsdp) ────────────
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import distllm.models.partitioner",
+        "from distllm import ModelPartitioner",
+        "from distllm.models import partition_model_across_nodes",
+        "import distllm.models.partition_planner",
+        "import distllm.dist.fsdp",
+        "from distllm.dist import FSDPShard",
+    ],
+)
+def test_partitioner_cluster_modules_are_torch_free(code):
+    """partitioner.py / partition_planner.py / fsdp.py used to import torch and
+    transformers (or call optional_import('torch')) at module scope; all three
+    now resolve them on first use only."""
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+    assert r["torch"] is False, f"`{code}` pulled torch into sys.modules"
+    assert r["transformers"] is False, f"`{code}` pulled transformers into sys.modules"
+
+
+def test_partitioner_cluster_resolves_at_call_time():
+    """Deferral must not break the ML paths: exercise the runtime lookups."""
+    code = (
+        "import torch\n"
+        "from distllm.models import partitioner as p\n"
+        "assert p.torch is torch and p.nn is torch.nn\n"
+        "from distllm.models import partition_planner as pp\n"
+        "assert pp._get_auto_config() is not None\n"
+        "from distllm.dist import fsdp\n"
+        "t, dist, nn = fsdp._get_torch()\n"
+        "assert t is torch and nn is torch.nn\n"
+        "assert hasattr(dist, 'all_reduce')\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+# ── Coordinator import closure (PERF-2: ~600 MB -> torch-free) ──────────────
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import distllm.core.coordinator",
+        "from distllm import Coordinator",
+        "import distllm.core.inference_engine",
+        "from distllm.core.inference_engine import InferenceEngine",
+        "import distllm.core.coordinator_subsystem",
+        "import distllm.core.cache_manager",
+        "import distllm.core.cluster_manager",
+        "import distllm.core.debug",
+        "import distllm.core.memory_defragmenter",
+        "import distllm.core.request_replay",
+        "import distllm.core.spec_verify",
+        "import distllm.core.strategies",
+        "import distllm.core.strategies.distributed",
+        "import distllm.core.strategies.distributed_spec",
+        "import distllm.core.strategies.local",
+        "import distllm.core.strategies.prompt_lookup",
+        "import distllm.core.strategies.speculative",
+        "import distllm.dist.pipeline.orchestrator",
+        "import distllm.dist.recovery",
+    ],
+)
+def test_coordinator_closure_modules_are_torch_free(code):
+    """The coordinator import closure used to pull torch (and via
+    cluster_manager / coordinator, transformers) at module scope — ~600 MB
+    RSS. Every module in the closure now resolves the ML stack on first use."""
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+    assert r["torch"] is False, f"`{code}` pulled torch into sys.modules"
+    assert r["transformers"] is False, f"`{code}` pulled transformers into sys.modules"
+
+
+def test_coordinator_closure_resolves_at_call_time():
+    """Deferral must not break the runtime paths, including the module-level
+    attribute access tests and callers rely on (coordinator.AutoTokenizer,
+    _TORCH_AVAILABLE, torch proxies)."""
+    code = (
+        "import torch\n"
+        "from distllm.core import coordinator as co\n"
+        "assert co.torch is torch\n"
+        "assert co.AutoTokenizer is not None\n"
+        "from distllm.core import inference_engine as ie\n"
+        "assert ie.torch is torch and ie.AutoTokenizer is not None\n"
+        "from distllm.core import coordinator_subsystem as cs\n"
+        "assert cs._get_torch() is torch and cs._get_auto_tokenizer() is not None\n"
+        "from distllm.core import cache_manager as cm\n"
+        "assert cm._get_torch() is torch\n"
+        "from distllm.core import cluster_manager as cl\n"
+        "assert cl._get_auto_tokenizer() is not None\n"
+        "from distllm.core import debug as db\n"
+        "assert db._get_torch() is torch\n"
+        "from distllm.core import memory_defragmenter as md\n"
+        "assert md._get_torch() is torch\n"
+        "from distllm.core import request_replay as rr\n"
+        "assert rr._get_torch() is torch\n"
+        "from distllm.core import spec_verify as sv\n"
+        "assert sv._get_torch() is torch and sv._get_functional() is torch.nn.functional\n"
+        "assert sv.prefix_len(torch.zeros(1, 5)) == 4\n"
+        "from distllm.dist import recovery as rec\n"
+        "assert rec._TORCH_AVAILABLE is True\n"
+        "assert rec._tensor_size_bytes({'a': [torch.randn(3)]}) == 12\n"
+        "from distllm.dist.pipeline import orchestrator as orch\n"
+        "assert orch._TORCH_AVAILABLE is True and orch.torch is torch\n"
+        "from distllm.core.strategies import distributed as sd, local as sl, speculative as ss\n"
+        "assert sd._get_torch() is torch and sl._get_torch() is torch and ss._get_torch() is torch\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+def test_coordinator_starts_torch_free_and_raises_install_hint_when_torch_absent():
+    """With torch/transformers absent (torch-free install semantics), the
+    coordinator and its closure must still import, and tensor paths must
+    raise the install hint rather than AttributeError."""
+    code = (
+        "import sys\n"
+        "sys.modules['torch'] = None\n"
+        "sys.modules['transformers'] = None\n"
+        "from distllm.core.coordinator import Coordinator\n"
+        "c = Coordinator(model_name='test-model')\n"
+        "from distllm.dist import recovery as rec\n"
+        "assert rec._TORCH_AVAILABLE is False\n"
+        "try:\n"
+        "    rec._require_torch()\n"
+        "except ImportError as e:\n"
+        "    assert 'self-hosted' in str(e), e\n"
+        "else:\n"
+        "    raise AssertionError('_require_torch did not raise')\n"
+        "from distllm.core import spec_verify as sv\n"
+        "try:\n"
+        "    sv._get_torch().zeros(1)\n"
+        "except RuntimeError as e:\n"
+        "    assert 'self-hosted' in str(e), e\n"
+        "else:\n"
+        "    raise AssertionError('torch access did not raise')\n"
+        "from distllm.core import debug as db\n"
+        "try:\n"
+        "    db._parse_forward_request(type('R', (), {'input_ids': [1, 2]})(), 'cpu')\n"
+        "except RuntimeError as e:\n"
+        "    assert 'self-hosted' in str(e), e\n"
+        "else:\n"
+        "    raise AssertionError('torch debug path did not raise')\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+# ── API server stack (PERF-2: `from distllm.api import app` torch-free) ─────
+
+
+def test_from_distllm_api_app_is_torch_free():
+    """`from distllm.api import app` used to execute the whole server stack
+    (routes -> chat -> streaming, embeddings, dashboard) and pay ~650 MB of
+    torch.  After the lazy api package init + deferred torch in streaming /
+    embeddings / dashboard.verification_history, building the app is
+    torch-free."""
+    r = _run_import("from distllm.api import app\nassert app is not None\n")
+    assert r["ok"], r["error"]
+    assert r["torch"] is False, "`from distllm.api import app` pulled torch into sys.modules"
+    assert r["transformers"] is False
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import distllm.api.streaming",
+        "import distllm.api.routes.embeddings",
+        "import distllm.dashboard.verification_history",
+    ],
+)
+def test_api_stack_modules_are_torch_free(code):
+    """api/streaming.py, api/routes/embeddings.py and
+    dashboard/verification_history.py called `import torch` /
+    optional_import('torch') at module scope on the API startup path; they
+    now resolve torch on first use only."""
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+    assert r["torch"] is False, f"`{code}` pulled torch into sys.modules"
+    assert r["transformers"] is False
+
+
+def test_api_stack_torch_resolution_at_call_time():
+    """Deferral must not break the runtime lookups for the API stack."""
+    code = (
+        "import torch\n"
+        "from distllm.api import streaming\n"
+        "assert streaming.torch is torch\n"
+        "from distllm.api.routes import embeddings as emb\n"
+        "assert emb.torch is torch\n"
+        "from distllm.dashboard import verification_history as vh\n"
+        "assert vh.torch is torch and vh.F is torch.nn.functional\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]
+
+
+def test_api_stack_torch_absent_raises_install_hint():
+    """With torch absent, the API stack still imports and the tensor paths
+    raise the install-hint error."""
+    code = (
+        "import sys\n"
+        "sys.modules['torch'] = None\n"
+        "sys.modules['transformers'] = None\n"
+        "from distllm.api import streaming\n"
+        "from distllm.api.routes import embeddings as emb\n"
+        "from distllm.dashboard import verification_history as vh\n"
+        "try:\n"
+        "    streaming._get_torch().no_grad()\n"
+        "except RuntimeError as e:\n"
+        "    assert 'self-hosted' in str(e), e\n"
+        "else:\n"
+        "    raise AssertionError('streaming torch access did not raise')\n"
+        "try:\n"
+        "    vh._get_functional().cosine_similarity\n"
+        "except RuntimeError as e:\n"
+        "    assert 'self-hosted' in str(e), e\n"
+        "else:\n"
+        "    raise AssertionError('verification_history torch access did not raise')\n"
+    )
+    r = _run_import(code)
+    assert r["ok"], r["error"]

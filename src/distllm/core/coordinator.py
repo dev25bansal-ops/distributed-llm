@@ -20,14 +20,18 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 if TYPE_CHECKING:
+    from transformers import AutoTokenizer
+
     from distllm.core.autoscaler import IntelligentAutoscaler
 
 # torch and transformers are ML-stack dependencies ([self-hosted] extra), but
-# this module sits on the coordinator startup path and both were imported
-# unconditionally, so a torch-free install could not start a coordinator at
-# all. All uses are inside methods; the deferral below keeps `import
-# distllm.core.coordinator` working and raises a message that names the fix
-# the moment torch is actually touched.
+# this module sits on the coordinator startup path (the API server imports it
+# on `from distllm.api import app`). Both used to be imported at module scope,
+# so every coordinator import paid torch's ~500 MB import tax (and a
+# torch-free install could not start a coordinator at all). All uses are
+# inside methods (annotations are deferred by the future import above), so
+# resolution is deferred to first use via the helpers below; touching torch
+# on a torch-free install still raises the message naming the fix.
 class _MlStackNotInstalled:
     def __init__(self, package: str) -> None:
         self._package = package
@@ -39,15 +43,38 @@ class _MlStackNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _MlStackNotInstalled("torch")  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _MlStackNotInstalled("torch")
+    globals()["torch"] = _t
+    return _t
 
-try:
-    from transformers import AutoTokenizer
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    AutoTokenizer = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
+
+def _get_auto_tokenizer():
+    """Resolve transformers.AutoTokenizer on first use."""
+    cached = globals().get("AutoTokenizer")
+    if cached is not None:
+        return cached
+    try:
+        import importlib
+
+        _tok = importlib.import_module("transformers").AutoTokenizer
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _MlStackNotInstalled("transformers")
+    globals()["AutoTokenizer"] = _tok
+    return _tok
+
+
+# Module-attribute access for the deferred ML-stack names is served by the
+# PEP 562 ``__getattr__`` at the bottom of this module, which also handles the
+# CLI re-exports: tests patch ``distllm.core.coordinator.AutoTokenizer`` and
+# torch-free installs rely on the proxy semantics.
 
 from distllm.config.settings import NodeRole
 from distllm.core.batch_scheduler import BatchScheduler
@@ -532,7 +559,7 @@ class Coordinator:
                 # as recovered (the caller will regenerate from the prompt).
                 if self._pipeline is not None and all_tokens:
                     try:
-                        input_tensor = torch.tensor([all_tokens])
+                        input_tensor = _get_torch().tensor([all_tokens])
                         self._pipeline.run_pipeline(input_tensor, {}, req_id)
                     except Exception as replay_err:
                         logger.warning(
@@ -1100,6 +1127,7 @@ class Coordinator:
         timeout = int(os.environ.get("DISTLLM_HOT_SWAP_TIMEOUT", "300"))
 
         def _load():
+            torch = _get_torch()
             partitioner = ModelPartitioner(
                 model_name=path,
                 dtype=self.dtype,
@@ -1121,6 +1149,7 @@ class Coordinator:
         """Callback to unload a model from GPU."""
         del model
         del tokenizer
+        torch = _get_torch()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
@@ -1488,7 +1517,7 @@ class Coordinator:
     def start(self, blocking: bool = True, on_stop: Callable | None = None,
               health_check_interval_s: float = 10.0) -> None:
         if self.tokenizer is None:
-            self.tokenizer = AutoTokenizer.from_pretrained(
+            self.tokenizer = _get_auto_tokenizer().from_pretrained(
                 self.model_name,
                 trust_remote_code=self.trust_remote_code,
                 revision=self.model_revision,
@@ -1898,6 +1927,13 @@ _CLI_REEXPORTS = frozenset({"main", "_resolve_cluster_key"})
 
 
 def __getattr__(name: str) -> Any:
+    # Deferred ML-stack names: backward compatibility for module-attribute
+    # access (tests patch distllm.core.coordinator.AutoTokenizer) and the
+    # torch-free-install proxy semantics.
+    if name == "torch":
+        return _get_torch()
+    if name == "AutoTokenizer":
+        return _get_auto_tokenizer()
     if name in _CLI_REEXPORTS:
         from distllm.core import coordinator_cli
 

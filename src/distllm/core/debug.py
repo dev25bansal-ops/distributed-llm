@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from loguru import logger
+
+if TYPE_CHECKING:
+    import torch
 
 
 # torch is an [self-hosted]-extra dependency. The public API here —
 # set_debug_mode / is_debug_mode — needs no torch at all, but this module is
 # imported by dist/worker.py and dist/node_service.py on the node startup
-# path, so an unguarded import made a torch-free node impossible. The future
-# import above keeps annotations lazy; the guard defers the real import to
-# the tensor-parsing helpers that use it.
+# path and by core/coordinator.py, so a module-scope import made every such
+# import pay torch's ~500 MB import cost. The future import above keeps
+# annotations lazy; resolution is deferred to the tensor-parsing helpers via
+# ``_get_torch()``.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -19,10 +25,24 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.debug' has no attribute {name!r}")
+
 
 from distllm.errors import InputValidationError
 
@@ -44,6 +64,7 @@ def is_debug_mode() -> bool:
 
 def _parse_forward_request(request, device: str) -> dict:
     """Parse input tensors from a forward request."""
+    torch = _get_torch()
     past_key_values = None
 
     input_ids = None

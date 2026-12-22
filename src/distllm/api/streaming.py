@@ -57,8 +57,10 @@ import threading
 
 
 # torch is an [self-hosted]-extra dependency; this module is imported by
-# routes/chat.py on the API startup path. Both torch uses below are inside
-# methods, so the import is deferred rather than fatal at module scope.
+# routes/chat.py on the API startup path (api.server -> routes -> chat ->
+# streaming), so a module-scope torch import made every API import pay torch's
+# ~500 MB import cost. Both torch uses below are inside _generate_tokens, so
+# resolution is deferred to first use via ``_get_torch()``.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -67,10 +69,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.api.streaming' has no attribute {name!r}")
 
 from distllm.core.token_generator import TokenGenerator
 
@@ -296,6 +311,7 @@ async def _generate_tokens(
 
         prefill_start = time.monotonic()
         token_gen = _get_token_gen()
+        torch = _get_torch()
 
         with torch.no_grad():
             for step in range(max_tokens):
@@ -359,6 +375,7 @@ async def _generate_tokens(
                     break
 
     elif local_node_order:
+        torch = _get_torch()
         tokenizer = local_tokenizer
         input_ids = tokenizer.encode(prompt, return_tensors="pt")
         prompt_len = input_ids.shape[1]

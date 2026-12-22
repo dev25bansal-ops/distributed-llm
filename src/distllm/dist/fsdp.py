@@ -12,14 +12,45 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
-dist = optional_import("torch.distributed")
-nn = optional_import("torch.nn")
 from loguru import logger
+
+if TYPE_CHECKING:
+    import torch
+    import torch.distributed as dist
+    import torch.nn as nn
+
+
+# torch is an optional ([self-hosted]) dependency. These used to be resolved
+# at module scope via optional_import(), which imports the real module when
+# installed — so importing this module paid torch's ~500 MB import cost even
+# though every use is inside methods. Resolution is deferred to first use.
+def _get_torch():
+    """Resolve (torch, torch.distributed, torch.nn) on first use."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached, globals().get("dist"), globals().get("nn")
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    _d = optional_import("torch.distributed")
+    _n = optional_import("torch.nn")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+        globals()["dist"] = _d
+        globals()["nn"] = _n
+    return _t, _d, _n
+
+
+def __getattr__(name: str):
+    if name in ("torch", "dist", "nn"):
+        _get_torch()
+        if name in globals():
+            return globals()[name]
+        from distllm._optional_deps import optional_import
+        return optional_import("torch" + ("" if name == "torch" else "." + ("distributed" if name == "dist" else "nn")))
+    raise AttributeError(f"module 'distllm.dist.fsdp' has no attribute {name!r}")
 
 
 @dataclass
@@ -78,6 +109,7 @@ class FSDPShard:
         config: FSDPConfig | None = None,
     ):
         self._module = module
+        torch, _, _ = _get_torch()
 
         # Resolve config
         if config is None:
@@ -132,6 +164,7 @@ class FSDPShard:
         """
         if self._config.world_size <= 1 or self._gathered or not self._sharded_params:
             return
+        torch, dist, _ = _get_torch()
 
         ws = self._config.world_size
         group = self._get_group()
@@ -175,6 +208,7 @@ class FSDPShard:
         """
         if self._config.world_size <= 1 or not self._gathered or not self._sharded_params:
             return
+        torch, _, _ = _get_torch()
 
         rank = self._config.rank
         device = _resolve_device(self._module)
@@ -220,6 +254,7 @@ class FSDPShard:
 
     def _shard_one(self, name: str, param: nn.Parameter) -> bool:
         """Shard a single parameter. Returns True if sharded, False if skipped."""
+        torch, _, _ = _get_torch()
         ws = self._config.world_size
         rank = self._config.rank
         min_size = self._config.min_param_size
@@ -253,8 +288,9 @@ class FSDPShard:
         return True
 
     @staticmethod
-    def _get_group() -> dist.ProcessGroup | None:
+    def _get_group():
         """Return the default FSDP process group."""
+        _, dist, _ = _get_torch()
         if dist.is_initialized():
             return dist.group.WORLD
         return None
@@ -270,6 +306,7 @@ def _ceil_div(a: int, b: int) -> int:
 
 def _resolve_device(module: nn.Module) -> torch.device:
     """Get the device of the first parameter in the module."""
+    torch, _, _ = _get_torch()
     try:
         return next(module.parameters()).device
     except StopIteration:
@@ -280,6 +317,7 @@ def _resolve_device(module: nn.Module) -> torch.device:
 
 def _get_param_by_name(module: nn.Module, name: str) -> nn.Parameter | None:
     """Resolve a dotted parameter name on a module."""
+    _, _, nn = _get_torch()
     parts = name.split(".")
     obj: Any = module
     for part in parts:

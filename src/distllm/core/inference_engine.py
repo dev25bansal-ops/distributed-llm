@@ -7,12 +7,13 @@ import os
 import time
 import uuid
 from collections.abc import Generator
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
 from loguru import logger
+
+if TYPE_CHECKING:
+    import torch
+    from transformers import AutoTokenizer
 
 from distllm.core.request_replay import DeterministicMode, RequestReplayBuffer, get_replay_buffer
 
@@ -26,11 +27,49 @@ from distllm.dist.reputation import ReputationSystem
 from distllm.dist.straggler import StragglerDetector
 from distllm.errors import ConfigError
 
-# transformers is optional — only needed for model loading, not routing
-try:
-    from transformers import AutoTokenizer
-except ImportError:
-    AutoTokenizer = None  # type: ignore[assignment,misc]
+
+# torch and transformers are [self-hosted]-extra dependencies. This module is
+# imported by core/coordinator.py on the coordinator startup path, so
+# module-scope torch/transformers imports made every coordinator import pay
+# their full import cost (optional_import() imports the real module when
+# installed). Both are used inside methods only (annotations are deferred by
+# the future import above), so resolution is deferred to first use via the
+# helpers and module __getattr__ below.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def _get_auto_tokenizer():
+    """Resolve transformers.AutoTokenizer on first use."""
+    cached = globals().get("AutoTokenizer")
+    if cached is not None:
+        return cached
+    try:
+        import importlib
+
+        _tok = importlib.import_module("transformers").AutoTokenizer
+    except ImportError:
+        return None
+    globals()["AutoTokenizer"] = _tok
+    return _tok
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    if name == "AutoTokenizer":
+        return _get_auto_tokenizer()
+    raise AttributeError(f"module 'distllm.core.inference_engine' has no attribute {name!r}")
+
 
 try:
     from distllm.models.partitioner import ModelPartitioner, get_model_info
@@ -206,7 +245,13 @@ class InferenceEngine:
             cache_dir=self.cache_dir,
         )
         self.local_partitioner.load_full_model()
-        self.tokenizer = AutoTokenizer.from_pretrained(
+        auto_tokenizer = _get_auto_tokenizer()
+        if auto_tokenizer is None:
+            raise ImportError(
+                "transformers and torch required for model loading. "
+                "Install with: pip install distributed-llm[self-hosted]"
+            )
+        self.tokenizer = auto_tokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=self.trust_remote_code,
             revision=self.model_revision,
@@ -238,7 +283,7 @@ class InferenceEngine:
             )
             head_dim = int(info.get("head_dim") or 64)
             num_blocks = int(os.environ.get("DISTLLM_PAGED_NUM_BLOCKS", "1024"))
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            device = "cuda" if _get_torch().cuda.is_available() else "cpu"
             self._paged_mgr = PagedAttentionManager(
                 num_blocks=num_blocks,
                 block_size=16,
@@ -277,6 +322,7 @@ class InferenceEngine:
             # Create a small dummy prompt
             dummy_prompt = "Hello" * 2
             dummy_ids = self.tokenizer.encode(dummy_prompt, return_tensors="pt")
+            torch = _get_torch()
             if hasattr(dummy_ids, 'to') and torch.cuda.is_available():
                 dummy_ids = dummy_ids.to("cuda")
 
@@ -322,6 +368,7 @@ class InferenceEngine:
         (a causal LM's next-token logits depend only on the prefix, which the
         cache encodes exactly).
         """
+        torch = _get_torch()
         model = self.local_partitioner.full_model
         prompt_len = input_ids.shape[-1]
         generated = torch.zeros(
@@ -672,6 +719,7 @@ class InferenceEngine:
 
         gen_id = request_id or str(uuid.uuid4())
 
+        torch = _get_torch()
         input_ids = self.tokenizer.encode(prompt, return_tensors="pt")
         prompt_len = input_ids.shape[-1]
         total_len = prompt_len + max_new_tokens

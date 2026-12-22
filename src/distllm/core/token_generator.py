@@ -6,14 +6,18 @@ Extracted from the Coordinator class.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import torch
 
 
 # torch is an [self-hosted]-extra dependency; this module is imported by
 # api/streaming.py on the API startup path. The future import above keeps the
-# torch.Tensor annotations lazy, so the import can be deferred: module load
-# succeeds without the ML stack and the RuntimeError below names the fix if
-# sampling is actually attempted.
+# torch.Tensor annotations lazy, so the import is deferred to first use via
+# `_get_torch()`: module load succeeds without the ML stack (and without
+# paying torch's ~500 MB import cost when it is installed), and the
+# RuntimeError below names the fix if sampling is actually attempted.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -22,10 +26,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.token_generator' has no attribute {name!r}")
 
 from distllm.core.structured_output import JSONSchemaConstraint
 
@@ -56,6 +73,7 @@ class TokenGenerator:
         Matches HuggingFace reference implementation exactly.
         Tokens outside the top-k/top-p set are set to -inf.
         """
+        torch = _get_torch()
         logits = logits.clone()
 
         if top_k > 0:
@@ -106,6 +124,7 @@ class TokenGenerator:
         Returns:
             Tuple of (sampled token IDs, logprobs dict or None).
         """
+        torch = _get_torch()
         logits = logits.clone()
 
         # Apply logit bias
@@ -204,6 +223,7 @@ class TokenGenerator:
         Returns:
             List of dicts with token logprob and top alternatives (one per batch item).
         """
+        torch = _get_torch()
         probs = torch.softmax(logits / max(temperature, 1e-6), dim=-1)
         log_probs = torch.log(probs + 1e-10)
 
@@ -306,7 +326,7 @@ class TokenGenerator:
             next_tokens_list.append(token)
             logprobs_list.append(logprob)
 
-        return torch.stack(next_tokens_list).squeeze(-1), logprobs_list
+        return _get_torch().stack(next_tokens_list).squeeze(-1), logprobs_list
 
     @staticmethod
     def _can_vectorize(sequences: list) -> bool:
@@ -332,6 +352,7 @@ class TokenGenerator:
         tokenizer=None,
     ) -> tuple[torch.Tensor, list[dict[str, Any] | None]]:
         """Fully vectorized sampling for unconstrained batches."""
+        torch = _get_torch()
         seq = sequences[0]
         temperature = seq.temperature
         top_k = seq.top_k

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import string
 import threading
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -22,12 +23,16 @@ from distllm.core.structured_output.validator import (
     ValidationResult,
 )
 
+if TYPE_CHECKING:
+    import torch
+
 
 # torch is an optional dependency ([self-hosted] extra). This package is
 # imported by the chat route on the API startup path, so an unguarded import
 # here made `import distllm.api` fail on torch-free installs. `from __future__
 # import annotations` above keeps the torch.Tensor annotations lazy; the
-# import is therefore deferred and only bites where tensors are actually built.
+# import is therefore deferred to first use via `_get_torch()`, which bites
+# only where tensors are actually built.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -36,10 +41,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.structured_output' has no attribute {name!r}")
 
 
 class JSONSchemaConstraint:
@@ -144,6 +162,7 @@ class JSONSchemaConstraint:
         if cached is not None:
             return cached
 
+        torch = _get_torch()
         tensor = torch.tensor(sorted(ord(ch) for ch in valid_chars), dtype=torch.long)
         self._valid_ord_tensors[valid_chars] = tensor
         return tensor
@@ -156,6 +175,7 @@ class JSONSchemaConstraint:
             tokenizer: Tokenizer for decoding tokens.
             device: Target device for the mask tensor. If None, uses CPU.
         """
+        torch = _get_torch()
         eos_token_id = getattr(tokenizer, 'eos_token_id', None)
         cache_key = (
             self._state,

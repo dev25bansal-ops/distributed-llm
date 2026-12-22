@@ -14,12 +14,37 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
 from loguru import logger
+
+if TYPE_CHECKING:
+    import torch
+
+
+# torch is an [self-hosted]-extra dependency. This module is imported by
+# core/coordinator.py on the coordinator startup path, so calling
+# ``optional_import("torch")`` at module scope (which imports the real module
+# when installed) made every coordinator import pay torch's ~500 MB import
+# cost. torch is used inside methods only (annotations are deferred by the
+# future import above), so resolution is deferred via ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.core.memory_defragmenter' has no attribute {name!r}")
 
 
 class DefragPolicy(StrEnum):
@@ -369,6 +394,7 @@ class MemoryDefragmenter:
         tier: TieredCompactionLevel | None = None,
     ) -> DefragResult:
         """Internal defrag implementation (caller must hold _lock)."""
+        torch = _get_torch()
         start = time.monotonic()
         result = DefragResult()
 
@@ -547,6 +573,7 @@ class MemoryDefragmenter:
 
     def _get_cuda_stream(self) -> torch.cuda.Stream | None:
         """Get or create a CUDA stream for async copies."""
+        torch = _get_torch()
         if not torch.cuda.is_available():
             return None
         if self._cuda_stream is None:

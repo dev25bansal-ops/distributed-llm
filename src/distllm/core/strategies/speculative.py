@@ -12,16 +12,36 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Protocol
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
-
 if TYPE_CHECKING:
     from distllm.core.inference_engine import InferenceEngine
 
 from loguru import logger
 
 from distllm.core.spec_verify import accept_token
+
+
+# torch is an [self-hosted]-extra dependency. This strategy module is imported
+# by core/inference_engine.py (and therefore by core/coordinator.py) on the
+# coordinator startup path, so calling ``optional_import("torch")`` at module
+# scope made every such import pay torch's ~500 MB import cost. torch is used
+# inside methods only, so resolution is deferred via ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module '{__name__}' has no attribute {name!r}")
 
 
 class EngineContext(Protocol):

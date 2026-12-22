@@ -21,12 +21,54 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from distllm._optional_deps import optional_import
+if TYPE_CHECKING:
+    import torch
 
-torch = optional_import("torch")
-F = optional_import("torch.nn.functional")
+
+# torch / torch.nn.functional are [self-hosted]-extra dependencies. This module
+# is imported by dashboard/ws_handler.py (itself imported by api/server.py on
+# the API startup path), so calling ``optional_import("torch")`` at module
+# scope made every API import pay torch's ~500 MB import cost. Both are used
+# inside functions only (annotations are deferred by the future import above),
+# so resolution is deferred via the helpers below.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def _get_functional():
+    """Resolve torch.nn.functional on first use."""
+    cached = globals().get("F")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _f = optional_import("torch.nn.functional")
+    if type(_f).__name__ != "MissingOptionalDependency":
+        globals()["F"] = _f
+    return _f
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    if name == "F":
+        return _get_functional()
+    raise AttributeError(
+        f"module 'distllm.dashboard.verification_history' has no attribute {name!r}"
+    )
+
+
 def compute_logit_cosine(
     draft_logits: torch.Tensor | None,
     target_logits: torch.Tensor | None,
@@ -53,7 +95,7 @@ def compute_logit_cosine(
         return None
     if d.shape != t.shape:
         return None
-    cos = F.cosine_similarity(d.unsqueeze(0), t.unsqueeze(0), dim=-1)
+    cos = _get_functional().cosine_similarity(d.unsqueeze(0), t.unsqueeze(0), dim=-1)
     return float(cos.item())
 
 
