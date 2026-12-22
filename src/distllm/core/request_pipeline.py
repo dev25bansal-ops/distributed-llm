@@ -459,6 +459,11 @@ class RequestPipeline:
         c = self._coord
         if c.scheduler is None:
             raise BatchError("Batch scheduler not configured. Use generate() instead.")
+        self._reject_remote_backend(
+            "generate_async",
+            hint="Use generate() or Coordinator.generate_async(), which runs the "
+                 "remote backend adapter on a worker thread.",
+        )
 
         if c.model_info:
             max_pos = c.model_info.get("max_position_embeddings", 4096)
@@ -528,10 +533,36 @@ class RequestPipeline:
 
     # -- Batch Generation Loop --
 
+    def _reject_remote_backend(self, operation: str, hint: str = "") -> None:
+        """Refuse scheduler-based batching when a remote backend is active.
+
+        NEW-3: the batch scheduler decodes token ids with the local tokenizer
+        and drives ``local_partitioner.full_model`` / the distributed
+        pipeline.  A generate-only remote adapter (Ollama/...) has neither a
+        local tokenizer nor a forward pass, so a scheduler batch cannot serve
+        it — fail with an explicit BatchError instead of falling through to
+        the distributed pipeline (whose node list is empty) or crashing on
+        ``c.tokenizer.encode`` / ``local_partitioner.full_model``.
+        """
+        from distllm.core.strategies.remote_http import get_remote_backend
+
+        if get_remote_backend(self._coord) is not None:
+            message = f"{operation} is not supported with a remote backend adapter"
+            if hint:
+                message = f"{message}. {hint}"
+            raise BatchError(
+                message,
+                context={"operation": operation, "scheduler_path": "remote_backend"},
+            )
+
     def generate_batch(self, timeout: float = 120.0, max_steps: int = 0) -> None:
         c = self._coord
         if c.scheduler is None:
             raise BatchError("Batch scheduler not configured. Use generate() instead.")
+        self._reject_remote_backend(
+            "generate_batch",
+            hint="Remote backends serve one request per generate() call.",
+        )
 
         step = 0
         idle_time = 0.0

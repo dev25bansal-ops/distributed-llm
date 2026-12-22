@@ -126,6 +126,7 @@ from distllm.core.strategies import (  # noqa: E402
     _DistributedStrategy,
     _LocalStrategy,
     _PromptLookupStrategy,
+    _RemoteHttpStrategy,
     _SpeculativeStrategy,
 )
 
@@ -154,11 +155,17 @@ class InferenceEngine:
         draft_model_fn=None,
         draft_model_fns: list | None = None,
         cache_dir: str | None = None,
+        remote_backend: Any | None = None,
     ):
         self.model_name = model_name
         self.dtype = dtype
         # Where HuggingFace downloads land; None keeps the library default.
         self.cache_dir = cache_dir
+        # NEW-3: optional generate-only remote backend adapter (e.g.
+        # OllamaBackendAdapter).  When set, _select_strategy() routes every
+        # request through RemoteHttpStrategy and the local/distributed
+        # strategies are never used (remote wins over local_partitioner).
+        self._remote_backend = remote_backend
         # O-02: never forward an ambiguous None to from_pretrained — HF
         # treats a repo as trusted when None is allowed to leak through the
         # deep loader's own defaulting. Explicit caller value wins; else
@@ -224,6 +231,7 @@ class InferenceEngine:
         self._distributed_spec_strategy = _DistributedSpeculativeStrategy(self)
         self._distributed_strategy = _DistributedStrategy(self)
         self._prompt_lookup_strategy = _PromptLookupStrategy(self)
+        self._remote_strategy = _RemoteHttpStrategy(self)
 
     @property
     def _node_order(self):
@@ -422,6 +430,19 @@ class InferenceEngine:
     def _select_strategy(self, spec_method: str | None = None) -> GenerationStrategy:
         """Select the generation strategy based on current engine configuration.
 
+        Precedence (highest first):
+
+        1. ``remote_backend`` — a generate-only backend adapter set at
+           construction (NEW-3) always serves through ``RemoteHttpStrategy``.
+           It wins over every in-process path, including ``local_partitioner``
+           and per-request ``spec_method`` overrides (a remote generate-only
+           backend cannot run speculative decoding; the override is ignored
+           with a debug log rather than routing to a strategy with no model
+           or nodes behind it).
+        2. Per-request ``spec_method`` override.
+        3. Cluster default: prompt-lookup for local, draft+target spec,
+           remote-draft spec, else plain distributed.
+
         Args:
             spec_method: Per-request override for the speculative decoder
                 (``"greedy"``, ``"ngram"``, ``"medusa"``, ``"tree"``,
@@ -429,6 +450,14 @@ class InferenceEngine:
                 — the engine picks the best strategy automatically based on
                 the model and draft-model configuration.
         """
+        if getattr(self, "_remote_backend", None) is not None:
+            if spec_method:
+                logger.debug(
+                    f"spec_method='{spec_method}' ignored: remote backend "
+                    "adapter is active"
+                )
+            return self._remote_strategy
+
         # Per-request override: map method names to strategy instances.
         # Unknown / unsupported values fall through to the cluster default
         # so a typo doesn't break generation — we log the override but pick

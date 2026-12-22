@@ -896,7 +896,7 @@ async def chat_completions(
 
                 # Second generation pass with tool results
                 # H-08: Use remaining budget instead of original max_tokens
-                remaining = body.max_tokens - len(coord.tokenizer.encode(generated)) if coord.tokenizer else body.max_tokens
+                remaining = (body.max_tokens - len(coord.tokenizer.encode(generated))) if coord.tokenizer else max(1, body.max_tokens - (len(generated) // 4))
                 final_result = await asyncio.to_thread(
                     coord.generate,
                     final_prompt,
@@ -910,9 +910,28 @@ async def chat_completions(
 
     # Compute token counts
     if coord.tokenizer is None:
-        raise HTTPException(status_code=503, detail="Tokenizer not loaded")
-    prompt_tokens = len(coord.tokenizer.encode(prompt))
-    completion_tokens = len(coord.tokenizer.encode(generated))
+        # NEW-3: a remote backend coordinator (e.g. Ollama) has no local
+        # tokenizer — its model_name is a server-side tag, not a HF repo.
+        # Estimate counts with the same conservative char heuristic the
+        # context guard uses rather than failing the completion with a 503.
+        from ..context_guard import estimate_tokens_without_tokenizer
+
+        remote_backend = None
+        try:
+            from distllm.core.strategies.remote_http import get_remote_backend
+
+            remote_backend = get_remote_backend(coord)
+        except Exception:
+            remote_backend = None
+        if remote_backend is None:
+            raise HTTPException(status_code=503, detail="Tokenizer not loaded")
+        prompt_tokens = estimate_tokens_without_tokenizer(prompt)
+        completion_tokens = (
+            estimate_tokens_without_tokenizer(generated) if generated else 0
+        )
+    else:
+        prompt_tokens = len(coord.tokenizer.encode(prompt))
+        completion_tokens = len(coord.tokenizer.encode(generated))
 
     # Build response message
     response_message = {"role": "assistant"}

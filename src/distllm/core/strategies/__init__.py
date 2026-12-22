@@ -8,6 +8,7 @@ from distllm.core.strategies.distributed import DistributedStrategy
 from distllm.core.strategies.distributed_spec import DistributedSpeculativeStrategy
 from distllm.core.strategies.local import LocalStrategy
 from distllm.core.strategies.prompt_lookup import PromptLookupStrategy
+from distllm.core.strategies.remote_http import RemoteHttpStrategy
 from distllm.core.strategies.speculative import SpeculativeStrategy
 
 # inference_engine.py imports the underscore names, kept for backward
@@ -16,6 +17,7 @@ _DistributedStrategy = DistributedStrategy
 _DistributedSpeculativeStrategy = DistributedSpeculativeStrategy
 _LocalStrategy = LocalStrategy
 _PromptLookupStrategy = PromptLookupStrategy
+_RemoteHttpStrategy = RemoteHttpStrategy
 _SpeculativeStrategy = SpeculativeStrategy
 
 __all__ = [
@@ -24,9 +26,11 @@ __all__ = [
     "_DistributedSpeculativeStrategy",
     "_DistributedStrategy",
     "_PromptLookupStrategy",
+    "_RemoteHttpStrategy",
     "LocalStrategy",
     "SpeculativeStrategy",
     "DistributedSpeculativeStrategy",
     "DistributedStrategy",
     "PromptLookupStrategy",
+    "RemoteHttpStrategy",
 ]
