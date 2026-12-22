@@ -743,6 +743,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e ".[dev]" && pip install locust
+      # distllm-api imports distllm.api.server -> distllm.core.coordinator ->
+      # distllm.dist.cross_cluster -> node_pb2; node_pb2*.py are gitignored
+      # build products, so a fresh checkout dies with ImportError without it.
+      - uses: ./.github/actions/generate-protobuf
       - name: Start coordinator + API (local CPU mode)
         run: |
           nohup distllm-api --local --model roneneldan/TinyStories-1M \
@@ -790,8 +794,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Generate protobuf modules
-        run: make proto
+      - uses: ./.github/actions/generate-protobuf
 
       - name: Install dependencies
         # The harnesses import distllm.cli and the metrics paths (cli,
@@ -835,9 +838,16 @@ jobs:
           path: artifacts/
       - name: Generate performance report
         run: |
+          # generate_report.py takes --k6 DIR --locust DIR (two input dirs
+          # whose *.json / *.csv files it scans), not --artifacts. With the
+          # old flag it exited 2 ("required: --k6, --locust") and the
+          # `|| true` hid the failure, so the report artifact never existed.
+          # The downloaded artifacts land under artifacts/<artifact-name>/.
+          mkdir -p artifacts/benchmark-results artifacts/load-test-results
           python tests/load/generate_report.py \
-            --artifacts artifacts/ \
-            --output artifacts/performance-report.md || true
+            --k6 artifacts/benchmark-results \
+            --locust artifacts/load-test-results \
+            --output artifacts/performance-report.md
       - name: Upload report
         uses: actions/upload-artifact@v4
         with:

@@ -45,27 +45,34 @@ jobs:
 
       - name: Run load test
         run: |
-          cd tests/load/locust
-          python run_scenarios.py \
-            --users ${{ env.LOCUST_USERS }} \
-            --duration ${{ env.LOCUST_DURATION }}m \
-            --output ../../../benchmarks/results/loadtest_$(date +%Y%m%d).json
+          # run_scenarios.py accepts only --host and --scenario; it runs the
+          # fixed per-scenario matrix (chat/streaming/embeddings/batch/mixed,
+          # each with its own duration) via Locust and writes *_stats.csv to
+          # tests/load/results/. The old --users/--duration/--output flags
+          # were argparse errors (exit 2) on every run.
+          python tests/load/locust/run_scenarios.py --host http://localhost:8000
 
       - name: Check SLO compliance
         id: slo
         run: |
+          # slo_check.py accepts --csv/--p95-latency-ms/--p99-latency-ms/
+          # --error-rate (not --results/--p95-threshold/--output). The old
+          # flags were argparse errors on every run, and its output path was
+          # a .md report slo_check never writes.
           python tests/load/locust/slo_check.py \
-            --results benchmarks/results/loadtest_$(date +%Y%m%d).json \
-            --p95-threshold 5000 \
-            --error-rate-threshold 0.01 \
-            --output benchmarks/results/slo_$(date +%Y%m%d).md
+            --csv tests/load/results/mixed_stats.csv \
+            --p95-latency-ms 5000 \
+            --p99-latency-ms 10000 \
+            --error-rate 0.01
 
       - name: Upload load test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: loadtest-results-${{ github.run_id }}
-          path: benchmarks/results/
+          # run_scenarios.py writes its Locust CSVs to tests/load/results/
+          # (RESULTS_DIR in run_scenarios.py), not benchmarks/results/.
+          path: tests/load/results/
 
       - name: Cleanup cluster
         if: always()
@@ -77,12 +84,10 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const fs = require('fs');
-            const report = fs.readFileSync('benchmarks/results/slo_${{ github.run_id }}.md', 'utf8');
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
               title: '🚨 Load Test SLO Breach Detected',
-              body: report,
+              body: `## Load Test SLO Breach\n\nThe nightly SLO gate (\`tests/load/locust/slo_check.py\`) failed.\n\n[View run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\nThe \`loadtest-results-${context.runId}\` artifact holds the Locust CSV files (\`tests/load/results/\`).`,
               labels: ['load-test', 'slo-breach'],
             });

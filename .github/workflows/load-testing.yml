@@ -62,9 +62,7 @@ jobs:
           else:
               print('Running in CPU mode (slower)')
           "
-      - name: Generate protobuf modules
-        run: make proto
-
+      - uses: ./.github/actions/generate-protobuf
 
       - name: Start API server
         env:
