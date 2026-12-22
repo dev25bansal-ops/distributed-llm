@@ -241,6 +241,7 @@ class Coordinator:
             node_order_property=lambda: self.node_order,
             recovery_manager=self._recovery_manager,
             cache_dir=self.model_cache_dir,
+            remote_backend=kwargs.get("remote_backend"),
         )
 
         # Pass the same recovery callbacks that _wire_recovery_callbacks()
@@ -673,6 +674,22 @@ class Coordinator:
         # assigns on the Coordinator working after the fde0d43 delegation.
         if self._inference_engine is not None:
             self._inference_engine.local_partitioner = value
+
+    @property
+    def remote_backend(self) -> Any:
+        """Generate-only remote backend adapter (NEW-3), or None.
+
+        Set at construction (``Coordinator(..., remote_backend=adapter)`` by
+        ``api/server_coordinator.create_coordinator`` when
+        ``hardware.preferred_backend == "ollama"``).  Delegates to the
+        inference engine, which owns the generation strategy decision.
+        """
+        return getattr(self._inference_engine, "_remote_backend", None)
+
+    @remote_backend.setter
+    def remote_backend(self, value: Any) -> None:
+        if self._inference_engine is not None:
+            self._inference_engine._remote_backend = value
 
     @prefix_cache.setter
     def prefix_cache(self, value: Any) -> None:
