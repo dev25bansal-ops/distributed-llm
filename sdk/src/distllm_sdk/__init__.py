@@ -45,6 +45,7 @@ from distllm_sdk.errors import (
     ModelNotFoundError,
     ServiceUnavailableError,
     InvalidRequestError,
+    UnsupportedEndpointError,
 )
 
 __all__ = [
@@ -88,6 +89,7 @@ __all__ = [
     "ModelNotFoundError",
     "ServiceUnavailableError",
     "InvalidRequestError",
+    "UnsupportedEndpointError",
     "CircuitBreakerError",
 ]
 

@@ -11,6 +11,7 @@ Fully rewritten with:
 - Usage tracking (tokens/sec, cost estimation)
 """
 
+import asyncio
 import json
 import os
 import time
@@ -21,10 +22,19 @@ from typing import Any
 
 import httpx
 
-from distllm.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES, RETRY_DELAY
+from distllm.constants import DEFAULT_HTTP_TIMEOUT
 from distllm.sdk.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError
 from distllm.sdk.streaming import parse_sse_stream_async, parse_sse_stream_sync
+from distllm.sdk.transport import (
+    RetryConfig,
+    _compute_delay,
+    _enum_value,
+    _map_http_error,
+    _parse_cost_headers,
+)
 from distllm.sdk.types import (
+    BatchCancelResult,
+    BatchItemResult,
     BatchJob,
     BatchList,
     CallStats,
@@ -54,28 +64,11 @@ from distllm.sdk.types import (
 
 
 @dataclass
-class RetryConfig:
-    """Configuration for automatic retries."""
-    max_retries: int = MAX_RETRIES
-    initial_delay: float = RETRY_DELAY
-    max_delay: float = 60.0
-    exponential_base: float = 2.0
-    retryable_status_codes: tuple = (429, 500, 502, 503, 504)
-
-
-@dataclass
 class PoolConfig:
     """Connection pool configuration."""
     max_connections: int = 100
     max_keepalive_connections: int = 20
     keepalive_expiry: float = 5.0
-
-
-def _compute_delay(attempt: int, cfg: RetryConfig) -> float:
-    """Compute exponential backoff delay with jitter."""
-    import random
-    delay = min(cfg.initial_delay * (cfg.exponential_base ** attempt), cfg.max_delay)
-    return delay * (0.5 + random.random() * 0.5)  # noqa: S311 - retry jitter
 
 
 def _parse_usage(data: dict) -> UsageInfo | None:
@@ -91,6 +84,10 @@ def _parse_usage(data: dict) -> UsageInfo | None:
         completion_tokens=completion_tokens,
         total_tokens=raw.get("total_tokens", 0),
         tokens_per_second=tps,
+        cost_usd=raw.get("cost_usd", 0.0),
+        gpu_time_seconds=raw.get("gpu_time_seconds", 0.0),
+        savings_vs_cloud_usd=raw.get("savings_vs_cloud_usd", 0.0),
+        ttft_ms=raw.get("ttft_ms", 0.0),
     )
 
 
@@ -199,11 +196,14 @@ class _BaseClient:
         items: list[dict],
         *,
         webhook_url: str | None = None,
+        webhook_token: str | None = None,
         item_timeout: float | None = None,
     ) -> BatchJob:
-        payload: dict = {"items": items}
+        payload: dict[str, Any] = {"items": [self._batch_item(it) for it in items]}
         if webhook_url:
             payload["webhook_url"] = webhook_url
+        if webhook_token:
+            payload["webhook_token"] = webhook_token
         if item_timeout is not None:
             payload["item_timeout"] = item_timeout
         # /v1/batch is the synchronous legacy route; /v1/batch/submit returns
@@ -217,11 +217,14 @@ class _BaseClient:
         items: list[dict],
         *,
         webhook_url: str | None = None,
+        webhook_token: str | None = None,
         item_timeout: float | None = None,
     ) -> BatchJob:
-        payload: dict = {"items": items}
+        payload: dict[str, Any] = {"items": [self._batch_item(it) for it in items]}
         if webhook_url:
             payload["webhook_url"] = webhook_url
+        if webhook_token:
+            payload["webhook_token"] = webhook_token
         if item_timeout is not None:
             payload["item_timeout"] = item_timeout
         data = self._request("POST", "/v1/batch/submit", json=payload)
@@ -230,7 +233,7 @@ class _BaseClient:
     async def _batch_get_async(
         self,
         batch_id: str | None = None,
-    ) -> BatchJob | BatchList:
+    ) -> BatchJob:
         if batch_id:
             data = await self._request("GET", f"/v1/batch/{batch_id}/status")
             return self._parse_batch(data)
@@ -245,7 +248,7 @@ class _BaseClient:
     def _batch_get_sync(
         self,
         batch_id: str | None = None,
-    ) -> BatchJob | BatchList:
+    ) -> BatchJob:
         if batch_id:
             data = self._request("GET", f"/v1/batch/{batch_id}/status")
             return self._parse_batch(data)
@@ -255,13 +258,13 @@ class _BaseClient:
             "and addressed only by the id returned from submit_batch()",
         )
 
-    async def _batch_cancel_async(self, batch_id: str) -> BatchJob:
+    async def _batch_cancel_async(self, batch_id: str) -> BatchCancelResult:
         data = await self._request("POST", f"/v1/batch/{batch_id}/cancel")
-        return self._parse_batch(data)
+        return self._parse_batch_cancel(data)
 
-    def _batch_cancel_sync(self, batch_id: str) -> BatchJob:
+    def _batch_cancel_sync(self, batch_id: str) -> BatchCancelResult:
         data = self._request("POST", f"/v1/batch/{batch_id}/cancel")
-        return self._parse_batch(data)
+        return self._parse_batch_cancel(data)
 
     async def _moderations_async(self, input: str | list[str], model: str = "distributed-llm") -> ModerationResponse:
         # The server deliberately does not mount routes/moderation.py: content
@@ -445,6 +448,27 @@ class _BaseClient:
         return self._parse_fine_tuning(data)
 
     @staticmethod
+    def _batch_item(item: dict | Any) -> dict:
+        """Normalise a batch item (dict or BatchItem-like object) for the wire."""
+        if isinstance(item, dict):
+            out = {"prompt": item["prompt"]}
+            if item.get("request_id"):
+                out["request_id"] = item["request_id"]
+            if "max_tokens" in item:
+                out["max_tokens"] = item["max_tokens"]
+            if "temperature" in item:
+                out["temperature"] = item["temperature"]
+            return out
+        out = {"prompt": item.prompt}
+        if getattr(item, "request_id", ""):
+            out["request_id"] = item.request_id
+        if hasattr(item, "max_tokens"):
+            out["max_tokens"] = item.max_tokens
+        if hasattr(item, "temperature"):
+            out["temperature"] = item.temperature
+        return out
+
+    @staticmethod
     def _parse_batch(data: dict) -> BatchJob:
         """Parse the batch shape `/v1/batch*` actually returns.
 
@@ -452,19 +476,60 @@ class _BaseClient:
         input/output file ids (items are submitted inline in the request body,
         not by file). Reading OpenAI's field names turned every response into
         a KeyError on `id`.
+
+        Also parses the OpenAI-shaped fields when present so responses from
+        either shape are accepted, and per-item results when the status route
+        returns them.
         """
         batch_id = data.get("id") or data.get("batch_id")
         if batch_id is None:
             raise ValueError(f"batch response has neither 'id' nor 'batch_id': {data!r}")
+        items = [
+            BatchItemResult(
+                request_id=i.get("request_id", ""),
+                prompt=i.get("prompt", ""),
+                max_tokens=i.get("max_tokens", 0),
+                temperature=i.get("temperature", 0.0),
+                status=_enum_value(i.get("status", "")),
+                result=i.get("result"),
+                error=i.get("error"),
+                cost=i.get("cost", 0.0),
+                started_at=i.get("started_at"),
+                completed_at=i.get("completed_at"),
+            )
+            for i in data.get("items", [])
+        ]
+        created_at = data.get("created_at", 0)
+        if isinstance(created_at, float) and created_at.is_integer():
+            created_at = int(created_at)
         return BatchJob(
             id=batch_id,
-            status=data["status"],
+            status=_enum_value(data.get("status", "")),
             input_file_id=data.get("input_file_id", ""),
-            created_at=int(data.get("created_at", 0)),
+            created_at=created_at,
             completed_at=data.get("completed_at"),
             output_file_id=data.get("output_file_id"),
             error_file_id=data.get("error_file_id"),
             request_counts=data.get("request_counts"),
+            total_items=data.get("total_items", 0),
+            message=data.get("message", ""),
+            pending=data.get("pending", 0),
+            running=data.get("running", 0),
+            completed=data.get("completed", 0),
+            failed=data.get("failed", 0),
+            timed_out=data.get("timed_out", 0),
+            cancelled=data.get("cancelled", 0),
+            total_cost=data.get("total_cost", 0.0),
+            items=items,
+        )
+
+    @staticmethod
+    def _parse_batch_cancel(data: dict) -> BatchCancelResult:
+        return BatchCancelResult(
+            batch_id=data.get("batch_id", ""),
+            status=_enum_value(data.get("status", "")),
+            cancelled_items=data.get("cancelled_items", 0),
+            message=data.get("message", ""),
         )
 
     @staticmethod
@@ -505,6 +570,7 @@ class DistLLMClient(_BaseClient):
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         retry: RetryConfig | None = None,
         pool: PoolConfig | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ):
         super().__init__(base_url, api_key, timeout, retry, pool)
         limits = httpx.Limits(
@@ -517,6 +583,7 @@ class DistLLMClient(_BaseClient):
             headers=self._build_headers(self._api_key),
             timeout=httpx.Timeout(self._timeout),
             limits=limits,
+            transport=transport,
         )
 
     async def __aenter__(self):
@@ -643,19 +710,31 @@ class DistLLMClient(_BaseClient):
         max_tokens: int = 256,
         stop: list[str] | None = None,
         timeout: float | None = None,
+        tools: list[dict] | None = None,
+        federation_strategy: str | None = None,
+        preferred_regions: list[str] | None = None,
+        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
         """Stream text-completion deltas from ``/v1/completions`` (async).
 
         F-005: framework adapters called ``completions_stream`` which did not
         exist on the SDK. Streaming is implicit — no ``stream`` argument.
         """
-        payload = {
+        payload: dict[str, Any] = {
             "model": model, "prompt": prompt,
             "temperature": temperature, "top_p": top_p, "max_tokens": max_tokens,
             "stream": True,
         }
         if stop:
             payload["stop"] = stop
+        if tools:
+            payload["tools"] = tools
+        if federation_strategy:
+            payload["federation_strategy"] = federation_strategy
+        if preferred_regions:
+            payload["preferred_regions"] = preferred_regions
+        if spillover_enabled is not None:
+            payload["spillover_enabled"] = spillover_enabled
         kw = {}
         if timeout:
             kw["timeout"] = timeout
@@ -663,7 +742,10 @@ class DistLLMClient(_BaseClient):
             response.raise_for_status()
             async for event in parse_sse_stream_async(response):
                 if "choices" in event and event["choices"]:
-                    text = event["choices"][0].get("text")
+                    choice = event["choices"][0]
+                    text = choice.get("text")
+                    if not text:
+                        text = choice.get("delta", {}).get("text")
                     if text:
                         yield text
 
@@ -697,6 +779,7 @@ class DistLLMClient(_BaseClient):
         items: list[dict],
         *,
         webhook_url: str | None = None,
+        webhook_token: str | None = None,
         item_timeout: float | None = None,
     ) -> BatchJob:
         """Submit a background batch of prompts.
@@ -709,14 +792,19 @@ class DistLLMClient(_BaseClient):
         inline and does not use uploaded input/output files.
         """
         return await self._batch_submit_async(
-            items, webhook_url=webhook_url, item_timeout=item_timeout
+            items, webhook_url=webhook_url, webhook_token=webhook_token,
+            item_timeout=item_timeout,
         )
 
-    async def get_batch(self, batch_id: str | None = None) -> BatchJob | BatchList:
-        """Get a batch job by ID, or list all batches."""
+    async def get_batch(self, batch_id: str | None = None) -> BatchJob:
+        """Get a batch job by ID.
+
+        There is no batch-list endpoint; calling without an id raises
+        :class:`UnsupportedEndpointError`.
+        """
         return await self._batch_get_async(batch_id)
 
-    async def cancel_batch(self, batch_id: str) -> BatchJob:
+    async def cancel_batch(self, batch_id: str) -> BatchCancelResult:
         """Cancel a batch job."""
         return await self._batch_cancel_async(batch_id)
 
@@ -839,7 +927,7 @@ class DistLLMClient(_BaseClient):
 
     @staticmethod
     async def _sleep(delay: float):
-        await __import__("asyncio").sleep(delay)
+        await asyncio.sleep(delay)
 
 
 class DistLLMClientSync(_BaseClient):
@@ -868,6 +956,7 @@ class DistLLMClientSync(_BaseClient):
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         retry: RetryConfig | None = None,
         pool: PoolConfig | None = None,
+        transport: httpx.BaseTransport | None = None,
     ):
         super().__init__(base_url, api_key, timeout, retry, pool)
         limits = httpx.Limits(
@@ -880,6 +969,7 @@ class DistLLMClientSync(_BaseClient):
             headers=self._build_headers(self._api_key),
             timeout=httpx.Timeout(self._timeout),
             limits=limits,
+            transport=transport,
         )
 
     def __enter__(self):
@@ -1009,19 +1099,31 @@ class DistLLMClientSync(_BaseClient):
         max_tokens: int = 256,
         stop: list[str] | None = None,
         timeout: float | None = None,
+        tools: list[dict] | None = None,
+        federation_strategy: str | None = None,
+        preferred_regions: list[str] | None = None,
+        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
         """Stream text-completion deltas from ``/v1/completions`` (sync).
 
         F-005: framework adapters called ``completions_stream`` which did not
         exist on the SDK. Streaming is implicit — no ``stream`` argument.
         """
-        payload = {
+        payload: dict[str, Any] = {
             "model": model, "prompt": prompt,
             "temperature": temperature, "top_p": top_p, "max_tokens": max_tokens,
             "stream": True,
         }
         if stop:
             payload["stop"] = stop
+        if tools:
+            payload["tools"] = tools
+        if federation_strategy:
+            payload["federation_strategy"] = federation_strategy
+        if preferred_regions:
+            payload["preferred_regions"] = preferred_regions
+        if spillover_enabled is not None:
+            payload["spillover_enabled"] = spillover_enabled
         kw = {}
         if timeout:
             kw["timeout"] = timeout
@@ -1029,7 +1131,10 @@ class DistLLMClientSync(_BaseClient):
             response.raise_for_status()
             for event in parse_sse_stream_sync(response):
                 if "choices" in event and event["choices"]:
-                    text = event["choices"][0].get("text")
+                    choice = event["choices"][0]
+                    text = choice.get("text")
+                    if not text:
+                        text = choice.get("delta", {}).get("text")
                     if text:
                         yield text
 
@@ -1063,18 +1168,24 @@ class DistLLMClientSync(_BaseClient):
         items: list[dict],
         *,
         webhook_url: str | None = None,
+        webhook_token: str | None = None,
         item_timeout: float | None = None,
     ) -> BatchJob:
         """Submit a background batch of prompts. See the async client."""
         return self._batch_submit_sync(
-            items, webhook_url=webhook_url, item_timeout=item_timeout
+            items, webhook_url=webhook_url, webhook_token=webhook_token,
+            item_timeout=item_timeout,
         )
 
-    def get_batch(self, batch_id: str | None = None) -> BatchJob | BatchList:
-        """Get a batch job by ID, or list all batches."""
+    def get_batch(self, batch_id: str | None = None) -> BatchJob:
+        """Get a batch job by ID.
+
+        There is no batch-list endpoint; calling without an id raises
+        :class:`UnsupportedEndpointError`.
+        """
         return self._batch_get_sync(batch_id)
 
-    def cancel_batch(self, batch_id: str) -> BatchJob:
+    def cancel_batch(self, batch_id: str) -> BatchCancelResult:
         """Cancel a batch job."""
         return self._batch_cancel_sync(batch_id)
 
