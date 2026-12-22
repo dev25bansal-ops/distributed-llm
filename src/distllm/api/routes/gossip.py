@@ -57,7 +57,12 @@ async def exchange_gossip_advertisement(peer_advertisement: dict, request: Reque
     # HMAC verification is mandatory — reject unsigned messages
     if "_hmac" not in peer_advertisement:
         raise HTTPException(status_code=403, detail="Gossip message must include HMAC signature")
-    if not protocol.verify_message(dict(peer_advertisement)):
+    # Accept messages signed with the current key OR the previous key during
+    # the rotation overlap window (matches process_advertisement_any_key /
+    # GossipTransport semantics). Using verify_message() here rejected
+    # overlap-signed peer messages with 403 while the replication path
+    # accepted them, breaking rotation windows.
+    if not protocol.verify_message_any_key(dict(peer_advertisement)):
         raise HTTPException(status_code=403, detail="Invalid gossip message HMAC")
     if peer_advertisement.get("type") == "bloom_exchange":
         # Bloom pre-check exchange (GossipReplicator._sync_with_bloom_precheck)
@@ -66,7 +71,7 @@ async def exchange_gossip_advertisement(peer_advertisement: dict, request: Reque
         # cache_prefixes and would crash with KeyError (500).
         response = protocol.handle_bloom_exchange(peer_advertisement)
     else:
-        protocol.process_advertisement(peer_advertisement)
+        protocol.process_advertisement_any_key(peer_advertisement)
         response = protocol.advertise()
     # Sign the response when a deployment-wide shared key exists so the peer
     # can verify it (mirrors /gossip/fetch).  Node-local dev keys differ per

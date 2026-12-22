@@ -272,7 +272,7 @@ async def health_check(request: Request):
         # a degraded remote-backend verdict computed above is not overwritten.
         mon_health = mon.health_check(coord.scheduler)
         health = {**mon_health, **health}
-        if not remote_backend_reachable:
+        if remote_backend_reachable is False:
             health["status"] = "degraded"
 
     return health
@@ -419,7 +419,12 @@ async def readyz():
     """
     plugin = _get_health_plugin()
     if plugin is not None:
-        body, status_code = plugin.readiness()
+        # Offload to a thread: HealthPlugin.readiness() may call a remote
+        # backend's synchronous load_model() probe (httpx.get, up to 5 s) —
+        # blocking the event loop for that long stalls every other request.
+        import asyncio
+
+        body, status_code = await asyncio.to_thread(plugin.readiness)
         if status_code != 200:
             return JSONResponse(status_code=status_code, content=body)
         return body

@@ -10,6 +10,28 @@ from distllm.api.server import app, create_coordinator
 from distllm.core.debug import set_debug_mode
 
 
+def _settings_if_remote_backend(config_path: str | None = None):
+    """Return DistLLMSettings when config/env selects a non-default backend.
+
+    NEW-3: ``hardware.preferred_backend: ollama`` is honoured by
+    ``create_coordinator(settings=...)``, but this CLI path never passed
+    settings. Build them only when a backend preference is actually
+    configured so the default call signature stays unchanged.
+    """
+    try:
+        from distllm.config.settings import DistLLMSettings
+
+        settings = DistLLMSettings.from_yaml(config_path=config_path or None)
+        preferred = getattr(
+            getattr(settings, "hardware", None), "preferred_backend", "auto"
+        )
+    except Exception:
+        return None
+    if isinstance(preferred, str) and preferred not in ("", "auto"):
+        return settings
+    return None
+
+
 def run_inference(
     model: str,
     local: bool,
@@ -56,10 +78,14 @@ def run_inference(
             # there is no server left to serve, so a swallowed error would exit 0
             # with no output and look like success.
             try:
-                coordinator = create_coordinator(
+                _coord_kwargs = dict(
                     model_name=model, dtype=dtype, local=local,
                     download_dir=download_dir,
                 )
+                _settings = _settings_if_remote_backend(config or None)
+                if _settings is not None:
+                    _coord_kwargs["settings"] = _settings
+                coordinator = create_coordinator(**_coord_kwargs)
             except Exception as e:
                 console.print(f"[red]Error:[/red] failed to load model/coordinator: {e}")
                 raise SystemExit(1) from e
@@ -80,8 +106,12 @@ def run_inference(
         # Create coordinator (best effort: a failed model load must not take
         # down the API server, which can still serve health/docs/routes)
         try:
-            create_coordinator(model_name=model, dtype=dtype, local=local,
-                               download_dir=download_dir)
+            _coord_kwargs = dict(model_name=model, dtype=dtype, local=local,
+                                 download_dir=download_dir)
+            _settings = _settings_if_remote_backend(config or None)
+            if _settings is not None:
+                _coord_kwargs["settings"] = _settings
+            create_coordinator(**_coord_kwargs)
         except Exception as e:
             # CQ-08: failure is surfaced via console output; not propagated.
             console.print(

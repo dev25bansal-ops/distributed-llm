@@ -58,7 +58,9 @@ class TestExchangeGossip:
     def test_exchange_success(self, coord, client):
         proto = MagicMock()
         proto.advertise.return_value = {"node_id": "local", "entries": 5}
-        proto.verify_message.return_value = True
+        # The route verifies with any-key (rotation overlap) and processes via
+        # process_advertisement_any_key — both must be truthy on the mock.
+        proto.verify_message_any_key.return_value = True
         # Shared key absent: the route returns the advertisement unsigned.
         # (A bare MagicMock attr is truthy and would trigger response signing.)
         proto.has_shared_hmac_key = False
@@ -69,11 +71,11 @@ class TestExchangeGossip:
         data = resp.json()
         assert data["node_id"] == "local"
         assert data["entries"] == 5
-        proto.process_advertisement.assert_called_once()
+        proto.process_advertisement_any_key.assert_called_once()
 
     def test_exchange_invalid_hmac(self, coord, client):
         proto = MagicMock()
-        proto.verify_message.return_value = False
+        proto.verify_message_any_key.return_value = False
         coord._gossip_protocol = proto
 
         resp = client.post(

@@ -84,7 +84,21 @@ def system_api(
             "Authentication is always required. Use a valid API key."
         )
 
-    create_coordinator(model_name=model, dtype=dtype, local=local)
+    _coord_kwargs = dict(model_name=model, dtype=dtype, local=local)
+    # NEW-3: honour hardware.preferred_backend (e.g. ollama) from config/env
+    # by passing DistLLMSettings the same way the distllm-api entrypoint does.
+    try:
+        from distllm.config.settings import DistLLMSettings
+
+        _settings = DistLLMSettings.from_yaml()
+        _preferred = getattr(
+            getattr(_settings, "hardware", None), "preferred_backend", "auto"
+        )
+        if isinstance(_preferred, str) and _preferred not in ("", "auto"):
+            _coord_kwargs["settings"] = _settings
+    except Exception:
+        pass
+    create_coordinator(**_coord_kwargs)
     logger.info(f"Starting API server on {host}:{port}")
     uvicorn.run(app, host=host, port=port, log_level="info")
 

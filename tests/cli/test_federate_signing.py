@@ -116,3 +116,142 @@ class TestRegisterKeyCommandDerivation:
         assert captured["url"].endswith(
             "/v1/federated/nodes/n1/public-key")
         assert captured["json"] == {"public_key": expected_pub}
+
+
+class TestFederateFlowAgainstFreshCoordinator:
+    """Regression: `federate train` / `register-key` must work on a fresh
+    coordinator — register the node and start a round before submitting."""
+
+    def test_register_key_registers_node_first(self, monkeypatch):
+        import httpx
+        from typer.testing import CliRunner
+
+        from distllm.cli.main import app
+
+        seed_b64, _ = _keypair_b64()
+        calls: list[str] = []
+
+        class FakeResp:
+            status_code = 200
+            text = ""
+
+        class FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def post(self, url, *a, **k):
+                calls.append(url)
+                return FakeResp()
+
+        monkeypatch.setattr(httpx, "Client", FakeClient)
+        result = CliRunner().invoke(
+            app,
+            ["model", "federate", "register-key",
+             "--node-id", "n1", "--signing-key", seed_b64],
+        )
+        assert result.exit_code == 0, result.output
+        # Node registration must happen before the public-key POST.
+        assert calls[-2].endswith("/v1/federated/nodes")
+        assert calls[-1].endswith("/v1/federated/nodes/n1/public-key")
+
+    def test_train_registers_node_and_starts_round(self, monkeypatch, tmp_path):
+        """Fresh coordinator (no nodes, no round): train must register + start."""
+        import httpx
+        from typer.testing import CliRunner
+
+        from distllm.cli.main import app
+
+        data = tmp_path / "train.jsonl"
+        data.write_text('{"prompt":"a","response":"b"}\n', encoding="utf-8")
+
+        calls: list[tuple[str, str, dict | None]] = []
+        state = {"registered": False, "round": None}
+
+        class FakeMgr:
+            def __init__(self, *a, **k):
+                pass
+
+            def set_base_model(self, *a, **k):
+                return None
+
+            def load_adapter(self, *a, **k):
+                return True
+
+            def start_federated_training(self, **kw):
+                return {"adapter_id": "a", "avg_loss": 0.5, "steps": 1,
+                        "epochs": 1, "weights": {}}
+
+        class FakePartitioner:
+            def __init__(self, *a, **k):
+                self.full_model = object()
+                self.tokenizer = object()
+
+            def load_full_model(self):
+                return None
+
+        class FakeResp:
+            def __init__(self, status_code: int, payload: dict | None = None):
+                self.status_code = status_code
+                self._payload = payload or {}
+                self.text = ""
+
+            def json(self):
+                return self._payload
+
+        class FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def post(self, url, *a, **k):
+                calls.append(("POST", url, k.get("json")))
+                if url.endswith("/v1/federated/nodes"):
+                    state["registered"] = True
+                    return FakeResp(200, {"node_id": "cli-a", "status": "idle"})
+                if url.endswith("/v1/federated/rounds"):
+                    if not state["registered"]:
+                        return FakeResp(400, {"detail": "Not enough nodes"})
+                    state["round"] = "federated-round-test"
+                    return FakeResp(200, {"round_id": state["round"]})
+                if url.endswith("/v1/federated/rounds/submit"):
+                    if state["round"] is None:
+                        return FakeResp(400, {"detail": "Adapter not accepted"})
+                    return FakeResp(200, {"status": "submitted"})
+                if url.endswith("/v1/federated/rounds/merge"):
+                    return FakeResp(200, {"status": "merged", "path": "/tmp/merged.pt"})
+                return FakeResp(200, {})
+
+            def get(self, url, *a, **k):
+                calls.append(("GET", url, None))
+                if url.endswith("/v1/federated/stats"):
+                    return FakeResp(200, {
+                        "current_round_id": state["round"],
+                        "current_round_status": "collecting" if state["round"] else None,
+                    })
+                return FakeResp(200, {})
+
+        monkeypatch.setattr("distllm.models.adapter.AdapterManager", FakeMgr)
+        monkeypatch.setattr("distllm.models.partitioner.ModelPartitioner", FakePartitioner)
+        monkeypatch.setattr(httpx, "Client", FakeClient)
+
+        result = CliRunner().invoke(app, [
+            "model", "federate", "train",
+            "--model", "m", "--adapter", "a", "--data", str(data),
+            "--epochs", "1", "--rounds", "1",
+        ])
+        assert result.exit_code == 0, result.output
+        paths = [u for _, u, _ in calls]
+        assert any(u.endswith("/v1/federated/nodes") for u in paths)
+        assert any(u.endswith("/v1/federated/rounds") for u in paths)
+        assert "Federated training complete" in result.output

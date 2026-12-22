@@ -117,6 +117,40 @@ def federate_train(
         }
         try:
             with httpx.Client(timeout=30.0, headers=_cli_auth_headers()) as client:
+                # The coordinator only accepts a submission from a node that
+                # registered for the current round: register this CLI node
+                # (idempotent — re-registering refreshes it) and start a
+                # round if none is collecting, instead of always 400ing on a
+                # fresh coordinator.
+                node_body = {
+                    "node_id": node_id,
+                    "dataset_size": result["steps"],
+                    "local_epochs": epochs,
+                    "learning_rate": lr,
+                }
+                reg = client.post(f"{base_url}/v1/federated/nodes", json=node_body)
+                if reg.status_code != 200:
+                    console.print(
+                        f"  [red]Node registration failed ({reg.status_code}):[/red] "
+                        f"{reg.text[:160]}"
+                    )
+                    round_ok = False
+                    raise typer.Exit(1)
+
+                stats_resp = client.get(f"{base_url}/v1/federated/stats")
+                stats = stats_resp.json() if stats_resp.status_code == 200 else {}
+                if not stats.get("current_round_id") or stats.get("current_round_status") != "collecting":
+                    start = client.post(f"{base_url}/v1/federated/rounds")
+                    if start.status_code != 200:
+                        console.print(
+                            f"  [red]Could not start a federated round "
+                            f"({start.status_code}):[/red] {start.text[:160]}"
+                        )
+                        round_ok = False
+                        raise typer.Exit(1)
+                    stats_resp = client.get(f"{base_url}/v1/federated/stats")
+                    stats = stats_resp.json() if stats_resp.status_code == 200 else {}
+
                 if signing_key:
                     # SECURITY (SEC-3): sign the canonical payload the
                     # coordinator verifies:
@@ -126,13 +160,7 @@ def federate_train(
                         sign_adapter_submission,
                     )
 
-                    stats_resp = client.get(
-                        f"{base_url}/v1/federated/stats"
-                    )
-                    round_id = (
-                        stats_resp.json().get("current_round_id")
-                        if stats_resp.status_code == 200 else None
-                    )
+                    round_id = stats.get("current_round_id")
                     if not round_id:
                         console.print(
                             "  [yellow]No active federated round; start one "
@@ -242,6 +270,19 @@ def federate_register_key(
 
     try:
         with httpx.Client(timeout=10.0, headers=_cli_auth_headers()) as client:
+            # The public-key route 404s for an unregistered node by design
+            # (a key must not outlive a node), so register the node first —
+            # idempotent: if it already exists this just refreshes it.
+            reg = client.post(
+                f"http://{host}:{port}/v1/federated/nodes",
+                json={"node_id": node_id},
+            )
+            if reg.status_code != 200:
+                console.print(
+                    f"[red]Node registration failed ({reg.status_code}):[/red] "
+                    f"{reg.text[:160]}"
+                )
+                raise typer.Exit(1)
             resp = client.post(
                 f"http://{host}:{port}/v1/federated/nodes/{node_id}/public-key",
                 json={"public_key": key_b64},

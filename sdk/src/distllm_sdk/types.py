@@ -79,6 +79,7 @@ class CompletionChoice:
     index: int = 0
     text: str = ""
     finish_reason: str | None = None
+    tool_calls: list[dict] | None = None
 
 
 @dataclass

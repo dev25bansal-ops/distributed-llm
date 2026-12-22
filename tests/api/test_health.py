@@ -65,6 +65,49 @@ class TestHealth:
         finally:
             g.coordinator = original
 
+    def test_local_deployment_with_monitor_stays_healthy(self, coordinator):
+        """No remote backend + monitor reporting healthy must NOT degrade.
+
+        Regression: the merge gate force-degraded on
+        ``if not remote_backend_reachable`` and ``None`` is falsy, so every
+        standard local deployment answered "degraded" forever.
+        """
+        from distllm.api import api_state
+
+        coordinator.scheduler = MagicMock()
+        mon = MagicMock()
+        mon.health_check.return_value = {"status": "healthy"}
+        original_monitor = api_state._state.monitor
+        api_state._state.monitor = mon
+        try:
+            resp = TestClient(app).get("/health")
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["status"] == "healthy", data
+            assert "remote_backend" not in data
+        finally:
+            api_state._state.monitor = original_monitor
+
+    def test_remote_backend_unreachable_degrades(self, coordinator, monkeypatch):
+        from distllm.api import api_state
+        from distllm.api.routes import health as health_mod
+
+        coordinator.scheduler = MagicMock()
+        mon = MagicMock()
+        mon.health_check.return_value = {"status": "healthy"}
+        original_monitor = api_state._state.monitor
+        api_state._state.monitor = mon
+        monkeypatch.setattr(health_mod, "_remote_backend_of", lambda coord: object())
+        async def _unreachable(adapter):
+            return False
+        monkeypatch.setattr(health_mod, "_probe_remote_backend", _unreachable)
+        try:
+            resp = TestClient(app).get("/health")
+            assert resp.status_code == 200
+            assert resp.json()["status"] == "degraded"
+        finally:
+            api_state._state.monitor = original_monitor
+
 
 class TestReadiness:
     @pytest.fixture(autouse=True)

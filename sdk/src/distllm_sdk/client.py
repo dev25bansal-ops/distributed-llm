@@ -2,51 +2,55 @@ import asyncio
 import json
 import os
 import time
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterator
+from typing import Any
 
 import httpx
 
-from distllm_sdk.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES
-from distllm_sdk.types import (
-    ChatCompletionResponse,
-    ChatMessage as DataChatMessage,
-    ChatChoice,
-    CompletionResponse,
-    CompletionChoice,
-    ModelList,
-    ModelInfo,
-    EmbeddingResponse,
-    EmbeddingObject,
-    BatchItem,
-    BatchItemResult,
-    BatchJob,
-    BatchCancelResult,
-    BatchList,
-    TranscriptionResponse,
-    SpeechResponse,
-    ImageGenerationResponse,
-    ImageObject,
-    ModerationResponse,
-    ModerationResult,
-    FileInfo,
-    FineTuningJob,
-    UsageInfo,
-    ClientStats,
-    CallStats,
-    ApiError,
-    UnsupportedEndpointError,
-)
-from distllm_sdk.streaming import parse_sse_stream_async, parse_sse_stream_sync
 from distllm_sdk.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError
+from distllm_sdk.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES
 from distllm_sdk.errors import AuthenticationError, RateLimitError, TimeoutError
+from distllm_sdk.streaming import parse_sse_stream_async, parse_sse_stream_sync
 from distllm_sdk.transport import (
     RetryConfig,
     _compute_delay,
     _enum_value,
     _map_http_error,
     _parse_cost_headers,
+    _raise_stream_error,
+)
+from distllm_sdk.types import (
+    ApiError,
+    BatchCancelResult,
+    BatchItem,
+    BatchItemResult,
+    BatchJob,
+    BatchList,
+    CallStats,
+    ChatChoice,
+    ChatCompletionResponse,
+    ClientStats,
+    CompletionChoice,
+    CompletionResponse,
+    EmbeddingObject,
+    EmbeddingResponse,
+    FileInfo,
+    FineTuningJob,
+    ImageGenerationResponse,
+    ImageObject,
+    ModelInfo,
+    ModelList,
+    ModerationResponse,
+    ModerationResult,
+    SpeechResponse,
+    TranscriptionResponse,
+    UnsupportedEndpointError,
+    UsageInfo,
+)
+from distllm_sdk.types import (
+    ChatMessage as DataChatMessage,
 )
 
 
@@ -127,9 +131,6 @@ class _BaseClient:
         logprobs: dict | None = None,
         include_usage: bool = False,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model,
@@ -150,12 +151,6 @@ class _BaseClient:
             payload["stream_options"] = {"include_usage": True}
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         return payload
 
     # Shared API implementations
@@ -467,11 +462,8 @@ class DistLLMClient(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> ChatCompletionResponse:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools)
         start = time.time()
         data = await self._request("POST", "/v1/chat/completions", json=payload, timeout=timeout)
         choices = [ChatChoice(index=c.get("index", 0), message=DataChatMessage(role=c["message"]["role"], content=c["message"]["content"]) if c.get("message") else None, finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
@@ -493,16 +485,13 @@ class DistLLMClient(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools)
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             async for event in parse_sse_stream_async(response):
                 if "choices" in event and event["choices"]:
                     delta = event["choices"][0].get("delta", {})
@@ -514,7 +503,7 @@ class DistLLMClient(_BaseClient):
         payload = {"model": model, "prompt": prompt, "temperature": temperature, "top_p": top_p, "max_tokens": max_tokens}
         start = time.time()
         data = await self._request("POST", "/v1/completions", json=payload, timeout=timeout)
-        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
+        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason"), tool_calls=c.get("tool_calls")) for c in data.get("choices", [])]
         elapsed = time.time() - start
         resp = CompletionResponse(id=data["id"], model=data.get("model", model), choices=choices, created=data.get("created", 0), usage=_parse_usage(data), generation_time=elapsed)
         self._record_call("completions", elapsed, resp.usage)
@@ -530,9 +519,6 @@ class DistLLMClient(_BaseClient):
         stop: list[str] | None = None,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
         """Stream text-completion deltas from ``/v1/completions`` (async)."""
         payload: dict[str, Any] = {
@@ -547,17 +533,11 @@ class DistLLMClient(_BaseClient):
             payload["stop"] = stop
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             # Yield text STRINGS matching chat_completions_stream (W2-39 /
             # A2-8): the parser emits full SSE event dicts, but callers
             # expect the same item type from both stream methods. The server
@@ -700,11 +680,8 @@ class DistLLMClientSync(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> ChatCompletionResponse:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools)
         start = time.time()
         data = self._request("POST", "/v1/chat/completions", json=payload, timeout=timeout)
         choices = [ChatChoice(index=c.get("index", 0), message=DataChatMessage(role=c["message"]["role"], content=c["message"]["content"]) if c.get("message") else None, finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
@@ -726,16 +703,13 @@ class DistLLMClientSync(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools)
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             # Yield content STRINGS matching the async stream (F-036): the
             # parser emits full SSE event dicts, but callers expect the same
             # item type from both sync and async chat_completions_stream.
@@ -750,7 +724,7 @@ class DistLLMClientSync(_BaseClient):
         payload = {"model": model, "prompt": prompt, "temperature": temperature, "top_p": top_p, "max_tokens": max_tokens}
         start = time.time()
         data = self._request("POST", "/v1/completions", json=payload, timeout=timeout)
-        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
+        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason"), tool_calls=c.get("tool_calls")) for c in data.get("choices", [])]
         elapsed = time.time() - start
         resp = CompletionResponse(id=data["id"], model=data.get("model", model), choices=choices, created=data.get("created", 0), usage=_parse_usage(data), generation_time=elapsed)
         self._record_call("completions", elapsed, resp.usage)
@@ -766,9 +740,6 @@ class DistLLMClientSync(_BaseClient):
         stop: list[str] | None = None,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
         """Stream text-completion deltas from ``/v1/completions``.
 
@@ -788,17 +759,11 @@ class DistLLMClientSync(_BaseClient):
             payload["stop"] = stop
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             # Yield text STRINGS matching chat_completions_stream (W2-39 /
             # A2-8); see the async counterpart above for the rationale.
             for event in parse_sse_stream_sync(response):

@@ -31,6 +31,7 @@ from distllm.sdk.transport import (
     _enum_value,
     _map_http_error,
     _parse_cost_headers,
+    _raise_stream_error,
 )
 from distllm.sdk.types import (
     BatchCancelResult,
@@ -146,9 +147,6 @@ class _BaseClient:
         logprobs: dict | None = None,
         include_usage: bool = False,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model,
@@ -169,12 +167,6 @@ class _BaseClient:
             payload["stream_options"] = {"include_usage": True}
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         return payload
 
     # ---- Public API methods (common to sync and async) ----
@@ -611,15 +603,11 @@ class DistLLMClient(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> ChatCompletionResponse:
         """Generate a chat completion."""
         payload = self._build_chat_payload(
             messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage,
-            tools=tools, federation_strategy=federation_strategy,
-            preferred_regions=preferred_regions, spillover_enabled=spillover_enabled,
+            tools=tools,
         )
         start = time.time()
         data = await self._request("POST", "/v1/chat/completions", json=payload, timeout=timeout)
@@ -652,21 +640,17 @@ class DistLLMClient(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
         """Stream chat completions as an async generator."""
         payload = self._build_chat_payload(
             messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage,
-            tools=tools, federation_strategy=federation_strategy,
-            preferred_regions=preferred_regions, spillover_enabled=spillover_enabled,
+            tools=tools,
         )
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             async for event in parse_sse_stream_async(response):
                 if "choices" in event and event["choices"]:
                     delta = event["choices"][0].get("delta", {})
@@ -692,7 +676,7 @@ class DistLLMClient(_BaseClient):
         }
         start = time.time()
         data = await self._request("POST", "/v1/completions", json=payload, timeout=timeout)
-        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
+        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason"), tool_calls=c.get("tool_calls")) for c in data.get("choices", [])]
         elapsed = time.time() - start
         resp = CompletionResponse(
             id=data["id"], model=data.get("model", model), choices=choices,
@@ -711,9 +695,6 @@ class DistLLMClient(_BaseClient):
         stop: list[str] | None = None,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
         """Stream text-completion deltas from ``/v1/completions`` (async).
 
@@ -729,17 +710,11 @@ class DistLLMClient(_BaseClient):
             payload["stop"] = stop
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             async for event in parse_sse_stream_async(response):
                 if "choices" in event and event["choices"]:
                     choice = event["choices"][0]
@@ -997,15 +972,11 @@ class DistLLMClientSync(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> ChatCompletionResponse:
         """Generate a chat completion."""
         payload = self._build_chat_payload(
             messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage,
-            tools=tools, federation_strategy=federation_strategy,
-            preferred_regions=preferred_regions, spillover_enabled=spillover_enabled,
+            tools=tools,
         )
         start = time.time()
         data = self._request("POST", "/v1/chat/completions", json=payload, timeout=timeout)
@@ -1038,21 +1009,17 @@ class DistLLMClientSync(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
         """Stream chat completions as a sync generator (yield from httpx.stream())."""
         payload = self._build_chat_payload(
             messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage,
-            tools=tools, federation_strategy=federation_strategy,
-            preferred_regions=preferred_regions, spillover_enabled=spillover_enabled,
+            tools=tools,
         )
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             # Yield content STRINGS matching the async stream (F-036): the
             # parser emits full SSE event dicts, but callers expect the same
             # item type from both sync and async chat_completions_stream.
@@ -1081,7 +1048,7 @@ class DistLLMClientSync(_BaseClient):
         }
         start = time.time()
         data = self._request("POST", "/v1/completions", json=payload, timeout=timeout)
-        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
+        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason"), tool_calls=c.get("tool_calls")) for c in data.get("choices", [])]
         elapsed = time.time() - start
         resp = CompletionResponse(
             id=data["id"], model=data.get("model", model), choices=choices,
@@ -1100,9 +1067,6 @@ class DistLLMClientSync(_BaseClient):
         stop: list[str] | None = None,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
         """Stream text-completion deltas from ``/v1/completions`` (sync).
 
@@ -1118,17 +1082,11 @@ class DistLLMClientSync(_BaseClient):
             payload["stop"] = stop
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             for event in parse_sse_stream_sync(response):
                 if "choices" in event and event["choices"]:
                     choice = event["choices"][0]

@@ -419,3 +419,56 @@ class TestTextCompletionEmptyPrompt:
             json={"model": "distributed-llm", "max_tokens": 10},
         )
         assert resp.status_code == 422
+
+
+class TestCompletionsToolCalling:
+    """Finding #4: `tools` sent by the SDK to /v1/completions must be honored,
+    not silently dropped by the request model."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        self.coord = make_mock_coordinator()
+        original = g.coordinator
+        g.coordinator = self.coord
+        self.client = _make_client()
+        yield
+        g.coordinator = original
+        _cleanup_auth()
+
+    def test_tools_in_prompt_and_tool_calls_returned(self):
+        self.coord.generate.return_value = (
+            '{"tool_calls": [{"id": "call_1", "type": "function", '
+            '"function": {"name": "get_weather", "arguments": "{\\"city\\": \\"Paris\\"}"}}]}'
+        )
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Look up weather",
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+            },
+        }]
+        resp = self.client.post(
+            "/v1/completions",
+            json={"model": "distributed-llm", "prompt": "Weather in Paris?", "max_tokens": 50, "tools": tools},
+        )
+        assert resp.status_code == 200, resp.text
+        choice = resp.json()["choices"][0]
+        assert choice["finish_reason"] == "tool_calls"
+        assert choice["tool_calls"][0]["function"]["name"] == "get_weather"
+        assert choice["tool_calls"][0]["function"]["arguments"] == '{"city": "Paris"}'
+        # The tool description was injected into the prompt the coordinator saw.
+        prompt_arg = self.coord.generate.call_args[0][0]
+        assert "get_weather" in prompt_arg
+        assert "Weather in Paris?" in prompt_arg
+
+    def test_no_tools_behaviour_unchanged(self):
+        resp = self.client.post(
+            "/v1/completions",
+            json={"model": "distributed-llm", "prompt": "Hello", "max_tokens": 10},
+        )
+        assert resp.status_code == 200
+        choice = resp.json()["choices"][0]
+        assert choice["finish_reason"] == "stop"
+        assert choice.get("tool_calls") is None
+        assert choice["text"] == "This is a completed text response."

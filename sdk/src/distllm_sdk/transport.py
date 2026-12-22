@@ -7,6 +7,7 @@ stay at parity (pinned by ``tests/sdk/test_sdk_parity.py``).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import random
 from collections.abc import Callable
@@ -15,8 +16,8 @@ from typing import Any
 
 import httpx
 
-from distllm_sdk.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES, RETRY_AFTER_FLOOR, RETRY_DELAY
 from distllm_sdk.circuit_breaker import CircuitBreaker, CircuitBreakerError
+from distllm_sdk.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES, RETRY_AFTER_FLOOR, RETRY_DELAY
 from distllm_sdk.types import (
     ApiError,
     AuthenticationError,
@@ -306,6 +307,22 @@ def _sync_request_raw_with_retry(
     raise last_exc  # type: ignore[misc]
 
 
+def _raise_stream_error(response: httpx.Response) -> None:
+    """Raise the typed SDK error for a non-2xx streaming response.
+
+    Non-streaming calls map HTTP failures through ``_map_http_error`` (typed
+    ApiError hierarchy); the streaming methods previously called
+    ``response.raise_for_status()`` directly, so callers catching
+    ``ApiError`` missed streaming failures (httpx.HTTPStatusError leaked).
+    """
+    status = getattr(response, "status_code", None)
+    if not isinstance(status, int) or status < 400:
+        return
+    with contextlib.suppress(Exception):
+        response.read()
+    raise _map_http_error(status, _parse_error_body(response))
+
+
 __all__ = [
     "RetryConfig",
     "_compute_delay",
@@ -317,4 +334,5 @@ __all__ = [
     "_sync_request_with_retry",
     "_async_request_raw_with_retry",
     "_sync_request_raw_with_retry",
+    "_raise_stream_error",
 ]
