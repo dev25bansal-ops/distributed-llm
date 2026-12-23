@@ -496,7 +496,10 @@ class TestTokenSampling:
         logits[0, 2] = 10.0
         logits[0, 3] = 0.0
         token_counts = {2: 100}
-        tokens, _ = gen.sample(logits, temperature=1.0,
+        # temperature=0 (argmax): the test is about the penalty, not sampling
+        # noise — at temperature=1.0 the residual ~2% mass on other tokens
+        # made this flake.
+        tokens, _ = gen.sample(logits, temperature=0.0,
                                 presence_penalty=20.0,
                                 token_counts=token_counts)
         assert tokens[0].item() != 2
@@ -506,7 +509,10 @@ class TestTokenSampling:
         logits[0, 1] = 10.0
         logits[0, 2] = 9.0
         token_counts = {1: 1, 2: 0}
-        tokens, _ = gen.sample(logits, temperature=1.0,
+        # temperature=0 (argmax): penalty reduces token 1's 10.0 to 5.0, so
+        # token 2 (9.0) wins deterministically. temperature=1.0 let the
+        # softmax pick token 1 ~2% of the time and flaked on Windows 3.11.
+        tokens, _ = gen.sample(logits, temperature=0.0,
                                 frequency_penalty=5.0,
                                 token_counts=token_counts)
         assert tokens[0].item() == 2
