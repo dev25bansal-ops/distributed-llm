@@ -22,17 +22,26 @@ CI_CPU_P95_THRESHOLDS_MS = {
 }
 
 
+def _col(row: dict, *names: str) -> str:
+    """First present column among *names* (Locust 1.x and 2.x use different
+    header names for the same numbers: '95%' vs 'Average 95% Response Time',
+    'Request Count' vs 'Num Requests', 'Failure Count' vs 'Num Failures')."""
+    for name in names:
+        if name in row and row[name] not in (None, ""):
+            return row[name]
+    return "0"
+
+
 def check_slo(csv_path: str, p95_ms: float, p99_ms: float, error_rate: float) -> bool:
     """Check if Locust results meet SLO thresholds."""
     with open(csv_path) as f:
         reader = csv.DictReader(f)
         for row in reader:
             if row.get("Name") == "Aggregated":
-                float(row.get("Average Median Response Time", 0))
-                p95_actual = float(row.get("Average 95% Response Time", 0))
-                p99_actual = float(row.get("Average 99% Response Time", 0))
-                total = int(row.get("Num Requests", 0))
-                failures = int(row.get("Num Failures", 0))
+                p95_actual = float(_col(row, "95%", "Average 95% Response Time"))
+                p99_actual = float(_col(row, "99%", "Average 99% Response Time"))
+                total = int(_col(row, "Request Count", "Num Requests"))
+                failures = int(_col(row, "Failure Count", "Num Failures"))
                 actual_error_rate = failures / max(total, 1)
 
                 print(f"SLO Check Results:")
@@ -64,7 +73,8 @@ def main():
     parser.add_argument("--csv", required=True, help="Path to Locust CSV stats file")
     parser.add_argument("--p95-latency-ms", type=float, default=5000, help="p95 latency threshold (ms)")
     parser.add_argument("--p99-latency-ms", type=float, default=10000, help="p99 latency threshold (ms)")
-    parser.add_argument("--error-rate", type=float, default=0.01, help="Maximum error rate (0.01 = 1%)")
+    parser.add_argument("--error-rate", type=float, default=0.01,
+                        help="Maximum error rate (0.01 = 1%%)")
     args = parser.parse_args()
 
     passed = check_slo(args.csv, args.p95_latency_ms, args.p99_latency_ms, args.error_rate)
