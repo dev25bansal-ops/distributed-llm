@@ -55,7 +55,10 @@ class _GpuTiming:
             end = torch.cuda.Event(enable_timing=True)
             start.record(stream)
             return _GpuTiming(start=start, end=end)
-        return _GpuTiming(start_ns=time.monotonic_ns())
+        # perf_counter_ns: on Python 3.11 for Windows time.monotonic_ns()
+        # ticks at ~15.6 ms (GetTickCount64), so a fast micro-batch measured
+        # 0.0 ms; perf_counter_ns is high-resolution everywhere.
+        return _GpuTiming(start_ns=time.perf_counter_ns())
 
     def stop(self, stream: torch.cuda.Stream | None = None) -> float:
         """Elapsed milliseconds: CUDA event time, or CPU wall time."""
@@ -64,7 +67,7 @@ class _GpuTiming:
             self.end.synchronize()
             return self.start.elapsed_time(self.end)
         if self.start_ns is not None:
-            return self.elapsed_ms(self.start_ns, time.monotonic_ns())
+            return self.elapsed_ms(self.start_ns, time.perf_counter_ns())
         return 0.0
 
     @staticmethod

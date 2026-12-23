@@ -570,13 +570,17 @@ class TestRedundancyWiring:
     def test_redundancy_two_fans_out_same_range_replicas(self) -> None:
         """Two replicas covering one range: both are asked, the layers are
         applied once, and the output is not double-applied."""
+        import threading
+
         orch = PipelineOrchestrator(redundancy=2)
         orch.register_node("replica-a", "10.0.0.1", 50051, 0, 15)
         orch.register_node("replica-b", "10.0.0.2", 50051, 0, 15)
         hosts: list[str] = []
+        hosts_lock = threading.Lock()
 
         def forward(host: str, port: int, hidden_states, **_kw):
-            hosts.append(host)
+            with hosts_lock:
+                hosts.append(host)
             return hidden_states + 1
 
         with patch("distllm.dist.node_client.forward_request", side_effect=forward):
@@ -585,6 +589,14 @@ class TestRedundancyWiring:
                 {"replica-a": None, "replica-b": None},
                 "r1",
             )
+        # `hosts` is appended from the fan-out worker threads; the executor
+        # returns as soon as the FIRST replica answers and discards the
+        # other future, so the losing thread may not have appended yet when
+        # run_pipeline returns (observed as a ubuntu 3.12 flake: only one
+        # host listed). Wait briefly for the second append.
+        deadline = time.time() + 5.0
+        while len(hosts) < 2 and time.time() < deadline:
+            time.sleep(0.01)
         assert sorted(hosts) == ["10.0.0.1", "10.0.0.2"]
         assert out[0, 0].item() == 1.0  # one pass, not two
 
