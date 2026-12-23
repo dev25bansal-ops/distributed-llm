@@ -162,6 +162,31 @@ class TestNodeClient:
         shared.close.assert_called_once()
         assert "localhost:50051" not in channel_pool
 
+    def test_double_close_of_pooled_client_does_not_decrement_twice(self) -> None:
+        """Calling close() twice on one pooled client must not steal a
+        reference belonging to another holder."""
+        from unittest.mock import MagicMock, patch
+
+        shared = MagicMock()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
+        with patch(
+            "distllm.dist.node_client.grpc.insecure_channel",
+            return_value=shared,
+        ), patch(
+            "distllm.dist.node_client.grpc.channel_ready_future",
+            return_value=mock_future,
+        ):
+            c1 = create_node_client("localhost", 50051, use_tls=False)
+            c2 = create_node_client("localhost", 50051, use_tls=False)
+
+        c1.close()
+        c1.close()  # second close is a no-op, must not release c2's ref
+        assert channel_pool.ref_count("localhost:50051") == 1
+        assert not shared.close.called
+        c2.close()
+        shared.close.assert_called_once()
+
 
 # ---------------------------------------------------------------------------
 # AsyncNodeClient -- async client dataclass

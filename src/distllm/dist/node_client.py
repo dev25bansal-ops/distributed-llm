@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from loguru import logger
 
@@ -192,8 +192,12 @@ class NodeClient:
     stub: node_pb2_grpc.NodeServiceStub
     cluster_key: str | None = None
     _target: str = ""
+    _closed: bool = field(default=False, init=False, repr=False)
 
     def close(self) -> None:
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
         try:
             if self._target and channel_pool.ref_count(self._target) is not None:
                 # Pooled channel: release our reference only. The pool closes
