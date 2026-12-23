@@ -7,6 +7,15 @@
 ARG CUDA_VERSION=12.1.0
 FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime-base
 
+# The python3.12-dev/venv packages pull tzdata into the dependency set. Its
+# postinst prompts "Please select the geographic area in which you live" on
+# stdin, and a docker build has no TTY, so the layer waits forever — the
+# build-docker (12.1) CI leg hung for 3h+ instead of failing (run 51289740766,
+# confirmed in the cancelled job log: "Setting up tzdata ... falling back to
+# frontend: Readline ... geographic area"). DEBIAN_FRONTEND=noninteractive
+# makes debconf skip the prompt and use the default timezone.
+ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
+
 ARG CUDA_VERSION
 ARG PYTHON_VERSION=3.12
 ARG DISTLLM_VERSION=0.4.1
@@ -29,6 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu22.04 AS builder
 ARG PYTHON_VERSION=3.12
+# See runtime-base: tzdata (pulled in by python3.12-dev/venv) prompts for a
+# geographic area on stdin, and with no TTY the build hangs forever. Skip it.
+ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
 ENV CUDA_HOME=/usr/local/cuda
 ENV PATH=${CUDA_HOME}/bin:${PATH}
 ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}

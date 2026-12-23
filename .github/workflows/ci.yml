@@ -698,6 +698,11 @@ jobs:
 
   build-docker:
     runs-on: ubuntu-latest
+    # Fail fast instead of hanging for 6h: the CUDA 12.1 image hit tzdata's
+    # interactive "geographic area" prompt on stdin and sat in "Build image"
+    # for 3h+ (now fixed by DEBIAN_FRONTEND=noninteractive in the Dockerfile).
+    # A 45-minute cap is comfortably above the 10–16 minute normal build.
+    timeout-minutes: 45
     needs: [test, security-sast, security-deps]
     strategy:
       matrix:
