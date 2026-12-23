@@ -8,6 +8,20 @@ import csv
 import sys
 
 
+# Host-appropriate p95 limits for .github/workflows/load-testing.yml, which
+# runs on a shared, CPU-only GitHub-hosted runner. These are CI regression
+# limits, not production SLOs. Run 51255340498 measured 18s streaming p95 at
+# 512 tokens and 15s mixed p95 at 256 tokens; CI now caps both at 64 tokens.
+# The 10s/15s limits allow for CPU contention while still failing substantial
+# regressions. Chat retains its tighter 5s limit, and every scenario also has
+# a 1% error-rate limit. Other gates pass their own CLI thresholds.
+CI_CPU_P95_THRESHOLDS_MS = {
+    "chat": 5000,
+    "streaming": 10000,
+    "mixed": 15000,
+}
+
+
 def check_slo(csv_path: str, p95_ms: float, p99_ms: float, error_rate: float) -> bool:
     """Check if Locust results meet SLO thresholds."""
     with open(csv_path) as f:

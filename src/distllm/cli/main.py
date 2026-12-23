@@ -215,12 +215,36 @@ def _friendly_error(exc: BaseException) -> None:
     console.print("[dim]Run again with --verbose for the full traceback.[/dim]")
 
 
+def _warn_on_version_mismatch() -> None:
+    """Warn when the installed distribution does not match the running CLI."""
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        from distllm import __version__
+
+        installed_version = _pkg_version("distributed-llm")
+    except Exception:
+        # Source checkouts and unusual environments may have no usable metadata.
+        # A diagnostic guard must never prevent the CLI from starting.
+        return
+    if installed_version == __version__:
+        return
+    sys.stderr.write(
+        "distllm: WARNING: this entry point resolves to a different installed version.\n"
+        f'  importlib.metadata.version("distributed-llm") = {installed_version}\n'
+        f"  distllm.__version__ = {__version__}\n"
+        "You may be running a stale or shadowing CLI. Use distllm.cli.main:main,\n"
+        "or reinstall this source tree with `pip install -e .`.\n"
+    )
+
+
 def main() -> None:
     """Entry point for the distllm CLI.
 
     Wraps ``app()`` so an unexpected exception prints a short message instead of
     a traceback. Ctrl-C exits quietly.
     """
+    _warn_on_version_mismatch()
     try:
         app()
     except KeyboardInterrupt:

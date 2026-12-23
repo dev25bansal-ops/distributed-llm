@@ -188,6 +188,53 @@ jobs:
         with:
           file: ./coverage.xml
           fail_ci_if_error: false
+      # Record the uploaded full-suite measurement for review on master only.
+      # This writes no source file: PRs cannot overwrite the committed
+      # baseline, and the narrower test-dist coverage must not become a floor.
+      # Promote the guarded master artifact after review (REL-5).
+      - name: Record master coverage baseline artifact
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          python - <<'PY'
+          import datetime
+          import json
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path("coverage.xml")
+          if not report.is_file():
+              raise SystemExit("coverage.xml is required for the baseline artifact")
+          root = ET.parse(report).getroot()
+          rate = root.get("line-rate")
+          if rate is None:
+              raise SystemExit("coverage.xml has no line-rate attribute")
+          rate = float(rate)
+          if not 0.0 < rate <= 1.0:
+              raise SystemExit(f"unexpected coverage.xml line-rate: {rate}")
+          covered = root.get("lines-covered", "unknown")
+          valid = root.get("lines-valid", "unknown")
+          today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+          baseline = {
+              "total_coverage": round(rate * 100.0, 2),
+              "note": (
+                  f"Full-suite chunked CI measured {today} on master via ci.yml "
+                  f"matrix ubuntu-latest/python3.11: {covered} of {valid} lines. "
+                  "Candidate baseline artifact for review and promotion; "
+                  "replaces the bounded local-sample bootstrap floor."
+              ),
+          }
+          Path("coverage-baseline.json").write_text(
+              json.dumps(baseline, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+      - name: Upload master coverage baseline artifact
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-baseline-master-py311
+          path: coverage-baseline.json
+          if-no-files-found: error
 
   # macOS was never exercised before this job, and two user-facing defects
   # shipped because of it: `distllm devices` printed Memory n/a (both memory
@@ -406,12 +453,14 @@ jobs:
       - name: Install project dependencies to audit
         run: pip install -e ".[self-hosted]"
       - name: Dependency audit
-        # Audit THIS project's dependency set, not the runner's. With no -r or
-        # --local, pip-audit inspects whatever happens to be installed in the
-        # fresh runner image (it reported "Found existing installation: pip
-        # 23.0.1" and 20 vulns in 2 packages that ship with the image), which
-        # says nothing about this repository.
-        run: pip-audit --local --skip-editable --format json --output dep-audit.json
+        # Audit the installed third-party dependency set, not the runner's.
+        # distributed-llm 0.7.0 is not published on PyPI, and --skip-editable
+        # does not prevent pip-audit's failing project-name lookup. Remove only
+        # the local project after its dependencies are installed so every real
+        # dependency remains installed, audited, and blocking on known CVEs.
+        run: |
+          python -m pip uninstall -y distributed-llm
+          pip-audit --local --skip-editable --format json --output dep-audit.json
       - name: Upload dep audit
         # Always: pip-audit exits 1 when it finds vulns, so without `always()`
         # the very run whose report matters most never publishes it.

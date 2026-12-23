@@ -6,6 +6,8 @@ everything from one ordered ``MIDDLEWARE_ORDER`` table (applied in reverse);
 these tests assert the built stack matches the secure order:
 
 - Auth outside Quota      (quota keyed on authenticated tenant identity)
+- Auth outside Dedup      (dedup fingerprints are tenant-scoped by
+  request.state.api_key_id; inversion re-opens the cross-tenant cache leak)
 - Quota outside PluginHook (quota enforced before plugin code runs)
 - DocsAuth inside Auth     (docs auth consults the api_key_role Auth set)
 - RateLimit INSIDE Auth/RequestID (ARCH-1 FINDING-1: limiter key is
@@ -124,6 +126,32 @@ def test_plugin_hook_inside_quota(app):
     assert quota < hook, (
         f"QuotaMiddleware (idx {quota}) must execute BEFORE PluginHookMiddleware "
         f"(idx {hook}). Current order: {names}"
+    )
+
+
+def test_dedup_runs_inside_auth(app):
+    """Dedup must run INSIDE Auth.
+
+    DedupMiddleware fingerprints requests with
+    ``tenant_id = request.state.api_key_id`` (dedup.py:36-45,
+    DedupMiddleware._fingerprint call site), which AuthMiddleware sets.
+    If Dedup is ever moved outside Auth, the key is unset for every caller:
+    identical bodies from different tenants collapse into the same
+    fingerprint and can be served each other's cached responses — the
+    original cross-tenant cache-leak defect.
+
+    The assertion walks the composed ``app.build_middleware_stack()`` chain
+    (ground truth), not just the MIDDLEWARE_ORDER table, so it fails on any
+    reordering regardless of how it was introduced.
+    """
+    names = _built_stack(app)
+    auth = next(i for i, n in enumerate(names) if n == "AuthMiddleware")
+    dedup = next(i for i, n in enumerate(names) if "DedupMiddleware" in n)
+    assert auth < dedup, (
+        f"AuthMiddleware (idx {auth}) must execute BEFORE DedupMiddleware "
+        f"(idx {dedup}) so the dedup fingerprint is namespaced by the "
+        f"authenticated api_key_id (cross-tenant cache leak if inverted). "
+        f"Current order: {names}"
     )
 
 

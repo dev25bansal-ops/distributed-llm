@@ -9,21 +9,22 @@
 #
 # Requires: Self-hosted runner with NVIDIA GPU and CUDA toolkit
 # Configure: Add self-hosted runner label "gpu" in repository settings
+#
+# NOTE: This repo currently has NO self-hosted GPU runner registered. Every
+# job below uses `runs-on: [self-hosted, gpu, linux]`, so any automatic
+# trigger (push / pull_request) leaves the run `queued` forever, which reads
+# as a permanently-pending PR check. To stop that, the automatic triggers
+# were removed and these tests are now MANUAL-ONLY via `workflow_dispatch`
+# (Run workflow button / `gh workflow run gpu-tests.yml`). The capability is
+# unchanged: once a self-hosted GPU runner is registered again, re-add the
+# `push`/`pull_request` triggers below (or keep dispatching manually).
 
 name: GPU Tests
 
 on:
-  push:
-    branches: [main, master]
-    paths:
-      - "src/distllm/**"
-      - "tests/**gpu**"
-      - "tests/**/test_paged**"
-      - "tests/**/test_kv_cache**"
-  pull_request:
-    branches: [main, master]
-    paths:
-      - "src/distllm/**"
+  # Automatic push/pull_request triggers removed: no self-hosted GPU runner
+  # is registered, so they only produced queued-forever runs. Run manually:
+  #   gh workflow run gpu-tests.yml -f model=roneneldan/TinyStories-1M -f duration=300
   workflow_dispatch:
     inputs:
       model:

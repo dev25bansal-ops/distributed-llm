@@ -1,9 +1,9 @@
 # Focus Area 4 — dependency vulnerability gate.
 #
 # Runs pip-audit against the project's *installed* core dependency set.
-# (The `security-deps` job in ci.yml audits a bare environment and therefore
-# sees almost nothing — this workflow installs the package first so the real
-# dependency tree is audited.)
+# Both this workflow and `security-deps` in ci.yml install the project to
+# resolve its real third-party dependencies, then remove only the unpublished
+# local project before auditing so its PyPI lookup cannot fail the gate.
 #
 # BLOCKING GATE (SEC-4, flipped 2026-09-12): the core dependency set was
 # audited clean at flip time (52 packages, 0 known advisories via
@@ -71,6 +71,11 @@ jobs:
           # Waiver expiry 2026-12-06: re-check upstream; if 4.2.1 ships, drop
           # the waiver and floor filelock>=4.2.1 instead.
           # NOTE: --ignore-vuln takes exactly one ID per flag (pip-audit CLI).
+          # distributed-llm 0.7.0 is not on PyPI, so remove only this local
+          # project after installing its dependencies. Unlike --skip-editable,
+          # this prevents the project's failing PyPI lookup; all third-party
+          # dependencies remain installed and must pass this blocking audit.
+          python -m pip uninstall -y distributed-llm
           pip-audit --strict --desc --format json --output dep-audit.json \
             --ignore-vuln CVE-2026-112906 --ignore-vuln CVE-2026-112907 --ignore-vuln CVE-2026-112908 --ignore-vuln CVE-2026-112909 --ignore-vuln CVE-2026-112910 --ignore-vuln CVE-2026-112911 --ignore-vuln CVE-2026-112912 --ignore-vuln CVE-2026-112913 --ignore-vuln CVE-2026-112914 --ignore-vuln CVE-2026-112915 --ignore-vuln CVE-2026-112934 --ignore-vuln CVE-2026-112935 --ignore-vuln CVE-2026-112937 --ignore-vuln CVE-2026-112938 --ignore-vuln CVE-2026-112939 --ignore-vuln CVE-2026-112940 --ignore-vuln CVE-2026-112941
           pip-audit --desc \

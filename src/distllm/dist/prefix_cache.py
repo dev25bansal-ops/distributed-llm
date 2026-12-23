@@ -214,6 +214,12 @@ class PrefixCache:
                         break
                 if match:
                     with self._lock:
+                        # A concurrent store may have evicted this entry after
+                        # the unlocked token comparison. Re-read it atomically
+                        # instead of moving a key that no longer exists.
+                        cached = self._cache.get(key)
+                        if cached is None:
+                            continue
                         self._hits += 1
                         self._cache.move_to_end(key)
                         # E6: Track access frequency
