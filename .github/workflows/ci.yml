@@ -604,8 +604,13 @@ jobs:
         # fails this step, and the full report is uploaded below either way.
         run: |
           # Gate on fixable HIGH/CRITICAL only (see note above); --exit-code 1
-          # fails the step when any remain.
-          trivy image --format table --severity HIGH,CRITICAL --ignore-unfixed \
+          # fails the step when any remain. --timeout 20m: the default 5m
+          # expired mid-layer on the python site-packages layer ("semaphore
+          # acquire: context deadline exceeded"), a scan-infra failure that
+          # looked like a gate red. --scanners vuln: secret scanning is its
+          # own job and doubles the walk time.
+          trivy image --scanners vuln --timeout 20m \
+            --format table --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 distllm:ci
       - name: Full scan report (not gated)
         # The gate above filters to fixable CVEs. A SARIF produced with
@@ -614,8 +619,8 @@ jobs:
         # report for the artifact so triage still sees the ignored advisories.
         if: always()
         run: |
-          trivy image --format sarif --output trivy-ci.sarif \
-            --severity HIGH,CRITICAL distllm:ci
+          trivy image --scanners vuln --timeout 20m --format sarif \
+            --output trivy-ci.sarif --severity HIGH,CRITICAL distllm:ci
       - name: Upload scan results
         # Always: the run whose report matters most is the one where the gate
         # failed, and by default a failed step skips the upload.
@@ -668,7 +673,8 @@ jobs:
           trivy --version
       - name: Trivy scan
         run: |
-          trivy image --format sarif --output trivy-${{ matrix.cuda }}.sarif \
+          trivy image --scanners vuln --timeout 20m --format sarif \
+            --output trivy-${{ matrix.cuda }}.sarif \
             --severity HIGH,CRITICAL --exit-code 1 distllm:cuda${{ matrix.cuda }}
       - name: Upload scan results
         if: always()
@@ -679,8 +685,8 @@ jobs:
       - name: Generate SBOM
         if: always()
         run: |
-          trivy image --format cyclonedx --output sbom-cuda${{ matrix.cuda }}.json \
-            distllm:cuda${{ matrix.cuda }}
+          trivy image --scanners vuln --timeout 20m --format cyclonedx \
+            --output sbom-cuda${{ matrix.cuda }}.json distllm:cuda${{ matrix.cuda }}
       - name: Upload SBOM
         if: always()
         uses: actions/upload-artifact@v4

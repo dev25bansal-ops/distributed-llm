@@ -107,7 +107,8 @@ jobs:
       - name: Run Trivy vulnerability scan
         if: ${{ inputs.run-trivy }}
         run: |
-          trivy image --format sarif --output trivy-${{ matrix.cuda }}.sarif \
+          trivy image --scanners vuln --timeout 20m --format sarif \
+            --output trivy-${{ matrix.cuda }}.sarif \
             --severity HIGH,CRITICAL --exit-code 1 \
             ${{ inputs.image-name }}:${{ matrix.cuda }}
       - name: Upload Trivy results
@@ -119,7 +120,8 @@ jobs:
       - name: Generate SBOM
         if: ${{ inputs.run-sbom }}
         run: |
-          trivy image --format cyclonedx --output sbom-${{ matrix.cuda }}.json \
+          trivy image --scanners vuln --timeout 20m --format cyclonedx \
+            --output sbom-${{ matrix.cuda }}.json \
             ${{ inputs.image-name }}:${{ matrix.cuda }}
       - name: Upload SBOM
         if: ${{ inputs.run-sbom }}
