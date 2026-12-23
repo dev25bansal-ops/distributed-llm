@@ -162,14 +162,16 @@ class ChaosOrchestrator:
             ExperimentResult with recovery outcome.
         """
         result = ExperimentResult(scenario=scenario)
-        start = time.time()
+        # perf_counter: a fast fake-recovery completes within one Windows
+        # time.time() tick and measured recovery_time_s == 0.0.
+        start = time.perf_counter()
 
         try:
             self._inject_fault(scenario)
 
             # Wait for healing or timeout
             recovered = self._wait_for_recovery(scenario, timeout_s)
-            result.recovery_time_s = time.time() - start
+            result.recovery_time_s = time.perf_counter() - start
             result.success = recovered
             self._experiments_run += 1
             if recovered:

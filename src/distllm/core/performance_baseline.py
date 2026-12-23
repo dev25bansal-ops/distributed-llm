@@ -104,13 +104,15 @@ class PerformanceBaseline:
             for i in range(min(num_probe_requests, len(self.PROBE_PROMPTS))):
                 prompt = self.PROBE_PROMPTS[i]
                 try:
-                    start = time.time()
+                    # perf_counter: time.time() ticks at ~15.6 ms on Windows,
+                    # so a fast probe measured elapsed == 0 and throughput 0.
+                    start = time.perf_counter()
                     result = coordinator.generate(
                         prompt=prompt,
                         max_new_tokens=50,
                         temperature=0.1,
                     )
-                    elapsed = time.time() - start
+                    elapsed = time.perf_counter() - start
 
                     latencies.append(elapsed * 1000)
                     ttfts.append(elapsed * 1000 * 0.3)  # Estimate TTFT as 30% of total

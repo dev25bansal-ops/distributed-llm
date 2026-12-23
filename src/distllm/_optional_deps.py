@@ -17,6 +17,7 @@ what to install.
 from __future__ import annotations
 
 import importlib
+import sys
 from typing import Any
 
 # package name -> extra that carries it, for the error message.
@@ -127,11 +128,19 @@ def is_missing(module: Any) -> bool:
 
 
 def optional_import(module_name: str) -> Any:
-    """Return a lazy proxy for ``module_name`` that resolves on first use.
+    """Return ``module_name`` if already imported, else a lazy proxy.
 
-    Resolution failures surface as :class:`MissingOptionalDependency` whose
-    attribute access raises a RuntimeError naming the install command.
+    If the module is already in ``sys.modules``, return it directly: this is
+    free and preserves identity checks such as ``protocols.torch is torch``
+    (callers that import torch first expect the real module). Otherwise return
+    a :class:`LazyModule` so the caller's import stays torch-free until first
+    attribute access; resolution failures surface as
+    :class:`MissingOptionalDependency` whose attribute access raises a
+    ``RuntimeError`` naming the install command.
     """
+    loaded = sys.modules.get(module_name)
+    if loaded is not None:
+        return loaded
     return LazyModule(module_name)
 
 

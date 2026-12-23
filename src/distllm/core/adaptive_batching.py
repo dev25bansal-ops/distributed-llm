@@ -115,6 +115,9 @@ class AdaptiveBatchingEngine:
     ) -> None:
         """Record completed batch latencies for model."""
         now = time.time()
+        # perf_counter: time.time() ticks at ~15.6 ms on Windows, so a window
+        # measured within one tick had elapsed == 0 and reported 0.0 rps.
+        mono_now = time.perf_counter()
         with self._lock:
             if model not in self._latencies:
                 config = self._configs.get(model, SLOConfig())
@@ -124,7 +127,7 @@ class AdaptiveBatchingEngine:
                 self._current_batch[model] = config.min_batch_size
                 self._last_adjustment[model] = 0.0
                 # Bug M-04 fix: per-model window start for throughput.
-                self._window_start[model] = now
+                self._window_start[model] = mono_now
             for lat in latencies:
                 self._latencies[model].append(lat)
             self._batch_sizes[model].append(batch_size)
@@ -256,7 +259,7 @@ class AdaptiveBatchingEngine:
         window_start = self._window_start.get(model)
         if window_start is None:
             return 0.0
-        elapsed = time.time() - window_start
+        elapsed = time.perf_counter() - window_start
         if elapsed <= 0:
             return 0.0
         return n_samples / elapsed

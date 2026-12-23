@@ -395,7 +395,7 @@ class MemoryDefragmenter:
     ) -> DefragResult:
         """Internal defrag implementation (caller must hold _lock)."""
         torch = _get_torch()
-        start = time.monotonic()
+        start = time.perf_counter()
         result = DefragResult()
 
         blocks, seq_blocks = self._resolve_blocks(mgr)
@@ -499,7 +499,7 @@ class MemoryDefragmenter:
         result.fragmentation_after = self._compute_fragmentation_ratio(blocks)
         result.blocks_moved = len(moves)
         result.bytes_compacted = bytes_moved
-        result.time_ms = (time.monotonic() - start) * 1000
+        result.time_ms = (time.perf_counter() - start) * 1000
 
         # Only reclaim GPU memory when blocks were actually moved.
         # torch.cuda.empty_cache() causes 10-100ms stalls and should not

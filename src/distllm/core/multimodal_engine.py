@@ -129,7 +129,9 @@ class MultimodalEngine:
         Returns:
             MultimodalResult with generated text.
         """
-        t0 = time.monotonic()
+        # perf_counter: monotonic() ticks at ~15.6 ms on Windows, so a
+        # fast process() measured 0.0 ms there.
+        t0 = time.perf_counter()
         self._stats["total_requests"] += 1
 
         # Determine primary modality
@@ -158,7 +160,7 @@ class MultimodalEngine:
             return MultimodalResult(
                 text=result_text,
                 modality_type=modality,
-                processing_time_ms=(time.monotonic() - t0) * 1000,
+                processing_time_ms=(time.perf_counter() - t0) * 1000,
                 tokens_generated=len(result_text.split()),
             )
 
@@ -180,7 +182,7 @@ class MultimodalEngine:
         return MultimodalResult(
             text=notice,
             modality_type=modality,
-            processing_time_ms=(time.monotonic() - t0) * 1000,
+            processing_time_ms=(time.perf_counter() - t0) * 1000,
             tokens_generated=0,
         )
 

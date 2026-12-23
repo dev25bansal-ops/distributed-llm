@@ -462,7 +462,9 @@ class PipelineOrchestrator:
         Returns:
             Output logits from the last node.
         """
-        start_time = time.time()
+        # perf_counter: time.time() ticks at ~15.6 ms on Windows, so a fast
+        # pipeline run measured 0.0 ms of latency.
+        start_time = time.perf_counter()
         self._stats["pipeline_runs"] += 1
 
         # Redundancy engages here: with redundancy > 1 the same stage is
@@ -482,7 +484,7 @@ class PipelineOrchestrator:
             except Exception:
                 self._stats["errors"] += 1
                 raise
-            self._stats["total_latency_ms"] += (time.time() - start_time) * 1000
+            self._stats["total_latency_ms"] += (time.perf_counter() - start_time) * 1000
             return result
 
         # A draining node keeps finishing in-flight requests but must not
@@ -516,7 +518,7 @@ class PipelineOrchestrator:
         entry_stage = True
 
         for node in ordered_nodes:
-            node_start = time.time()
+            node_start = time.perf_counter()
             try:
                 kv_cache = node_kv_caches.get(node.node_id)
 
@@ -551,7 +553,7 @@ class PipelineOrchestrator:
                     raise RuntimeError(f"Node {node.node_id} returned None")
 
                 # Track latency
-                latency_ms = (time.time() - node_start) * 1000
+                latency_ms = (time.perf_counter() - node_start) * 1000
                 node.latency_ms = latency_ms
 
                 if self._resource_mgr:
@@ -564,7 +566,7 @@ class PipelineOrchestrator:
                     self._resource_mgr.record_failure(node.node_id)
                 raise
 
-        total_ms = (time.time() - start_time) * 1000
+        total_ms = (time.perf_counter() - start_time) * 1000
         self._stats["total_latency_ms"] += total_ms
 
         return current_tensor
@@ -620,7 +622,7 @@ class PipelineOrchestrator:
         torch = _get_torch()
         if torch is None:
             _require_torch()
-        start_time = time.time()
+        start_time = time.perf_counter()
         self._stats["micro_batched_runs"] += 1
 
         if micro_batch_size is None:
@@ -951,7 +953,7 @@ class PipelineOrchestrator:
         if not valid_outputs:
             raise RuntimeError("All micro-batches failed in pipeline")
 
-        total_ms = (time.time() - start_time) * 1000
+        total_ms = (time.perf_counter() - start_time) * 1000
         self._stats["total_latency_ms"] += total_ms
 
         result = torch.cat(valid_outputs, dim=0)

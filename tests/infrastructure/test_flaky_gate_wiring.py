@@ -106,13 +106,36 @@ def test_ci_runs_chunked_not_one_session():
     assert "tests/regression_high/test_*.py" in text, "per-file chunking expected"
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def _find_bash():
+    """Locate a real bash; skip the Windows System32 WSL stub.
+
+    On windows-latest ``shutil.which("bash")`` can resolve to
+    ``C:\\Windows\\System32\\bash.exe`` (the WSL launcher), which has no
+    distribution installed and prints a UTF-16 "Windows Subsystem for Linux
+    has no installed distributions" message and exits 1 -- the test then
+    failed on a valid script. Prefer Git for Windows' bash when present.
+    """
+    if os.name == "nt":
+        for candidate in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ):
+            if os.path.exists(candidate):
+                return candidate
+    found = shutil.which("bash")
+    if found and "system32" in found.lower():
+        return None
+    return found
+
+
+@pytest.mark.skipif(_find_bash() is None, reason="needs bash")
 def test_run_flaky_check_is_valid_bash():
     # Relative path + cwd: Git Bash on Windows mounts drives in a way that
     # varies by installation (/d vs /mnt/d), so absolute POSIX paths are not
     # portable inside subprocess argv.
     r = subprocess.run(
-        ["bash", "-n", "scripts/ci/run_flaky_check.sh"],
+        [_find_bash(), "-n", "scripts/ci/run_flaky_check.sh"],
         capture_output=True, text=True, timeout=30, cwd=REPO_ROOT,
     )
     assert r.returncode == 0, r.stderr
