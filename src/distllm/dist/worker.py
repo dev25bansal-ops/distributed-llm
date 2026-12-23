@@ -740,14 +740,22 @@ def main():
             # join` then waited out its 60s poll and misreported success.
             # Read it defensively and fall back to the env var the rest of
             # the stack uses.
-            cluster_key = (
-                getattr(settings.network, "cluster_key", None)
-                or os.environ.get("DISTLLM_CLUSTER_KEY")
-                or os.environ.get("CLUSTER_KEY")
-                or None
-            )
+            cluster_key = getattr(settings.network, "cluster_key", None)
         if not args.model_cache_dir:
             model_cache_dir = settings.model_hub.cache_dir or None
+
+    # The env-var fallback must also run when NO config file was found (e.g.
+    # a container started with env only). Previously it lived inside the
+    # `settings is not None` block, so DISTLLM_CLUSTER_KEY was ignored and
+    # the worker's gRPC servicer fail-closed rejected every RPC — the
+    # coordinator's health probes then evicted both workers and every
+    # generate() raised "No nodes registered in the pipeline".
+    if not cluster_key:
+        cluster_key = (
+            os.environ.get("DISTLLM_CLUSTER_KEY")
+            or os.environ.get("CLUSTER_KEY")
+            or None
+        )
 
     if model_cache_dir:
         from distllm.dist.model_store import ModelStore

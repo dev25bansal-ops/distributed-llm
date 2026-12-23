@@ -70,6 +70,12 @@ services:
       # Shared cluster key: the gRPC servicers fail closed without one
       # (node_service._check_auth), so both sides must agree.
       - DISTLLM_CLUSTER_KEY=integration-test-key
+      # The worker's HTTP registration (/admin/v1/nodes/register and the
+      # ready notification) authenticates with the coordinator's API key —
+      # the cluster key is only a gRPC secret and the API key store does not
+      # accept it. Without this the worker logged "Registration returned
+      # 401" and the coordinator never learned it was ready.
+      - API_KEY=integration-test-api-key
     command: >
       distllm-node
         --node-id node_0
@@ -96,6 +102,8 @@ services:
       # Shared cluster key: the gRPC servicers fail closed without one
       # (node_service._check_auth), so both sides must agree.
       - DISTLLM_CLUSTER_KEY=integration-test-key
+      # See node_0: HTTP registration needs the coordinator's API key.
+      - API_KEY=integration-test-api-key
     command: >
       distllm-node
         --node-id node_1
