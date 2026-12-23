@@ -89,7 +89,10 @@ class CostTrackingMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         tracker = get_cost_tracker()
-        start_time = time.time()
+        # perf_counter: time.time() ticks at ~15.6 ms on Windows, so a fast
+        # request measured elapsed_ms == 0.0, total_duration_ms == 0, and
+        # get_cost_headers() omitted the guarded X-DistLLM-Latency header.
+        start_time = time.perf_counter()
         input_tokens = 0
         model_name = ""
 
@@ -137,7 +140,7 @@ class CostTrackingMiddleware(BaseHTTPMiddleware):
 
         # Calculate cost
         try:
-            elapsed_ms = (time.time() - start_time) * 1000
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
             # C4: Better output token estimation — read response body for non-streaming
             output_tokens = 0
             content_length = response.headers.get("content-length")
