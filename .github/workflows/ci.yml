@@ -329,7 +329,15 @@ jobs:
           # same code the cluster is running rather than a bare httpx script.
           pip install httpx pytest pytest-timeout
           pip install -e ".[testing]"
+          set +e
           python -m pytest tests/dist/integration/ -v -k "not chaos" --timeout=120
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "Integration tests failed; container logs follow"
+            docker compose -f tests/dist/integration/docker-compose.yml ps
+            docker compose -f tests/dist/integration/docker-compose.yml logs --no-color --tail=300
+          fi
+          exit $rc
       - name: Tear down
         if: always()
         run: docker compose -f tests/dist/integration/docker-compose.yml down -v
