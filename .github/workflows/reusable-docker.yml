@@ -94,16 +94,22 @@ jobs:
           cache-to: ${{ inputs.cache-to }}
           build-args: |
             CUDA_VERSION=${{ matrix.cuda }}.0
+      - name: Install Trivy
+        if: ${{ inputs.run-trivy || inputs.run-sbom }}
+        # trivy-action@v0.29.0 calls aquasecurity/setup-trivy@v0.2.2 internally
+        # and that tag no longer resolves (job dies at action download before
+        # any scan runs). Install the binary directly instead.
+        run: |
+          TRIVY_VERSION=0.76.2
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            | tar -xz -C /usr/local/bin trivy
+          trivy --version
       - name: Run Trivy vulnerability scan
         if: ${{ inputs.run-trivy }}
-        # Tag is v-prefixed upstream; `0.29.0` does not resolve.
-        uses: aquasecurity/trivy-action@v0.29.0
-        with:
-          image-ref: ${{ inputs.image-name }}:${{ matrix.cuda }}
-          format: sarif
-          output: trivy-${{ matrix.cuda }}.sarif
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+        run: |
+          trivy image --format sarif --output trivy-${{ matrix.cuda }}.sarif \
+            --severity HIGH,CRITICAL --exit-code 1 \
+            ${{ inputs.image-name }}:${{ matrix.cuda }}
       - name: Upload Trivy results
         if: ${{ inputs.run-trivy }}
         uses: actions/upload-artifact@v4
@@ -112,11 +118,9 @@ jobs:
           path: trivy-${{ matrix.cuda }}.sarif
       - name: Generate SBOM
         if: ${{ inputs.run-sbom }}
-        uses: aquasecurity/trivy-action@v0.29.0
-        with:
-          image-ref: ${{ inputs.image-name }}:${{ matrix.cuda }}
-          format: cyclonedx
-          output: sbom-${{ matrix.cuda }}.json
+        run: |
+          trivy image --format cyclonedx --output sbom-${{ matrix.cuda }}.json \
+            ${{ inputs.image-name }}:${{ matrix.cuda }}
       - name: Upload SBOM
         if: ${{ inputs.run-sbom }}
         uses: actions/upload-artifact@v4

@@ -657,26 +657,32 @@ jobs:
           else echo "file=Dockerfile.cuda${{ matrix.cuda }}" >> $GITHUB_OUTPUT; fi
       - name: Build image
         run: docker build -t distllm:cuda${{ matrix.cuda }} -f ${{ steps.dockerfile.outputs.file }} --build-arg CUDA_VERSION=${{ matrix.cuda }}.0 .
+      - name: Install Trivy
+        # Same reason as security-container above: trivy-action@v0.29.0 calls
+        # aquasecurity/setup-trivy@v0.2.2 internally, and that tag no longer
+        # resolves — the job dies at action download before any scan runs.
+        run: |
+          TRIVY_VERSION=0.76.2
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            | tar -xz -C /usr/local/bin trivy
+          trivy --version
       - name: Trivy scan
-        uses: aquasecurity/trivy-action@v0.29.0
-        with:
-          image-ref: distllm:cuda${{ matrix.cuda }}
-          format: sarif
-          output: trivy-${{ matrix.cuda }}.sarif
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+        run: |
+          trivy image --format sarif --output trivy-${{ matrix.cuda }}.sarif \
+            --severity HIGH,CRITICAL --exit-code 1 distllm:cuda${{ matrix.cuda }}
       - name: Upload scan results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trivy-cuda${{ matrix.cuda }}
           path: trivy-${{ matrix.cuda }}.sarif
       - name: Generate SBOM
-        uses: aquasecurity/trivy-action@v0.29.0
-        with:
-          image-ref: distllm:cuda${{ matrix.cuda }}
-          format: cyclonedx
-          output: sbom-cuda${{ matrix.cuda }}.json
+        if: always()
+        run: |
+          trivy image --format cyclonedx --output sbom-cuda${{ matrix.cuda }}.json \
+            distllm:cuda${{ matrix.cuda }}
       - name: Upload SBOM
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sbom-cuda${{ matrix.cuda }}
