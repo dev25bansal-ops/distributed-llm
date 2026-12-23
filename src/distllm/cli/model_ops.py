@@ -130,7 +130,9 @@ def _tokenize_text(text: str, model: str, host: str, port: int, no_server: bool)
             with client_for(host, port, timeout=10.0, connect_timeout=0.75) as client:
                 resp = client.post("/v1/tokenize", json={"model": model, "input": text})
                 if resp.status_code == 200:
-                    return int(resp.json()["input_tokens"])
+                    n = int(resp.json()["input_tokens"])
+                    console.print(f"{n} tokens [dim](server: {model})[/dim]", highlight=False)
+                    return n
                 if resp.status_code == 503:
                     pass  # server without tiktoken -> try local below
                 else:

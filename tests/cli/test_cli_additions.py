@@ -135,6 +135,9 @@ def test_tokenize_via_server(monkeypatch):
     use_fake(monkeypatch, model_ops, fake)
     result = runner.invoke(app, ["tokenize", "hello there friend"])
     assert result.exit_code == 0, result.output
+    # The server path must print the count, like the local fallback path does
+    # (it used to return the count silently — exit 0, empty output).
+    assert "7 tokens" in result.output
 
 
 def test_tokenize_stdin_local(monkeypatch):
