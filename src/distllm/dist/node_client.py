@@ -195,7 +195,17 @@ class NodeClient:
 
     def close(self) -> None:
         try:
-            channel_pool.decrement_ref(self._target)
+            if self._target and channel_pool.ref_count(self._target) is not None:
+                # Pooled channel: release our reference only. The pool closes
+                # the channel itself when the last holder releases it.
+                # Closing the shared channel here unconditionally tore it out
+                # from under concurrent pipeline hops (20 in-flight requests
+                # share one channel per node): the other 19 RPCs failed, the
+                # circuit breaker opened, and the whole cluster went 503.
+                channel_pool.decrement_ref(self._target)
+                return
+            # Not pooled (direct construction or pool cleared externally):
+            # this client owns the channel and closes it.
             self.channel.close()
         except Exception:
             # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
