@@ -55,23 +55,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf /usr/bin/python${PYTHON_VERSION} /usr/bin/python3 \
     && ln -sf /usr/bin/python${PYTHON_VERSION} /usr/bin/python \
     && rm -rf /var/lib/apt/lists/*
-# Pinned because an outdated setuptools cannot read PEP 621 [project]
-# metadata; with no setup.py/setup.cfg the build then yields an empty
-# UNKNOWN-0.0.0 wheel and the image has no distllm-api binary at runtime.
-# Two overrides, two causes (see the main Dockerfile for the full note):
-#   --break-system-packages  PEP 668 marks noble's Python externally managed.
-#   --ignore-installed       Debian's pip has no RECORD, so it cannot be
-#                            uninstalled: "Cannot uninstall pip 24.0, RECORD
-#                            file not found. Hint: installed by debian."
-# Both are correct only in this throwaway builder layer; every later pip call
-# runs inside /install, where neither flag belongs.
-RUN python3 -m pip install --no-cache-dir --break-system-packages --ignore-installed \
-    "pip>=23.0,<25" "setuptools>=84.1.0" "wheel>=0.48.0"
 # Interpreter for the whole image: a venv keeps one consistent layout (Debian
 # Python searches .../dist-packages while `pip --prefix` writes site-packages)
 # and we copy it wholesale to the runtime at this same absolute path.
-RUN python3 -m venv /install
+# Bootstrap pip from the 3.12 venv (ensurepip), NOT the distro pip: on jammy
+# `/usr/lib/python3/dist-packages/pip` is built for Python 3.10 and imports
+# distutils, which Python 3.12 removed — `python3 -m pip` died with
+# "ModuleNotFoundError: No module named 'distutils'" (build-docker 12.1 leg).
+# python3.12-venv (installed above) ships a 3.12-compatible pip via ensurepip.
+RUN python3.12 -m venv /install
 ENV PATH=/install/bin:${PATH}
+# Then upgrade the venv's pip/setuptools/wheel on top of the bootstrapped pip.
+RUN pip install --no-cache-dir --upgrade "pip>=23.0,<25" "setuptools>=84.1.0" "wheel>=0.48.0"
 RUN pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
