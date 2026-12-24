@@ -21,10 +21,10 @@ DeviceMesh = resolve_class("torch.distributed._tensor", "DeviceMesh")
 # installed, None when not — and None is checked before use below.
 # NB: getattr(proxy, name, default) is unsafe here — the missing-dependency
 # proxy raises on ANY attribute access, default or not.
-from distllm._optional_deps import MissingOptionalDependency
+from distllm._optional_deps import is_missing, optional_import
 
 _tp_parallel = optional_import("torch.distributed.tensor.parallel")
-if isinstance(_tp_parallel, MissingOptionalDependency):
+if is_missing(_tp_parallel):
     ColwiseParallel = PairwiseParallel = RowwiseParallel = None
     parallelize_module = None
 else:

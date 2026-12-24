@@ -188,7 +188,9 @@ class DaaSServer:
         Returns an OpenAI-compatible response with token IDs and logprobs.
         """
 
-        start = time.monotonic()
+        # perf_counter: monotonic() ticks at ~15.6 ms on Windows, so a fast
+        # generate within one tick added 0.0 s to total_latency_s.
+        start = time.perf_counter()
 
         with self._lock:
             self._metrics.active_requests += 1
@@ -268,7 +270,7 @@ class DaaSServer:
                         next_id == self._tokenizer.eos_token_id):
                         break
 
-            elapsed = time.monotonic() - start
+            elapsed = time.perf_counter() - start
 
             with self._lock:
                 self._metrics.total_requests += 1

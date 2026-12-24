@@ -1,12 +1,12 @@
 """Health, readiness, liveness, metrics, and model management routes."""
 
 import time
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from distllm.api import server as _server_state
 from distllm.api.auth_deps import require_role
 from distllm.api.errors import error_openapi_entry, error_response_from_request
 
@@ -252,9 +252,28 @@ async def health_check(request: Request):
         "node_health": node_health,
     }
 
+    # NEW-3: surface the remote backend adapter and its liveness probe so a
+    # remote-backed coordinator is not reported as unconditionally healthy.
+    remote_backend = _remote_backend_of(coord)
+    remote_backend_reachable: bool | None = None
+    if remote_backend is not None:
+        reachable = await _probe_remote_backend(remote_backend)
+        remote_backend_reachable = reachable
+        health["remote_backend"] = {
+            "type": type(remote_backend).__name__,
+            "reachable": reachable,
+        }
+        if not reachable:
+            health["status"] = "degraded"
+
     mon = g.monitor
     if mon and coord.scheduler:
-        health.update(mon.health_check(coord.scheduler))
+        # The monitor's envelope carries its own "status"; merge it first so
+        # a degraded remote-backend verdict computed above is not overwritten.
+        mon_health = mon.health_check(coord.scheduler)
+        health = {**mon_health, **health}
+        if remote_backend_reachable is False:
+            health["status"] = "degraded"
 
     return health
 
@@ -300,6 +319,20 @@ async def readiness_check(request: Request):
 
     if getattr(coord, "_shutting_down", False):
         return error_response_from_request(503, "Service Unavailable", "Service is shutting down", "health_error", request)
+
+    # NEW-3: a generate-only remote backend (e.g. Ollama) is ready only when
+    # its server answers the adapter's load_model() probe (/api/tags).  A
+    # False probe means the serving path cannot produce tokens, so report
+    # not-ready instead of unconditionally healthy.
+    remote_backend = _remote_backend_of(coord)
+    if remote_backend is not None and not await _probe_remote_backend(remote_backend):
+        return error_response_from_request(
+            503,
+            "Service Unavailable",
+            f"Remote backend '{type(remote_backend).__name__}' is not reachable",
+            "health_error",
+            request,
+        )
 
     # Check if at least one node is healthy (for distributed mode)
     if coord.nodes:
@@ -386,7 +419,12 @@ async def readyz():
     """
     plugin = _get_health_plugin()
     if plugin is not None:
-        body, status_code = plugin.readiness()
+        # Offload to a thread: HealthPlugin.readiness() may call a remote
+        # backend's synchronous load_model() probe (httpx.get, up to 5 s) —
+        # blocking the event loop for that long stalls every other request.
+        import asyncio
+
+        body, status_code = await asyncio.to_thread(plugin.readiness)
         if status_code != 200:
             return JSONResponse(status_code=status_code, content=body)
         return body
@@ -397,12 +435,31 @@ async def readyz():
             status_code=503,
             content={"status": "not_ready", "reasons": ["no_coordinator"]},
         )
+    remote_backend = _remote_backend_of(coord)
+    if remote_backend is not None and not await _probe_remote_backend(remote_backend):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "reasons": [
+                    f"remote_backend_unreachable ({type(remote_backend).__name__})"
+                ],
+            },
+        )
     return {"status": "ready"}
 
 
 def _get_health_plugin():
     """Resolve HealthPlugin from the plugin system, if loaded."""
     try:
+        # Imported lazily: server.py imports distllm.api.routes at module scope,
+        # so a module-level `from distllm.api import server` here formed a
+        # circular import that only worked when distllm.api was already
+        # initialized (its eager __init__ imported server first). With the
+        # package __init__ now lazy, importing distllm.api.routes directly
+        # must not require server to be mid-import.
+        from distllm.api import server as _server_state
+
         ps = getattr(_server_state, "state", None)
         if ps is None:
             return None
@@ -416,6 +473,35 @@ def _get_health_plugin():
         # CQ-08: fail-open: optional health plugin absent -> treated as no health data.
         pass
     return None
+
+
+def _remote_backend_of(coord: Any) -> Any:
+    """Return *coord*'s remote backend adapter, or None (mock-safe)."""
+    from distllm.core.strategies.remote_http import get_remote_backend
+
+    return get_remote_backend(coord)
+
+
+async def _probe_remote_backend(adapter: Any) -> bool:
+    """Run the adapter's ``load_model()`` liveness probe off the event loop.
+
+    ``OllamaBackendAdapter.load_model()`` is a synchronous ``httpx.get`` (5 s
+    hard timeout) — run it in a thread so a dead backend cannot stall every
+    other request on the server's event loop.  ``False`` (non-200/unreachable)
+    or any exception is treated as not-ready.
+    """
+    import asyncio
+
+    def _probe() -> bool:
+        load = getattr(adapter, "load_model", None)
+        if not callable(load):
+            return False
+        try:
+            return bool(load())
+        except Exception:
+            return False
+
+    return await asyncio.to_thread(_probe)
 
 
 # `{model_id:path}` lets the id contain "/" -- every real HuggingFace id is

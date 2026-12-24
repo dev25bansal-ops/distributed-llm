@@ -101,3 +101,44 @@ class TestGossipKeyRotation:
         assert node_b.verify_message(signed_a) is True
         signed_b = node_b.sign_message(node_b.advertise(delta_only=False))
         assert node_a.verify_message(signed_b) is True
+
+class TestTransportFollowsRotation:
+    """The wire transport must follow the protocol's key through rotation so
+    responses signed with the new (or overlap) key still verify."""
+
+    def test_sync_once_refreshes_transport_key_after_rotation(self, monkeypatch):
+        from distllm.dist.p2p.gossip import GossipClient, GossipReplicator
+
+        proto = GossipProtocol(node_id="node-1", hmac_key="")
+        assert proto._shared_hmac_key is False
+        old_key = proto._hmac_key
+
+        transport = type("T", (), {})()
+        transport._hmac_key = old_key
+        transport._overlap_hmac_key = None
+        client = GossipClient(node_id="node-1", enable_network=False)
+        client._transport = transport
+        rep = GossipReplicator(proto, client, interval_s=60.0, enable_key_rotation=True)
+
+        # Force rotation to fire on this sync round.
+        proto._last_key_rotation = 0
+        rep.sync_once()
+
+        assert proto._hmac_key != old_key
+        assert transport._hmac_key == proto._hmac_key
+        assert transport._overlap_hmac_key == old_key
+
+    def test_transport_verifies_overlap_key(self):
+        from distllm.dist.p2p.transport import GossipTransport
+
+        t = GossipTransport(node_id="n", hmac_key="new-key", scheme="http")
+        t._overlap_hmac_key = "old-key"
+        msg = {"node_id": "peer", "cache_prefixes": []}
+        # Signed with the old key must still verify during overlap.
+        signed_old = GossipProtocol(node_id="peer", hmac_key="old-key").sign_message(msg)
+        # (Protocol sign_message and transport _sign_message use the same
+        # compact JSON/HMAC-SHA256 scheme.)
+        assert t._verify_message(signed_old) is True
+        signed_bad = dict(signed_old)
+        signed_bad["cache_prefixes"] = ["evil"]
+        assert t._verify_message(signed_bad) is False

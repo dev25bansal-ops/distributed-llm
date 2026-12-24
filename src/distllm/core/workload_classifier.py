@@ -23,10 +23,10 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from enum import Enum
+from enum import StrEnum
 
 
-class WorkloadType(str, Enum):
+class WorkloadType(StrEnum):
     CODE = "code"
     INSTRUCTION = "instruction"
     REPETITIVE = "repetitive"

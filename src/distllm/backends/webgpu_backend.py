@@ -59,7 +59,7 @@ from distllm._optional_deps import optional_import
 torch = optional_import("torch")
 from loguru import logger
 
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
 
 
@@ -111,6 +111,7 @@ class WebGPUNodeAdapter(BackendAdapter):
             f"[WebGPU] Preparing {self.model_name} for browser inference "
             f"(max {self._max_workers} workers, {self._chunk_size // 1024}KB chunks)"
         )
+        self.state = BackendState.LOADING
 
         # Verify WebRTC dependencies
         try:
@@ -121,6 +122,7 @@ class WebGPUNodeAdapter(BackendAdapter):
                 "Install with: pip install aiortc"
             )
             self._model_loaded = False
+            self.state = BackendState.ERROR
             return
 
         # In production, this would establish signaling and wait for
@@ -128,6 +130,7 @@ class WebGPUNodeAdapter(BackendAdapter):
         # For now, we log readiness and accept worker registrations
         # via the WebRTC signaling API.
         self._model_loaded = True
+        self.state = BackendState.READY
         logger.info("[WebGPU] Model prepared — awaiting browser workers via WebRTC")
 
     def register_worker(self, worker_id: str, capabilities: dict | None = None) -> bool:
@@ -228,6 +231,8 @@ class WebGPUNodeAdapter(BackendAdapter):
         for worker_id in list(self._workers.keys()):
             self.unregister_worker(worker_id)
         self._model_loaded = False
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
         logger.info("[WebGPU] Backend shut down")
 
     def health_check(self) -> bool:
@@ -241,16 +246,17 @@ class WebGPUNodeAdapter(BackendAdapter):
 
     @classmethod
     def is_available(cls) -> bool:
-        """WebGPU requires the aiortc WebRTC stack to operate.
+        """WebGPU cannot serve inference yet — this adapter is a placeholder.
 
-        Returns True only when it is installed; without it the backend cannot
-        participate and must not be selected by the registry.
+        ``_forward_via_workers()`` and ``generate()`` unconditionally raise
+        ``NotImplementedError`` (no WebRTC dispatch / shader execution is
+        wired up), so advertising availability would let
+        ``BackendRegistry.select(device_type="webgpu")`` hand a pipeline node
+        an adapter that can only fail.  Availability therefore reports False
+        even when the ``aiortc`` WebRTC stack is installed; flip this back on
+        only once real worker dispatch exists.
         """
-        try:
-            import aiortc  # noqa: F401
-            return True
-        except ImportError:
-            return False
+        return False
 
     @classmethod
     def priority_for(cls, device_type: str) -> int:

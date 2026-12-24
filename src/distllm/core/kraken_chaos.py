@@ -35,7 +35,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from enum import Enum, auto
 from typing import Any
 
@@ -166,7 +166,7 @@ class ScenarioResult:
     during: SteadyStateMetrics | None = None
     after: SteadyStateMetrics | None = None
     error: str | None = None
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True)
@@ -189,7 +189,7 @@ class ResilienceReport:
     score: float
     level: ResilienceLevel
     results: tuple[ScenarioResult, ...]
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def pass_rate(self) -> float:
@@ -870,7 +870,7 @@ def _score_to_level(score: float) -> ResilienceLevel:
 def _null_metric_collector() -> SteadyStateMetrics:
     """Return a zero-valued metrics snapshot (no-op collector)."""
     return SteadyStateMetrics(
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         p99_latency_ms=0.0,
         throughput_req_per_sec=0.0,
         error_rate=0.0,

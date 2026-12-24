@@ -266,3 +266,55 @@ class TestCoordinatorConfigFromSettings:
         # A valid override still applies.
         cfg = CoordinatorConfig.from_settings(settings, prefix_cache_enabled=True)
         assert cfg.prefix_cache_enabled is True
+
+    def test_from_settings_backend_fields_default_for_stub_settings(self):
+        """The NEW-3 backend fields keep neutral defaults for stubs without
+        hardware/ollama sections (duck-typed settings stand-ins)."""
+        cfg = CoordinatorConfig.from_settings(self._make_settings())
+        assert cfg.preferred_backend == "auto"
+        assert cfg.ollama == {}
+
+    def test_from_settings_copies_preferred_backend_and_ollama_section(self):
+        """NEW-3: hardware.preferred_backend + ollama: reach CoordinatorConfig."""
+
+        class _Hardware:
+            preferred_backend = "ollama"
+
+        class _Ollama:
+            base_url = "http://10.0.0.7:11434"
+            timeout_s = 33.0
+            keep_alive = "15m"
+
+        settings = self._make_settings()
+        settings.hardware = _Hardware()
+        settings.ollama = _Ollama()
+
+        cfg = CoordinatorConfig.from_settings(settings)
+        assert cfg.preferred_backend == "ollama"
+        assert cfg.ollama == {
+            "base_url": "http://10.0.0.7:11434",
+            "timeout_s": 33.0,
+            "keep_alive": "15m",
+        }
+
+    def test_from_settings_ignores_mock_backend_fields(self):
+        """MagicMock settings must not leak mock objects into the config."""
+        from unittest.mock import MagicMock
+
+        settings = MagicMock()
+        settings.wide_area.enabled = False
+        settings.model.name = "m"
+        settings.model.dtype = "float16"
+        settings.model.trust_remote_code = None
+        settings.coordinator.port = 50050
+        settings.batching.max_batch_size = 4
+        settings.batching.max_tokens_per_batch = 1024
+        settings.network.grpc_timeout = 30.0
+        settings.model_hub.cache_dir = None
+
+        cfg = CoordinatorConfig.from_settings(settings)
+        # MagicMock.hardware.preferred_backend is a Mock (not a str) and the
+        # ollama fields are Mocks too -> defaults kept, nothing un-serialisable.
+        assert cfg.preferred_backend == "auto"
+        assert cfg.ollama == {}
+        cfg.model_dump_json()  # must remain JSON-serialisable

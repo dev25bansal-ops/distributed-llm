@@ -457,7 +457,14 @@ def _collect_metrics(coordinator_url: str, started_at: float | None = None) -> s
 
     metrics: dict = {}
     try:
-        resp = httpx.get(f"{coordinator_url}/v1/pipeline/metrics", timeout=2.0)
+        # A tight connect budget: httpx applies the connect timeout per
+        # address family, and on Windows "localhost" resolves to both ::1 and
+        # 127.0.0.1, so a dead coordinator could otherwise hold the first
+        # scrape for ~4x the nominal timeout and blow a scraper's deadline.
+        resp = httpx.get(
+            f"{coordinator_url}/v1/pipeline/metrics",
+            timeout=httpx.Timeout(2.0, connect=0.5),
+        )
         if resp.status_code == 200:
             metrics = resp.json()
     except Exception:

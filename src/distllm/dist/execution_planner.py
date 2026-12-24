@@ -30,7 +30,10 @@ class ExecutionPlan:
         route: Ordered list of node IDs for the execution path.
         fallback_strategy: How to handle node failures ('retry', 'skip', 'abort').
         estimated_latency_ms: Predicted end-to-end latency.
-        transport: Transport protocol ('grpc', 'webrtc', 'http').
+        transport: Dispatch label.  ``EdgeAwareExecutionPlanner.execute``
+            dispatches ``'webrtc'`` and ``'http'`` to the edge inference path
+            (both use the HTTP transport — no WebRTC protocol is implemented)
+            and everything else (``'grpc'`` default) to the cluster planner.
     """
     request_id: str = ""
     node_assignments: list[tuple[str, str, str]] = field(default_factory=list)
@@ -137,7 +140,9 @@ class EdgeAwareExecutionPlanner(ExecPlannerProtocol):
         )
 
     def execute(self, plan: ExecutionPlan) -> Any:
-        if plan.transport == "webrtc" and self._edge is not None:
+        if plan.transport in ("webrtc", "http") and self._edge is not None:
+            # Both labels dispatch to the edge inference path, which posts
+            # over HTTP(S) (there is no WebRTC data-channel protocol).
             if hasattr(self._edge, "route_inference"):
                 return self._edge.route_inference(
                     getattr(plan, "prompt", ""),

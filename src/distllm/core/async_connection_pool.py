@@ -106,7 +106,7 @@ class AsyncConnectionPool:
             )
             self._stats.creates += 1
             return reader, writer
-        except (OSError, asyncio.TimeoutError) as e:
+        except (TimeoutError, OSError) as e:
             self._stats.errors += 1
             raise
 
@@ -159,7 +159,7 @@ class AsyncConnectionPool:
             self._pool.clear()
 
     def _is_valid(self, conn: AsyncPooledConnection, now: float) -> bool:
-        if now - conn.created_at > self._max_age_s:
+        if now - conn.created_at >= self._max_age_s:
             return False
         if conn.writer.is_closing():
             return False

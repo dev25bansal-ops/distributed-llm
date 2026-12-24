@@ -32,7 +32,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
-from enum import Enum
+from enum import StrEnum
 
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -42,7 +42,7 @@ from starlette.responses import JSONResponse
 from distllm.api.errors import FEATURE_DISABLED_HEADER
 
 
-class CircuitState(str, Enum):
+class CircuitState(StrEnum):
     CLOSED = "closed"      # Normal operation
     OPEN = "open"          # Rejecting requests (fast-fail 503)
     HALF_OPEN = "half_open"  # Testing if service recovered

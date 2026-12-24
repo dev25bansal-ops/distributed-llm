@@ -37,7 +37,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import validate_model_name
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError, OOMError
 
 
@@ -124,10 +124,12 @@ class TensorRTLLMAdapter(BackendAdapter):
         model_name if no engine_dir is provided.
         """
         warnings.warn(_EXPERIMENTAL_WARNING, UserWarning, stacklevel=2)
+        self.state = BackendState.LOADING
         try:
             import tensorrt_llm
             from tensorrt_llm import LLM, SamplingParams
         except ImportError:
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 "tensorrt-llm is not installed. "
@@ -165,10 +167,12 @@ class TensorRTLLMAdapter(BackendAdapter):
         except Exception as e:
             self._engine = None
             self._tokenizer = None
+            self.state = BackendState.ERROR
             logger.error(f"[TensorRT-LLM] Failed to load model {self.model_name}: {e}")
             if _is_oom(e):
                 raise OOMError(self.model_name, detail=str(e)) from e
             raise ModelLoadError(self.model_name, str(e)) from e
+        self.state = BackendState.READY
 
         logger.info(f"[TensorRT-LLM] Model loaded: {self.model_name}")
 
@@ -304,21 +308,56 @@ class TensorRTLLMAdapter(BackendAdapter):
 
     def generate(
         self,
-        prompts: list[str],
+        prompt: str | list[str],
+        max_tokens: int | Any = 256,
+        temperature: float = 0.7,
         sampling_params: Any | None = None,
-    ) -> list[Any]:
-        """Direct TensorRT-LLM generation API for single-node use."""
+        **kwargs: Any,
+    ) -> str | list[Any]:
+        """Generate text — supports the protocol single-prompt shape and the legacy batch shape.
+
+        Protocol shape (protocol.py:144-157)::
+
+            generate(prompt: str, max_tokens: int = 256, temperature: float = 0.7) -> str
+
+        A single ``str`` prompt builds ``SamplingParams(temperature=...,
+        max_tokens=...)`` internally and returns the generated text.
+
+        Legacy batch shape (kept for existing callers)::
+
+            generate(prompts: list[str], sampling_params=None) -> list[RequestOutput]
+
+        The second positional argument keeps the historical ``sampling_params``
+        meaning: a non-int value there is treated as ``sampling_params``.
+        """
         if self._engine is None:
             raise ModelLoadError("tensorrt-llm", "TensorRT-LLM not loaded. Call load_model() first.")
+
+        # Historical positional form: generate(prompts, sampling_params).
+        if max_tokens is not None and not isinstance(max_tokens, int):
+            if sampling_params is not None:
+                raise TypeError(
+                    "generate() got sampling_params twice: the second positional "
+                    "argument is not an int (looks like a SamplingParams object) "
+                    "and sampling_params= was also given"
+                )
+            sampling_params = max_tokens
+            max_tokens = 256
+        if max_tokens is None:
+            max_tokens = 256
 
         from tensorrt_llm import SamplingParams
         if sampling_params is None:
             sampling_params = SamplingParams(
-                temperature=0.7,
-                max_tokens=256,
+                temperature=temperature, max_tokens=max_tokens, **kwargs
             )
 
-        return self._engine.generate(prompts, sampling_params)
+        single = isinstance(prompt, str)
+        prompts = [prompt] if single else list(prompt)
+        outputs = self._engine.generate(prompts, sampling_params)
+        if single:
+            return outputs[0].outputs[0].text
+        return outputs
 
     async def async_generate(
         self,
@@ -355,6 +394,8 @@ class TensorRTLLMAdapter(BackendAdapter):
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             logger.info("[TensorRT-LLM] Engine shut down")
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     @classmethod
     def display_name(cls) -> str:
@@ -371,5 +412,5 @@ class TensorRTLLMAdapter(BackendAdapter):
     @classmethod
     def priority_for(cls, device_type: str) -> int:
         if device_type == "cuda":
-            return 15  # Highest priority on CUDA (best performance)
+            return 10  # Highest priority on CUDA (best performance); protocol caps at 10
         return 0

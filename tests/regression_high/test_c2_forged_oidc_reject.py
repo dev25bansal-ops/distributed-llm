@@ -108,7 +108,13 @@ def _make_handler(allow_unverified: bool = False) -> OIDCHandler:
 
 
 def _stub_exchange(handler: OIDCHandler, id_token: str):
-    """Replace the network token exchange with a canned response."""
+    """Replace the network token exchange with a canned response.
+
+    Restores ``httpx.post`` / ``httpx.get`` afterwards: the module-level
+    httpx functions are process-global, and leaking the fakes broke later
+    tests in the same process (e.g. the ollama backend's load_model() calls
+    httpx.get and returned True for an unreachable server).
+    """
 
     def _fake_post(url, data=None, headers=None, timeout=None):
         class _R:
@@ -138,6 +144,22 @@ def _stub_exchange(handler: OIDCHandler, id_token: str):
     handler._token_endpoint = "https://idp.example.com/token"
     handler._userinfo_endpoint = ""
     return handler
+
+
+@pytest.fixture(autouse=True)
+def _restore_httpx():
+    """Undo the module-global httpx patches after each test.
+
+    ``_stub_exchange`` assigns ``httpx.post``/``httpx.get`` at module level,
+    which outlives the test and breaks later tests in the same process
+    (e.g. ollama backend load_model() calls httpx.get).
+    """
+    import httpx
+
+    orig_post, orig_get = httpx.post, httpx.get
+    yield
+    httpx.post = orig_post
+    httpx.get = orig_get
 
 
 def test_forged_unsigned_token_rejected_by_default():

@@ -50,7 +50,8 @@ curl -H "Authorization: Bearer $API_KEY" \\
   http://localhost:8000/v1/models
 
 # Or disable for dev
-distllm system api --no-auth`,
+export API_KEY="choose-a-secret-value"
+distllm system api --model meta-llama/Llama-3.2-1B --local`,
     },
     {
         title: 'v0.3.0 → v0.4.0: Error Handling',

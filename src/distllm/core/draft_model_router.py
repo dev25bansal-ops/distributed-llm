@@ -39,13 +39,13 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
 
 
-class WorkloadType(str, Enum):
+class WorkloadType(StrEnum):
     CODE = "code"
     INSTRUCTION = "instruction"
     REPETITIVE = "repetitive"

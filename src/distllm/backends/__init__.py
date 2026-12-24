@@ -89,22 +89,29 @@ __all__ = [
 ]
 
 # ── Known optional engine SDKs ───────────────────────────────────────────
-# Maps backend registration name → module path of the engine SDK it imports.
+# Maps backend registration name → tuple of module paths whose absence is an
+# expected, non-critical dependency gap for that backend.  Multiple modules
+# are listed when the adapter needs more than one optional dependency
+# (e.g. triton uses tritonclient + numpy; ollama/tgi make HTTP calls
+# through httpx).  Most are now imported lazily inside the load/generate
+# paths, so these matter for the availability/load error classification and
+# for older modules that still import them at module scope.
 # These are expected to fail when the SDK isn't installed; such failures stay
 # at debug level. Any other exception indicates a real bug and gets logged
 # at warning level (operator-visible at default log level).
-_OPTIONAL_ENGINE_SDKS = {
-    "vllm": "vllm",
-    "llamacpp": "llama_cpp",
-    "exllama": "exllamav2",
-    "onnx": "onnxruntime",
-    "tensorrt": "tensorrt_llm",
-    "triton": "tritonclient",
-    "mlx": "mlx",
-    "webgpu": "aiortc",
-    "nim": "",           # No required Python package; network-only dependency
-    "ollama": "",         # HTTP-only; no client required
-    "tgi": "",            # HTTP-only; no client required
+_OPTIONAL_ENGINE_SDKS: dict[str, tuple[str, ...]] = {
+    "pytorch": ("transformers",),
+    "vllm": ("vllm",),
+    "llamacpp": ("llama_cpp",),
+    "exllama": ("exllamav2",),
+    "onnx": ("onnxruntime",),
+    "tensorrt": ("tensorrt_llm",),
+    "triton": ("tritonclient", "numpy"),
+    "mlx": ("mlx",),
+    "webgpu": ("aiortc",),
+    "nim": (),             # No required Python package; network-only dependency
+    "ollama": ("httpx",),
+    "tgi": ("httpx",),
 }
 
 
@@ -114,8 +121,8 @@ def _is_optional_sdk_error(exc: BaseException, backend_name: str) -> bool:
     Returns ``True`` when the exception indicates an expected, non-critical
     dependency absence (operator should see this at debug level only):
 
-      - ModuleNotFoundError where ``exc.name`` matches the known SDK module.
-      - ImportError whose msg mentions the missing SDK module.
+      - ModuleNotFoundError where ``exc.name`` matches a known SDK module.
+      - ImportError whose msg mentions a missing SDK module.
 
     All other exceptions (SyntaxError, AttributeError, ImportError for local
     modules, etc.) return ``False``, meaning they are likely bugs and should
@@ -128,30 +135,31 @@ def _is_optional_sdk_error(exc: BaseException, backend_name: str) -> bool:
     Returns:
         ``True`` if this is an optional-sdk-not-found situation; ``False`` otherwise.
     """
-    sdk_module = _OPTIONAL_ENGINE_SDKS.get(backend_name, "")
-    if not sdk_module:
-        # Backends without a required Python package (nim, ollama, tgi) always
+    sdk_modules = _OPTIONAL_ENGINE_SDKS.get(backend_name, ())
+    if not sdk_modules:
+        # Backends without a required Python package (nim) always
         # get treated as "maybe-a-bug" so that real code errors become visible.
         return False
 
     if isinstance(exc, ModuleNotFoundError):
-        # exc.name is the submodule that couldn't be imported (may be None).
         missing = getattr(exc, "name", None) or ""
-        if missing == sdk_module or missing.startswith(sdk_module + "."):
-            return True
-        # Also check the base package (e.g. 'tritonclient.grpc' → 'tritonclient').
-        if "." in missing and missing.split(".")[0] == sdk_module:
-            return True
-        # Fall back to the message when the exception was constructed without
-        # a ``name`` argument (real import machinery always sets it).
-        if not missing and f"'{sdk_module}'" in str(exc):
-            return True
+        for sdk_module in sdk_modules:
+            if missing == sdk_module or missing.startswith(sdk_module + "."):
+                return True
+            # Also check the base package (e.g. 'tritonclient.grpc' → 'tritonclient').
+            if "." in missing and missing.split(".")[0] == sdk_module:
+                return True
+            # Fall back to the message when the exception was constructed without
+            # a ``name`` argument (real import machinery always sets it).
+            if not missing and f"'{sdk_module}'" in str(exc):
+                return True
 
     if isinstance(exc, ImportError):
         msg = getattr(exc, "msg", None) or str(exc)
         # Soft-match: if the ImportError message references the SDK module.
-        if sdk_module in msg:
-            return True
+        for sdk_module in sdk_modules:
+            if sdk_module in msg:
+                return True
 
     return False
 

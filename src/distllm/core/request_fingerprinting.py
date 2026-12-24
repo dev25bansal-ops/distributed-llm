@@ -167,7 +167,7 @@ class RequestFingerprinter:
             entry = self._cache.get(fingerprint)
             if entry is None:
                 return None
-            if time.time() - entry.created_at > ttl:
+            if time.time() - entry.created_at >= ttl:
                 self._cache.pop(fingerprint, None)
                 return None
             entry.hit_count += 1

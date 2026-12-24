@@ -15,13 +15,51 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
 from loguru import logger
-from transformers import AutoTokenizer
 
 from distllm.core.memory_defragmenter import TieredCompactionLevel
+
+
+# torch and transformers are [self-hosted]-extra dependencies; this module is
+# imported by core/coordinator.py on the coordinator startup path, so importing
+# them at module scope made every coordinator import pay their full import
+# cost. Both are used inside methods only, so resolution is deferred to first
+# use via ``_get_torch()`` / ``_get_auto_tokenizer()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def _get_auto_tokenizer():
+    """Resolve transformers.AutoTokenizer on first use."""
+    cached = globals().get("AutoTokenizer")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _tf = optional_import("transformers")
+    try:
+        _tok = _tf.AutoTokenizer
+    except Exception:
+        return _tf  # MissingOptionalDependency proxy raises with the install hint
+    globals()["AutoTokenizer"] = _tok
+    return _tok
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    if name == "AutoTokenizer":
+        return _get_auto_tokenizer()
+    raise AttributeError(f"module 'distllm.core.coordinator_subsystem' has no attribute {name!r}")
 
 if TYPE_CHECKING:
     from distllm.core.coordinator import Coordinator
@@ -256,7 +294,7 @@ class SubsystemManager:
         coord = self.coordinator
 
         if coord.tokenizer is None:
-            coord.tokenizer = AutoTokenizer.from_pretrained(
+            coord.tokenizer = _get_auto_tokenizer().from_pretrained(
                 coord.model_name,
                 trust_remote_code=coord.trust_remote_code,
                 revision=coord.model_revision,
@@ -531,6 +569,7 @@ class SubsystemManager:
 
         # 4. Release GPU memory
         try:
+            torch = _get_torch()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
                 logger.info("GPU memory released")

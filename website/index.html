@@ -19,7 +19,7 @@
 <meta name="twitter:title" content="DistLLM — Pool Your GPUs. Run Any Model.">
 <meta name="twitter:description" content="Open-source distributed LLM inference across consumer GPUs. No cloud. No lock-in.">
 <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What GPUs are supported?","acceptedAnswer":{"@type":"Answer","text":"DistLLM supports NVIDIA (CUDA), AMD (ROCm), and Apple Silicon (Metal) GPUs. You can mix different GPU types in the same cluster. Minimum VRAM per device is 6-8 GB in practice; smaller cards may fit only heavily quantized models."}},{"@type":"Question","name":"How many GPUs can I pool together?","acceptedAnswer":{"@type":"Answer","text":"There is no hard limit. Measured scaling on this project is 1.66x throughput at 2 nodes over 1 GbE (83.2% efficiency). We have not measured beyond 2 nodes; larger clusters depend heavily on interconnect. Most users run 2–8 GPUs effectively."}},{"@type":"Question","name":"What is the latency overhead?","acceptedAnswer":{"@type":"Answer","text":"Over a local network (1Gbps+), we have not measured per-layer transfer cost, so no figure is published.  Over Wi-Fi, use quantised transfers to stay within budget."}},{"@type":"Question","name":"Does it work with existing OpenAI-compatible tools?","acceptedAnswer":{"@type":"Answer","text":"Yes. DistLLM exposes an OpenAI-compatible API, so tools like LangChain, LiteLLM, and Open WebUI work against it unchanged by pointing their base URL at your cluster."}},{"@type":"Question","name":"How do I add a new device to my cluster?","acceptedAnswer":{"@type":"Answer","text":"Install DistLLM on the new machine and point it at your coordinator. Auto-discovery picks it up and rebalances the pipeline — we do not publish a rebalance time because it is not instrumented."}},{"@type":"Question","name":"Is DistLLM production-ready?","acceptedAnswer":{"@type":"Answer","text":"DistLLM is open source under the Apache 2.0 license and actively maintained. Always check the changelog for the current release scope before relying on a specific feature."}},{"@type":"Question","name":"Can I use it for fine-tuning?","acceptedAnswer":{"@type":"Answer","text":"Not yet. The coordinator has no fine_tune() method, so the fine-tuning worker marks jobs failed with a clear error instead of pretending to train. DistLLM is an inference system today."}},{"@type":"Question","name":"How does it compare to vLLM or llama.cpp?","acceptedAnswer":{"@type":"Answer","text":"vLLM and llama.cpp optimise a single machine. DistLLM targets the case they don't: pooling several machines' GPUs so one large model can run across them."}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What GPUs are supported?","acceptedAnswer":{"@type":"Answer","text":"DistLLM supports NVIDIA (CUDA), AMD (ROCm), and Apple Silicon (Metal) GPUs. You can mix different GPU types in the same cluster. Minimum VRAM per device is 6-8 GB in practice; smaller cards may fit only heavily quantized models."}},{"@type":"Question","name":"How many GPUs can I pool together?","acceptedAnswer":{"@type":"Answer","text":"There is no hard limit in the layer split. Reported scaling (awaiting re-confirmation — see docs/BENCHMARKS.md) is 1.66x throughput at 2 nodes over 1 GbE (83.2% efficiency). We have not re-measured beyond 2 nodes; larger clusters depend heavily on interconnect. Most users run 2–8 GPUs effectively."}},{"@type":"Question","name":"What is the latency overhead?","acceptedAnswer":{"@type":"Answer","text":"Over a local network (1Gbps+), we have not measured per-layer transfer cost, so no figure is published.  Over Wi-Fi, use quantised transfers to stay within budget."}},{"@type":"Question","name":"Does it work with existing OpenAI-compatible tools?","acceptedAnswer":{"@type":"Answer","text":"Yes. DistLLM exposes an OpenAI-compatible API, so tools like LangChain, LiteLLM, and Open WebUI work against it unchanged by pointing their base URL at your cluster."}},{"@type":"Question","name":"How do I add a new device to my cluster?","acceptedAnswer":{"@type":"Answer","text":"Install DistLLM on the new machine and run distllm cluster join --coordinator <host>:<port> with its layer range (--start-layer/--end-layer/--total-layers). LAN auto-discovery (mDNS) finds coordinators. There is no live rebalance — layer assignments are fixed at join time."}},{"@type":"Question","name":"Is DistLLM production-ready?","acceptedAnswer":{"@type":"Answer","text":"DistLLM is open source under the Apache 2.0 license and actively maintained. Always check the changelog for the current release scope before relying on a specific feature."}},{"@type":"Question","name":"Can I use it for fine-tuning?","acceptedAnswer":{"@type":"Answer","text":"Not yet. The coordinator has no fine_tune() method, so the fine-tuning worker marks jobs failed with a clear error instead of pretending to train. DistLLM is an inference system today."}},{"@type":"Question","name":"How does it compare to vLLM or llama.cpp?","acceptedAnswer":{"@type":"Answer","text":"vLLM and llama.cpp optimise a single machine. DistLLM targets the case they don't: pooling several machines' GPUs so one large model can run across them."}}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"DistLLM","operatingSystem":"Linux, macOS, Windows","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/Apache-2.0","url":"https://dev25bansal-ops.github.io/distributed-llm/"}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -469,7 +469,7 @@ table.vs .no{color:var(--dim)}
         <p class="assign__note" id="assignNote"></p>
         <p class="assign__note assign__note--foot">
           Every device holds a contiguous run of layers. Placement is chosen by
-          the scheduler to balance VRAM — <code>distllm run … --pool --auto</code>.
+          the scheduler to balance VRAM — check a pool with <code>distllm plan</code>.
         </p>
       </div>
 
@@ -509,8 +509,8 @@ table.vs .no{color:var(--dim)}
       </div>
       <div class="card__text">
         <h3>Distributed Inference</h3>
-        <p>Automatically splits model layers across every GPU on your network. Run 70B models on consumer hardware with zero config.</p>
-        <div class="chiprow"><span class="chip">Auto pipeline parallelism</span><span class="chip">Token-by-token streaming</span><span class="chip">OpenAI-compatible API</span><span class="chip">NVIDIA · AMD · Apple</span></div>
+        <p>Splits model layers across GPUs on your network with pipeline parallelism. Run 70B models across consumer hardware.</p>
+        <div class="chiprow"><span class="chip">Auto pipeline parallelism</span><span class="chip">Token-by-token streaming</span><span class="chip">OpenAI-compatible API</span><span class="chip">CUDA · ROCm · Metal</span></div>
       </div>
     </article>
 
@@ -532,8 +532,8 @@ table.vs .no{color:var(--dim)}
       </div>
       <div class="card__text">
         <h3>Speculative Decoding</h3>
-        <p>Four draft strategies — self-speculative, multi-draft, tree-draft and prompt-lookup — cut the number of full-model passes per token. FP8 KV-cache quantization keeps long contexts inside VRAM.</p>
-        <div class="chiprow"><span class="chip">Self-speculative</span><span class="chip">Tree draft</span><span class="chip">Prompt lookup</span><span class="chip">FP8 KV cache</span></div>
+        <p>Draft strategies — self-speculative, multi-draft, tree-draft and prompt-lookup — cut the number of full-model passes per token.</p>
+        <div class="chiprow"><span class="chip">Self-speculative</span><span class="chip">Tree draft</span><span class="chip">Prompt lookup</span><span class="chip">Multi-draft</span></div>
       </div>
     </article>
 
@@ -553,13 +553,13 @@ table.vs .no{color:var(--dim)}
             <rect x="60" y="222" width="380" height="14" rx="7" fill="#3a3a3a"/><rect x="60" y="222" width="210" height="14" rx="7" fill="#8fa68e"/>
             <rect x="60" y="288" width="380" height="14" rx="7" fill="#3a3a3a"/><rect x="60" y="288" width="52" height="14" rx="7" fill="#8fa68e"/>
           </g>
-          <text x="60" y="330" font-family="JetBrains Mono,monospace" font-size="14" fill="#9a9b96">cloud API baselines compared side by side</text>
+          <text x="60" y="330" font-family="JetBrains Mono,monospace" font-size="14" fill="#9a9b96">bars are illustrative, not measured</text>
         </svg>
       </div>
       <div class="card__text">
         <h3>Benchmark Suite</h3>
-        <p>Measure what pooling actually buys you: per-device throughput, latency percentiles and network overhead, next to cloud API baselines.</p>
-        <div class="chiprow"><span class="chip">Per-device throughput</span><span class="chip">p50 / p95 / p99 latency</span><span class="chip">Network overhead</span><span class="chip">Cloud baselines</span></div>
+        <p>Measure what your cluster actually does: throughput, latency percentiles and JSON output for CI. Save a baseline and compare runs over time.</p>
+        <div class="chiprow"><span class="chip">Throughput</span><span class="chip">Latency percentiles</span><span class="chip">JSON output</span><span class="chip">Baseline compare</span></div>
       </div>
     </article>
 
@@ -587,8 +587,8 @@ table.vs .no{color:var(--dim)}
       </div>
       <div class="card__text">
         <h3>One-Command Deploy</h3>
-        <p>Discover devices, ring-fence a pipeline and expose an OpenAI-compatible endpoint — from a single command, or Docker.</p>
-        <div class="chiprow"><span class="chip">One-command startup</span><span class="chip">Auto device discovery</span><span class="chip">Health dashboard</span><span class="chip">Docker &amp; bare metal</span></div>
+        <p>Start a coordinator and expose an OpenAI-compatible endpoint — from a single command, or Docker.</p>
+        <div class="chiprow"><span class="chip">One-command startup</span><span class="chip">LAN discovery (mDNS)</span><span class="chip">Health dashboard</span><span class="chip">Docker &amp; bare metal</span></div>
       </div>
     </article>
   </div>
@@ -609,8 +609,8 @@ table.vs .no{color:var(--dim)}
     <tbody>
       <tr>
         <th scope="row">Monthly cost</th>
-        <td data-col="DistLLM"><span class="yes">~$10</span> electricity</td>
-        <td data-col="Cloud">$8K+ per month for 4× A100-80GB</td>
+        <td data-col="DistLLM"><span class="yes">~$37</span> electricity (4 GPUs, 12 h/day — see calculator)</td>
+        <td data-col="Cloud">~$7.2K per month for 4× A100-class GPUs at $2.50/GPU-hour</td>
       </tr>
       <tr>
         <th scope="row">Where your data lives</th>
@@ -624,12 +624,12 @@ table.vs .no{color:var(--dim)}
       </tr>
       <tr>
         <th scope="row">Adding a device</th>
-        <td data-col="DistLLM">Auto-discovery, under 30 seconds</td>
+        <td data-col="DistLLM">Join with <code>distllm cluster join</code>; LAN discovery via mDNS</td>
         <td data-col="Cloud" class="no">Provision a new instance, re-upload weights</td>
       </tr>
       <tr>
         <th scope="row">Device failure</th>
-        <td data-col="DistLLM">Automatic failover, pipeline rebalances</td>
+        <td data-col="DistLLM">Unhealthy nodes are removed; remaining nodes keep serving (layer weights are not moved automatically)</td>
         <td data-col="Cloud" class="no">Your request fails; you wait on support</td>
       </tr>
       <tr>
@@ -689,21 +689,21 @@ table.vs .no{color:var(--dim)}
     <div class="tabs" role="tablist" aria-label="Install method">
       <button type="button" role="tab" aria-selected="true" data-tab="pip" id="tab-pip" tabindex="0" aria-controls="installCmd">pip</button>
       <button type="button" role="tab" aria-selected="false" data-tab="docker" id="tab-docker" tabindex="-1" aria-controls="installCmd">Docker</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="brew" id="tab-brew" tabindex="-1" aria-controls="installCmd">Homebrew</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="source" id="tab-source" tabindex="-1" aria-controls="installCmd">From source</button>
     </div>
     <div class="install-row">
-      <code id="installCmd" role="tabpanel" tabindex="0" aria-labelledby="tab-pip">pip install distributed-llm &amp;&amp; distllm run llama-3-70b --pool --auto</code>
+      <code id="installCmd" role="tabpanel" tabindex="0" aria-labelledby="tab-pip">pip install "distributed-llm[cli,self-hosted]" &amp;&amp; distllm quickstart</code>
       <button type="button" id="copyBtn" class="btn btn--ghost" aria-label="Copy install command">Copy</button>
       <span class="sr-only" id="copyStatus" role="status"></span>
     </div>
     <div class="terminal" aria-hidden="true" style="margin-top:14px">
       <div class="terminal__bar"><i></i><i></i><i></i></div>
       <div class="terminal__body">
-        <div><span class="t-prompt">$</span> distllm run llama-3-70b --pool --auto</div>
-        <div class="t-output">&#9679; Discovering devices on network&hellip;</div>
-        <div class="t-output">&#9679; Found 3 GPUs&nbsp;&nbsp;|&nbsp;&nbsp;Total VRAM: 42 GB</div>
-        <div>&#10003; Pipeline distributed across 3 workers</div>
-        <div class="t-output">&#9679; Running inference&nbsp;&nbsp;|&nbsp;&nbsp;55 tok/s <span style="opacity:.6">(illustrative)</span></div>
+        <div><span class="t-prompt">$</span> distllm quickstart <span style="opacity:.6">(illustrative output)</span></div>
+        <div class="t-output">&#9679; Detecting hardware&hellip; 1 GPU found (24 GB VRAM)</div>
+        <div class="t-output">&#9679; Picking a model that fits: Qwen/Qwen2.5-3B</div>
+        <div class="t-output">&#9679; Starting cluster&hellip; waiting for /health&hellip; Healthy.</div>
+        <div>&#10003; Cluster is up &mdash; chat with: distllm chat</div>
       </div>
     </div>
   </div>
@@ -772,10 +772,10 @@ table.vs .no{color:var(--dim)}
   <h2 class="section__title reveal">Frequently asked questions</h2>
   <div class="faq reveal">
     <details><summary>What GPUs are supported? </summary><p>DistLLM supports NVIDIA (CUDA), AMD (ROCm), and Apple Silicon (Metal) GPUs. You can mix different GPU types in the same cluster. Minimum VRAM per device is 6-8 GB in practice; smaller cards may fit only heavily quantized models.</p></details>
-    <details><summary>How many GPUs can I pool together? </summary><p>There is no hard limit. Measured scaling on this project is 1.66x throughput at 2 nodes over 1 GbE (83.2% efficiency). We have not measured beyond 2 nodes; larger clusters depend heavily on interconnect. Most users run 2–8 GPUs effectively.</p></details>
+    <details><summary>How many GPUs can I pool together? </summary><p>There is no hard limit in the layer split. Reported scaling (awaiting re-confirmation — see docs/BENCHMARKS.md) is 1.66x throughput at 2 nodes over 1 GbE (83.2% efficiency). We have not re-measured beyond 2 nodes; larger clusters depend heavily on interconnect. Most users run 2–8 GPUs effectively.</p></details>
     <details><summary>What is the latency overhead? </summary><p>Over a local network (1Gbps+), we have not measured per-layer transfer cost, so no figure is published.  Over Wi-Fi, use quantised transfers to stay within budget.</p></details>
     <details><summary>Does it work with existing OpenAI-compatible tools? </summary><p>Yes. DistLLM exposes an OpenAI-compatible API, so tools like LangChain, LiteLLM, and Open WebUI work against it unchanged by pointing their base URL at your cluster.</p></details>
-    <details><summary>How do I add a new device to my cluster? </summary><p>Install DistLLM on the new machine and point it at your coordinator. Auto-discovery picks it up and rebalances the pipeline — we do not publish a rebalance time because it is not instrumented.</p></details>
+    <details><summary>How do I add a new device to my cluster? </summary><p>Install DistLLM on the new machine and run <code>distllm cluster join --coordinator &lt;host&gt;:&lt;port&gt;</code> with its layer range (<code>--start-layer</code>/<code>--end-layer</code>/<code>--total-layers</code>). LAN auto-discovery (mDNS) finds coordinators. There is no live rebalance — layer assignments are fixed at join time (see <code>distllm cluster rebalance</code>).</p></details>
     <details><summary>Is DistLLM production-ready? </summary><p>DistLLM is open source under the Apache 2.0 license and actively maintained. Always check the changelog for the current release scope before relying on a specific feature.</p></details>
     <details><summary>Can I use it for fine-tuning? </summary><p>Not yet. The coordinator has no fine_tune() method, so the fine-tuning worker marks jobs failed with a clear error instead of pretending to train. DistLLM is an inference system today.</p></details>
     <details><summary>How does it compare to vLLM or llama.cpp? </summary><p>vLLM and llama.cpp optimise a single machine. DistLLM targets the case they don't: pooling several machines' GPUs so one large model can run across them.</p></details>
@@ -785,7 +785,7 @@ table.vs .no{color:var(--dim)}
 <section class="final">
   <div class="wrap">
     <h2>Start pooling your GPUs today</h2>
-    <p>Free and open source. No account required. Install in 30 seconds.</p>
+    <p>Free and open source. No account required. Install with one pip command.</p>
     <div class="hero__ctas">
       <a class="btn btn--primary" href="docs.html">Get Started</a>
       <a class="btn btn--ghost" href="https://github.com/dev25bansal-ops/distributed-llm">View on GitHub</a>
@@ -800,7 +800,7 @@ table.vs .no{color:var(--dim)}
       <div><b>DistLLM</b><span>Pool consumer GPUs to run large models.</span></div>
       <div><b>Project</b><ul><li><a href="https://github.com/dev25bansal-ops/distributed-llm">Source Code</a></li><li><a href="changelog.html">Releases</a></li><li><a href="community.html">Contributing</a></li></ul></div>
       <div><b>Resources</b><ul><li><a href="docs.html">Documentation</a></li><li><a href="api.html">API Reference</a></li><li><a href="tutorials.html">Tutorials</a></li><li><a href="benchmarks.html">Benchmarks</a></li></ul></div>
-      <div><b>Company</b><ul><li><a href="blog.html">All Posts</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="security.html">Security</a></li><li><a href="https://discord.gg/distllm">Join Server</a></li></ul></div>
+      <div><b>Company</b><ul><li><a href="blog.html">All Posts</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/dev25bansal-ops/distributed-llm/issues">Open an Issue</a></li></ul></div>
     </div>
     <div class="footer__legal"><span>&copy; 2026 DistLLM Contributors. Apache License 2.0.</span><span><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <a href="security.html">Security</a></span></div>
   </div>
@@ -816,9 +816,9 @@ document.documentElement.classList.add('js');
 
   // install tabs
   var CMDS={
-    pip:"pip install distributed-llm && distllm run llama-3-70b --pool --auto",
-    docker:"docker run -d --gpus all -p 8000:8000 distllm/distllm:latest",
-    brew:"brew install distllm/distllm/distllm && distllm run llama-3-70b --pool --auto"
+    pip:'pip install "distributed-llm[cli,self-hosted]" && distllm quickstart',
+    docker:"docker run -d --gpus all -p 8000:8000 ghcr.io/dev25bansal-ops/distributed-llm:latest distllm-api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port 8000",
+    source:'git clone https://github.com/dev25bansal-ops/distributed-llm.git && cd distributed-llm && pip install -e ".[cli,self-hosted]"'
   };
   var code=document.getElementById('installCmd');
   var tabBtns=Array.prototype.slice.call(document.querySelectorAll('.tabs button[data-tab]'));

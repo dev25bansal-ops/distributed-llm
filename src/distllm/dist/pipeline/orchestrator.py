@@ -28,26 +28,52 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-# Optional dependency detection for torch
-_TORCH_AVAILABLE: bool
-try:
+if TYPE_CHECKING:
     import torch
-    _TORCH_AVAILABLE = True
-except ImportError:
-    _TORCH_AVAILABLE = False
+
+
+# torch is an [self-hosted]-extra dependency. This module is imported by
+# core/cluster_manager.py (and therefore by core/coordinator.py) on the
+# coordinator startup path, so a module-scope ``import torch`` made every such
+# import pay torch's ~500 MB import cost. ``_TORCH_AVAILABLE`` and
+# ``_require_torch()`` stay available as lazily-resolved attributes; torch is
+# resolved on first use via ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:
+        return None
+    globals()["torch"] = _t
+    globals()["_TORCH_AVAILABLE"] = True
+    return _t
 
 
 def _require_torch() -> None:
     """Raise a helpful ImportError if torch is not installed."""
-    if not _TORCH_AVAILABLE:
+    if _get_torch() is None:
         raise ImportError(
             "torch is required for pipeline orchestrator; "
             "install with pip install distributed-llm[self-hosted]"
         )
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        mod = _get_torch()
+        if mod is None:
+            raise AttributeError("module 'distllm.dist.pipeline.orchestrator' has no attribute 'torch'")
+        return mod
+    if name == "_TORCH_AVAILABLE":
+        return _get_torch() is not None
+    raise AttributeError(f"module 'distllm.dist.pipeline.orchestrator' has no attribute {name!r}")
 
 
 from distllm.dist.config import WideAreaConfig
@@ -436,7 +462,9 @@ class PipelineOrchestrator:
         Returns:
             Output logits from the last node.
         """
-        start_time = time.time()
+        # perf_counter: time.time() ticks at ~15.6 ms on Windows, so a fast
+        # pipeline run measured 0.0 ms of latency.
+        start_time = time.perf_counter()
         self._stats["pipeline_runs"] += 1
 
         # Redundancy engages here: with redundancy > 1 the same stage is
@@ -456,7 +484,7 @@ class PipelineOrchestrator:
             except Exception:
                 self._stats["errors"] += 1
                 raise
-            self._stats["total_latency_ms"] += (time.time() - start_time) * 1000
+            self._stats["total_latency_ms"] += (time.perf_counter() - start_time) * 1000
             return result
 
         # A draining node keeps finishing in-flight requests but must not
@@ -490,7 +518,7 @@ class PipelineOrchestrator:
         entry_stage = True
 
         for node in ordered_nodes:
-            node_start = time.time()
+            node_start = time.perf_counter()
             try:
                 kv_cache = node_kv_caches.get(node.node_id)
 
@@ -525,7 +553,7 @@ class PipelineOrchestrator:
                     raise RuntimeError(f"Node {node.node_id} returned None")
 
                 # Track latency
-                latency_ms = (time.time() - node_start) * 1000
+                latency_ms = (time.perf_counter() - node_start) * 1000
                 node.latency_ms = latency_ms
 
                 if self._resource_mgr:
@@ -538,7 +566,7 @@ class PipelineOrchestrator:
                     self._resource_mgr.record_failure(node.node_id)
                 raise
 
-        total_ms = (time.time() - start_time) * 1000
+        total_ms = (time.perf_counter() - start_time) * 1000
         self._stats["total_latency_ms"] += total_ms
 
         return current_tensor
@@ -591,7 +619,10 @@ class PipelineOrchestrator:
         Returns:
             Output logits from the last node.
         """
-        start_time = time.time()
+        torch = _get_torch()
+        if torch is None:
+            _require_torch()
+        start_time = time.perf_counter()
         self._stats["micro_batched_runs"] += 1
 
         if micro_batch_size is None:
@@ -922,7 +953,7 @@ class PipelineOrchestrator:
         if not valid_outputs:
             raise RuntimeError("All micro-batches failed in pipeline")
 
-        total_ms = (time.time() - start_time) * 1000
+        total_ms = (time.perf_counter() - start_time) * 1000
         self._stats["total_latency_ms"] += total_ms
 
         result = torch.cat(valid_outputs, dim=0)

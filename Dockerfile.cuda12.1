@@ -7,6 +7,19 @@
 ARG CUDA_VERSION=12.1.0
 FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime-base
 
+# The python3.12-dev/venv packages pull tzdata into the dependency set. Its
+# postinst prompts "Please select the geographic area in which you live" on
+# stdin, and a docker build has no TTY, so the layer waits forever — the
+# build-docker (12.1) CI leg hung for 3h+ instead of failing (run 51289740766,
+# confirmed in the cancelled job log: "Setting up tzdata ... falling back to
+# frontend: Readline ... geographic area"). DEBIAN_FRONTEND=noninteractive
+# makes debconf skip the prompt and use the default timezone.
+# ARG (not ENV): this stage is the base of the published runtime image, and an
+# ENV would ship DEBIAN_FRONTEND=noninteractive to operators running apt in
+# the container (silently auto-answering debconf prompts). ARG is build-only.
+ARG DEBIAN_FRONTEND=noninteractive
+ENV TZ=Etc/UTC
+
 ARG CUDA_VERSION
 ARG PYTHON_VERSION=3.12
 ARG DISTLLM_VERSION=0.4.1
@@ -29,6 +42,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu22.04 AS builder
 ARG PYTHON_VERSION=3.12
+# See runtime-base: tzdata (pulled in by python3.12-dev/venv) prompts for a
+# geographic area on stdin, and with no TTY the build hangs forever. Skip it.
+# ARG so it does not persist into the builder layer's env metadata.
+ARG DEBIAN_FRONTEND=noninteractive
+ENV TZ=Etc/UTC
 ENV CUDA_HOME=/usr/local/cuda
 ENV PATH=${CUDA_HOME}/bin:${PATH}
 ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}
@@ -43,23 +61,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf /usr/bin/python${PYTHON_VERSION} /usr/bin/python3 \
     && ln -sf /usr/bin/python${PYTHON_VERSION} /usr/bin/python \
     && rm -rf /var/lib/apt/lists/*
-# Pinned because an outdated setuptools cannot read PEP 621 [project]
-# metadata; with no setup.py/setup.cfg the build then yields an empty
-# UNKNOWN-0.0.0 wheel and the image has no distllm-api binary at runtime.
-# Two overrides, two causes (see the main Dockerfile for the full note):
-#   --break-system-packages  PEP 668 marks noble's Python externally managed.
-#   --ignore-installed       Debian's pip has no RECORD, so it cannot be
-#                            uninstalled: "Cannot uninstall pip 24.0, RECORD
-#                            file not found. Hint: installed by debian."
-# Both are correct only in this throwaway builder layer; every later pip call
-# runs inside /install, where neither flag belongs.
-RUN python3 -m pip install --no-cache-dir --break-system-packages --ignore-installed \
-    "pip>=23.0,<25" "setuptools>=84.1.0" "wheel>=0.48.0"
 # Interpreter for the whole image: a venv keeps one consistent layout (Debian
 # Python searches .../dist-packages while `pip --prefix` writes site-packages)
 # and we copy it wholesale to the runtime at this same absolute path.
-RUN python3 -m venv /install
+# Bootstrap pip from the 3.12 venv (ensurepip), NOT the distro pip: on jammy
+# `/usr/lib/python3/dist-packages/pip` is built for Python 3.10 and imports
+# distutils, which Python 3.12 removed — `python3 -m pip` died with
+# "ModuleNotFoundError: No module named 'distutils'" (build-docker 12.1 leg).
+# python3.12-venv (installed above) ships a 3.12-compatible pip via ensurepip.
+RUN python3.12 -m venv /install
 ENV PATH=/install/bin:${PATH}
+# Then upgrade the venv's pip/setuptools/wheel on top of the bootstrapped pip.
+RUN pip install --no-cache-dir --upgrade "pip>=23.0,<25" "setuptools>=84.1.0" "wheel>=0.48.0"
 RUN pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
@@ -84,6 +97,10 @@ RUN pip install --no-cache-dir grpcio-tools==1.85.1 \
 RUN pip install --no-cache-dir "transformers>=4.48.0" \
     "safetensors>=0.4.0" "huggingface-hub>=0.20.0" "sentencepiece>=0.1.99" \
     "accelerate>=1.0.0" "nvidia-ml-py>=12.0"
+# Re-pin setuptools AFTER the last pip step that resolves torch's metadata
+# (`setuptools<82`): the torch line and the transformers/accelerate line both
+# downgrade it to 78.x/81.x. See the main Dockerfile for the full note.
+RUN pip install --no-cache-dir --no-deps --upgrade "setuptools>=84.1.0"
 RUN pip install --no-cache-dir . --no-deps
 RUN test -x /install/bin/distllm-api \
     && test -x /install/bin/distllm-coordinator \

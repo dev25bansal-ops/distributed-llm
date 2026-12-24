@@ -19,7 +19,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +102,7 @@ class CertificateRotator:
             info.not_before = cert.not_valid_before_utc
             info.not_after = cert.not_valid_after_utc
             info.serial_number = format(cert.serial_number, "x")
-            now_utc = datetime.now(timezone.utc)
+            now_utc = datetime.now(UTC)
             info.days_remaining = (cert.not_valid_after_utc - now_utc).days
             info.is_valid = cert.not_valid_after_utc > now_utc
 
@@ -124,7 +124,7 @@ class CertificateRotator:
             # not_after is timezone-aware (from not_valid_after_utc); comparing
             # against naive datetime.utcnow() raised TypeError on modern
             # cryptography, silently disabling auto-renewal.
-            return info.not_after - datetime.now(timezone.utc) < self._renew_before
+            return info.not_after - datetime.now(UTC) < self._renew_before
         return False
 
     def generate_self_signed(self, hostname: str = "localhost", days: int = 365) -> bool:
@@ -163,8 +163,8 @@ class CertificateRotator:
                 .issuer_name(issuer)
                 .public_key(key.public_key())
                 .serial_number(x509.random_serial_number())
-                .not_valid_before(datetime.now(timezone.utc))
-                .not_valid_after(datetime.now(timezone.utc) + timedelta(days=days))
+                .not_valid_before(datetime.now(UTC))
+                .not_valid_after(datetime.now(UTC) + timedelta(days=days))
                 .add_extension(san, critical=False)
                 .sign(key, hashes.SHA256())
             )

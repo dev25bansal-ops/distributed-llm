@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Security scan script for CI.
+# Security scan script (manual; also run by `make security`). Not wired into
+# .github/workflows/ — CI runs bandit / pip-audit / detect-secrets as separate jobs.
 #
 # Runs bandit (static analysis), safety (dependency vulns), and detect-secrets.
 # Writes a plain-text report; pass --output FILE to also capture it to a file.

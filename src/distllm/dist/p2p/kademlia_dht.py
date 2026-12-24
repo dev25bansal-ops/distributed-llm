@@ -975,13 +975,19 @@ class KademliaDHT:
             return bool(self._allow_unauthenticated)
         try:
             expires_int = int(expires)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # OverflowError: JSON "Infinity"/"1e999" bodies decode to float inf.
             return False
         now = int(time.time())
         if expires_int < now - STORE_TOKEN_SKEW or expires_int > now + STORE_TOKEN_SKEW:
             return False
+        # Wire JSON may carry non-string tokens (int/list/dict/bool); treat
+        # anything that is not an ASCII str as an untrusted, invalid token.
+        # hmac.compare_digest raises TypeError on non-ASCII str arguments.
+        if not isinstance(token, str) or not token.isascii():
+            return False
         expected = self._make_store_token(node_id_hex, key, value_hex, expires_int)
-        return hmac.compare_digest(expected, token or "")
+        return hmac.compare_digest(expected, token)
 
     async def _handle_store(self, msg: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
         """Handle incoming STORE: persist a key-value pair.

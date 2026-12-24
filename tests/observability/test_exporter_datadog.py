@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from collections import deque
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
@@ -27,7 +28,13 @@ MODULE = "distllm.observability.exporter_datadog"
 
 @pytest.fixture(autouse=True)
 def _clear_env():
-    """Clear monitoring-related env vars before each test."""
+    """Clear monitoring-related env vars before each test and restore after.
+
+    Teardown must also *pop* keys that were absent before the test: tests
+    here set ``DD_API_KEY`` / ``DD_SITE`` / ``NEW_RELIC_*`` and the old
+    teardown restored only non-None snapshots, so those test values leaked
+    into every later test in the same pytest process.
+    """
     keys = [
         "DD_API_KEY",
         "DD_SITE",
@@ -38,7 +45,9 @@ def _clear_env():
     saved = {k: os.environ.pop(k, None) for k in keys}
     yield
     for k, v in saved.items():
-        if v is not None:
+        if v is None:
+            os.environ.pop(k, None)
+        else:
             os.environ[k] = v
 
 

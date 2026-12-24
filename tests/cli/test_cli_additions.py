@@ -135,6 +135,22 @@ def test_tokenize_via_server(monkeypatch):
     use_fake(monkeypatch, model_ops, fake)
     result = runner.invoke(app, ["tokenize", "hello there friend"])
     assert result.exit_code == 0, result.output
+    # The server path must print the count, like the local fallback path does
+    # (it used to return the count silently — exit 0, empty output).
+    assert "7 tokens" in result.output
+
+
+def test_tokenize_via_server_model_with_rich_markup_does_not_crash(monkeypatch):
+    # --model is interpolated into a Rich markup string; an unescaped "[/dim]"
+    # used to raise rich.errors.MarkupError and print a raw traceback.
+    fake = FakeClient([("POST", "/v1/tokenize", FakeResp(200, {"input_tokens": 3}))])
+    use_fake(monkeypatch, model_ops, fake)
+    result = runner.invoke(
+        app, ["tokenize", "hi there", "--model", "x[/dim]"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "3 tokens" in result.output
+    assert "x[/dim]" in result.output
 
 
 def test_tokenize_stdin_local(monkeypatch):

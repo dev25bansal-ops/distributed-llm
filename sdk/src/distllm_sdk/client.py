@@ -1,64 +1,58 @@
 import asyncio
 import json
 import os
-import random
 import time
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterator
+from typing import Any
 
 import httpx
 
-from distllm_sdk.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES, RETRY_AFTER_FLOOR, RETRY_DELAY
+from distllm_sdk.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError
+from distllm_sdk.constants import DEFAULT_HTTP_TIMEOUT, MAX_RETRIES
+from distllm_sdk.errors import AuthenticationError, RateLimitError, TimeoutError
+from distllm_sdk.streaming import parse_sse_stream_async, parse_sse_stream_sync
+from distllm_sdk.transport import (
+    RetryConfig,
+    _araise_stream_error,
+    _compute_delay,
+    _enum_value,
+    _map_http_error,
+    _parse_cost_headers,
+    _raise_stream_error,
+)
 from distllm_sdk.types import (
-    ChatCompletionResponse,
-    ChatMessage as DataChatMessage,
-    ChatChoice,
-    CompletionResponse,
-    CompletionChoice,
-    ModelList,
-    ModelInfo,
-    EmbeddingResponse,
-    EmbeddingObject,
+    ApiError,
+    BatchCancelResult,
     BatchItem,
     BatchItemResult,
     BatchJob,
-    BatchCancelResult,
     BatchList,
-    TranscriptionResponse,
-    SpeechResponse,
-    ImageGenerationResponse,
-    ImageObject,
-    ModerationResponse,
-    ModerationResult,
+    CallStats,
+    ChatChoice,
+    ChatCompletionResponse,
+    ClientStats,
+    CompletionChoice,
+    CompletionResponse,
+    EmbeddingObject,
+    EmbeddingResponse,
     FileInfo,
     FineTuningJob,
+    ImageGenerationResponse,
+    ImageObject,
+    ModelInfo,
+    ModelList,
+    ModerationResponse,
+    ModerationResult,
+    SpeechResponse,
+    TranscriptionResponse,
+    UnsupportedEndpointError,
     UsageInfo,
-    ClientStats,
-    CallStats,
-    ApiError,
 )
-from distllm_sdk.streaming import parse_sse_stream_async, parse_sse_stream_sync
-from distllm_sdk.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError
-from distllm_sdk.errors import AuthenticationError, RateLimitError, TimeoutError
-
-
-def _enum_value(value: Any) -> str:
-    return value.value if hasattr(value, "value") else str(value)
-
-
-def _compute_delay(attempt: int, cfg: "RetryConfig", headers: dict | None = None) -> float:
-    # Honor a server-provided Retry-After header verbatim (with a floor) when
-    # present; otherwise fall back to exponential backoff with jitter.
-    if headers:
-        raw = headers.get("retry-after")
-        if raw is not None:
-            try:
-                return max(float(raw), RETRY_AFTER_FLOOR) * (0.5 + random.random() * 0.5)
-            except (ValueError, TypeError):
-                pass
-    delay = min(cfg.initial_delay * (cfg.exponential_base ** attempt), cfg.max_delay)
-    return delay * (0.5 + random.random() * 0.5)
+from distllm_sdk.types import (
+    ChatMessage as DataChatMessage,
+)
 
 
 def _parse_usage(data: dict) -> UsageInfo | None:
@@ -78,51 +72,6 @@ def _parse_usage(data: dict) -> UsageInfo | None:
         savings_vs_cloud_usd=raw.get("savings_vs_cloud_usd", 0.0),
         ttft_ms=raw.get("ttft_ms", 0.0),
     )
-
-
-def _parse_cost_headers(headers: dict[str, str]) -> dict[str, float]:
-    """Extract X-DistLLM-Cost headers from response."""
-    cost = {}
-    for key, header_key in [
-        ("cost_usd", "x-distllm-cost"),
-        ("gpu_time", "x-distllm-gpu-time"),
-        ("tokens_per_second", "x-distllm-tokens-per-second"),
-        ("savings_usd", "x-distllm-savings"),
-        ("savings_pct", "x-distllm-savings-pct"),
-        ("ttft_ms", "x-distllm-ttft"),
-        ("latency_ms", "x-distllm-latency"),
-    ]:
-        val = headers.get(header_key)
-        if val:
-            try:
-                cost[key] = float(val)
-            except (ValueError, TypeError):
-                pass
-    return cost
-
-
-def _map_http_error(status_code: int, body: dict, request_id: str | None = None) -> ApiError:
-    msg = body.get("error", {}).get("message", "") if isinstance(body.get("error"), dict) else body.get("message", httpx.codes.get_reason_phrase(status_code))
-    if status_code == 401:
-        return AuthenticationError(msg or "Authentication failed", request_id=request_id)
-    if status_code == 429:
-        retry_after = body.get("retry_after") if isinstance(body.get("error"), dict) else None
-        return RateLimitError(msg or "Rate limit exceeded", retry_after=retry_after, request_id=request_id)
-    if status_code == 404:
-        return ApiError(msg or "Not found", status_code=status_code, error_type="not_found", request_id=request_id)
-    if status_code == 503:
-        retry_after = body.get("retry_after") if isinstance(body.get("error"), dict) else None
-        return ApiError(msg or "Service unavailable", status_code=status_code, error_type="service_unavailable", request_id=request_id)
-    return ApiError(msg or "API error", status_code=status_code, error_type="api_error", request_id=request_id)
-
-
-@dataclass
-class RetryConfig:
-    max_retries: int = MAX_RETRIES
-    initial_delay: float = RETRY_DELAY
-    max_delay: float = 60.0
-    exponential_base: float = 2.0
-    retryable_status_codes: tuple = (429, 500, 502, 503, 504)
 
 
 @dataclass
@@ -183,9 +132,6 @@ class _BaseClient:
         logprobs: dict | None = None,
         include_usage: bool = False,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model,
@@ -206,12 +152,6 @@ class _BaseClient:
             payload["stream_options"] = {"include_usage": True}
         if tools:
             payload["tools"] = tools
-        if federation_strategy:
-            payload["federation_strategy"] = federation_strategy
-        if preferred_regions:
-            payload["preferred_regions"] = preferred_regions
-        if spillover_enabled is not None:
-            payload["spillover_enabled"] = spillover_enabled
         return payload
 
     # Shared API implementations
@@ -228,21 +168,25 @@ class _BaseClient:
         objects = [EmbeddingObject(index=e["index"], embedding=e["embedding"]) for e in data.get("data", [])]
         return EmbeddingResponse(model=data.get("model", model), data=objects, usage=_parse_usage(data))
 
-    async def _batch_submit_async(self, items: list[dict | Any], webhook_url: str | None = None, webhook_token: str | None = None, item_timeout: float = 30.0) -> BatchJob:
-        payload: dict[str, Any] = {"items": [self._batch_item(it) for it in items], "item_timeout": item_timeout}
+    async def _batch_submit_async(self, items: list[dict], *, webhook_url: str | None = None, webhook_token: str | None = None, item_timeout: float | None = None) -> BatchJob:
+        payload: dict[str, Any] = {"items": [self._batch_item(it) for it in items]}
         if webhook_url:
             payload["webhook_url"] = webhook_url
         if webhook_token:
             payload["webhook_token"] = webhook_token
+        if item_timeout is not None:
+            payload["item_timeout"] = item_timeout
         data = await self._request("POST", "/v1/batch/submit", json=payload)
         return self._parse_batch(data)
 
-    def _batch_submit_sync(self, items: list[dict | Any], webhook_url: str | None = None, webhook_token: str | None = None, item_timeout: float = 30.0) -> BatchJob:
-        payload: dict[str, Any] = {"items": [self._batch_item(it) for it in items], "item_timeout": item_timeout}
+    def _batch_submit_sync(self, items: list[dict], *, webhook_url: str | None = None, webhook_token: str | None = None, item_timeout: float | None = None) -> BatchJob:
+        payload: dict[str, Any] = {"items": [self._batch_item(it) for it in items]}
         if webhook_url:
             payload["webhook_url"] = webhook_url
         if webhook_token:
             payload["webhook_token"] = webhook_token
+        if item_timeout is not None:
+            payload["item_timeout"] = item_timeout
         data = self._request("POST", "/v1/batch/submit", json=payload)
         return self._parse_batch(data)
 
@@ -266,13 +210,27 @@ class _BaseClient:
             out["temperature"] = item.temperature
         return out
 
-    async def _batch_get_async(self, batch_id: str) -> BatchJob:
-        data = await self._request("GET", f"/v1/batch/{batch_id}/status")
-        return self._parse_batch(data)
+    async def _batch_get_async(self, batch_id: str | None = None) -> BatchJob:
+        if batch_id:
+            data = await self._request("GET", f"/v1/batch/{batch_id}/status")
+            return self._parse_batch(data)
+        # /v1/batch has no GET: the router mounts a legacy sync POST, a
+        # /submit, and /{id}/{status,stream,cancel}. There is no list route.
+        raise UnsupportedEndpointError(
+            "get_batch", "/v1/batch",
+            "there is no batch-list endpoint; batches are tracked in memory "
+            "and addressed only by the id returned from submit_batch()",
+        )
 
-    def _batch_get_sync(self, batch_id: str) -> BatchJob:
-        data = self._request("GET", f"/v1/batch/{batch_id}/status")
-        return self._parse_batch(data)
+    def _batch_get_sync(self, batch_id: str | None = None) -> BatchJob:
+        if batch_id:
+            data = self._request("GET", f"/v1/batch/{batch_id}/status")
+            return self._parse_batch(data)
+        raise UnsupportedEndpointError(
+            "get_batch", "/v1/batch",
+            "there is no batch-list endpoint; batches are tracked in memory "
+            "and addressed only by the id returned from submit_batch()",
+        )
 
     async def _batch_cancel_async(self, batch_id: str) -> BatchCancelResult:
         data = await self._request("POST", f"/v1/batch/{batch_id}/cancel")
@@ -283,64 +241,57 @@ class _BaseClient:
         return self._parse_batch_cancel(data)
 
     async def _moderations_async(self, input: str | list[str], model: str = "distributed-llm") -> ModerationResponse:
-        data = await self._request("POST", "/v1/moderations", json={"model": model, "input": input})
-        results = [ModerationResult(flagged=r["flagged"], categories=r.get("categories", {}), category_scores=r.get("category_scores", {})) for r in data.get("results", [])]
-        return ModerationResponse(id=data.get("id", ""), model=data.get("model", model), results=results)
+        # The server deliberately does not mount routes/moderation.py: content
+        # moderation runs inline in ContentModerationMiddleware. Sending this
+        # request would 404, so say why instead.
+        raise UnsupportedEndpointError(
+            "moderations", "/v1/moderations",
+            "moderation is enforced inline by ContentModerationMiddleware "
+            "(set DISTLLM_MODERATION=1), not at this route",
+        )
 
     def _moderations_sync(self, input: str | list[str], model: str = "distributed-llm") -> ModerationResponse:
-        data = self._request("POST", "/v1/moderations", json={"model": model, "input": input})
-        results = [ModerationResult(flagged=r["flagged"], categories=r.get("categories", {}), category_scores=r.get("category_scores", {})) for r in data.get("results", [])]
-        return ModerationResponse(id=data.get("id", ""), model=data.get("model", model), results=results)
+        raise UnsupportedEndpointError(
+            "moderations", "/v1/moderations",
+            "moderation is enforced inline by ContentModerationMiddleware "
+            "(set DISTLLM_MODERATION=1), not at this route",
+        )
 
     async def _transcribe_async(self, file_path: str, model: str = "whisper-1", response_format: str = "json", language: str | None = None, temperature: float = 0.0) -> TranscriptionResponse:
-        path = Path(file_path)
-        with open(path, "rb") as f:
-            files = {"file": (path.name, f, "audio/mpeg")}
-            data_field = {"model": model, "response_format": response_format}
-            if language:
-                data_field["language"] = language
-            data_field["temperature"] = temperature
-            data = await self._request("POST", "/v1/audio/transcriptions", data=data_field, files=files)
-        if response_format == "json":
-            return TranscriptionResponse(text=data.get("text", ""))
-        return TranscriptionResponse(text=data.get("text", str(data)))
+        raise UnsupportedEndpointError(
+            "transcribe", "/v1/audio/transcriptions",
+            "this server has no audio subsystem",
+        )
 
     def _transcribe_sync(self, file_path: str, model: str = "whisper-1", response_format: str = "json", language: str | None = None, temperature: float = 0.0) -> TranscriptionResponse:
-        path = Path(file_path)
-        with open(path, "rb") as f:
-            files = {"file": (path.name, f, "audio/mpeg")}
-            data_field = {"model": model, "response_format": response_format}
-            if language:
-                data_field["language"] = language
-            data_field["temperature"] = temperature
-            data = self._request("POST", "/v1/audio/transcriptions", data=data_field, files=files)
-        if response_format == "json":
-            return TranscriptionResponse(text=data.get("text", ""))
-        return TranscriptionResponse(text=data.get("text", str(data)))
+        raise UnsupportedEndpointError(
+            "transcribe", "/v1/audio/transcriptions",
+            "this server has no audio subsystem",
+        )
 
     async def _speech_async(self, input: str, model: str = "tts-1", voice: str = "alloy", response_format: str = "mp3", speed: float = 1.0) -> SpeechResponse:
-        resp = await self._request_raw("POST", "/v1/audio/speech", json={"model": model, "input": input, "voice": voice, "response_format": response_format, "speed": speed})
-        return SpeechResponse(content=resp.content, content_type=resp.headers.get("content-type", "audio/mpeg"))
+        raise UnsupportedEndpointError(
+            "speech", "/v1/audio/speech",
+            "this server has no speech-synthesis subsystem",
+        )
 
     def _speech_sync(self, input: str, model: str = "tts-1", voice: str = "alloy", response_format: str = "mp3", speed: float = 1.0) -> SpeechResponse:
-        resp = self._request_raw("POST", "/v1/audio/speech", json={"model": model, "input": input, "voice": voice, "response_format": response_format, "speed": speed})
-        return SpeechResponse(content=resp.content, content_type=resp.headers.get("content-type", "audio/mpeg"))
+        raise UnsupportedEndpointError(
+            "speech", "/v1/audio/speech",
+            "this server has no speech-synthesis subsystem",
+        )
 
     async def _images_generate_async(self, prompt: str, model: str = "distributed-llm", n: int = 1, size: str = "1024x1024", response_format: str = "url", quality: str = "standard", style: str | None = None) -> ImageGenerationResponse:
-        payload = {"model": model, "prompt": prompt, "n": n, "size": size, "response_format": response_format, "quality": quality}
-        if style:
-            payload["style"] = style
-        data = await self._request("POST", "/v1/images/generations", json=payload)
-        images = [ImageObject(url=img.get("url"), b64_json=img.get("b64_json"), revised_prompt=img.get("revised_prompt")) for img in data.get("data", [])]
-        return ImageGenerationResponse(created=data.get("created", 0), data=images)
+        raise UnsupportedEndpointError(
+            "images", "/v1/images/generations",
+            "this server has no image-generation subsystem",
+        )
 
     def _images_generate_sync(self, prompt: str, model: str = "distributed-llm", n: int = 1, size: str = "1024x1024", response_format: str = "url", quality: str = "standard", style: str | None = None) -> ImageGenerationResponse:
-        payload = {"model": model, "prompt": prompt, "n": n, "size": size, "response_format": response_format, "quality": quality}
-        if style:
-            payload["style"] = style
-        data = self._request("POST", "/v1/images/generations", json=payload)
-        images = [ImageObject(url=img.get("url"), b64_json=img.get("b64_json"), revised_prompt=img.get("revised_prompt")) for img in data.get("data", [])]
-        return ImageGenerationResponse(created=data.get("created", 0), data=images)
+        raise UnsupportedEndpointError(
+            "images", "/v1/images/generations",
+            "this server has no image-generation subsystem",
+        )
 
     async def _files_upload_async(self, file_path: str, purpose: str = "fine-tune") -> FileInfo:
         path = Path(file_path)
@@ -412,8 +363,15 @@ class _BaseClient:
 
     @staticmethod
     def _parse_batch(data: dict) -> BatchJob:
-        from distllm_sdk.types import BatchItemResult
+        """Parse the batch shape `/v1/batch*` actually returns.
 
+        The routes use `batch_id` with inline items; both the DistLLM shape
+        and the OpenAI file-based shape (id, input_file_id, request_counts)
+        are accepted.
+        """
+        batch_id = data.get("id") or data.get("batch_id")
+        if batch_id is None:
+            raise ValueError(f"batch response has neither 'id' nor 'batch_id': {data!r}")
         items = [
             BatchItemResult(
                 request_id=i.get("request_id", ""),
@@ -429,11 +387,19 @@ class _BaseClient:
             )
             for i in data.get("items", [])
         ]
+        created_at = data.get("created_at", 0)
+        if isinstance(created_at, float) and created_at.is_integer():
+            created_at = int(created_at)
         return BatchJob(
-            id=data.get("id") or data.get("batch_id", ""),
+            id=batch_id,
             status=_enum_value(data.get("status", "")),
+            input_file_id=data.get("input_file_id", ""),
+            created_at=created_at,
+            completed_at=data.get("completed_at"),
+            output_file_id=data.get("output_file_id"),
+            error_file_id=data.get("error_file_id"),
+            request_counts=data.get("request_counts"),
             total_items=data.get("total_items", 0),
-            created_at=data.get("created_at", 0.0),
             message=data.get("message", ""),
             pending=data.get("pending", 0),
             running=data.get("running", 0),
@@ -442,7 +408,6 @@ class _BaseClient:
             timed_out=data.get("timed_out", 0),
             cancelled=data.get("cancelled", 0),
             total_cost=data.get("total_cost", 0.0),
-            completed_at=data.get("completed_at"),
             items=items,
         )
 
@@ -498,11 +463,8 @@ class DistLLMClient(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> ChatCompletionResponse:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools)
         start = time.time()
         data = await self._request("POST", "/v1/chat/completions", json=payload, timeout=timeout)
         choices = [ChatChoice(index=c.get("index", 0), message=DataChatMessage(role=c["message"]["role"], content=c["message"]["content"]) if c.get("message") else None, finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
@@ -524,16 +486,13 @@ class DistLLMClient(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools)
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            await _araise_stream_error(response)
             async for event in parse_sse_stream_async(response):
                 if "choices" in event and event["choices"]:
                     delta = event["choices"][0].get("delta", {})
@@ -545,7 +504,7 @@ class DistLLMClient(_BaseClient):
         payload = {"model": model, "prompt": prompt, "temperature": temperature, "top_p": top_p, "max_tokens": max_tokens}
         start = time.time()
         data = await self._request("POST", "/v1/completions", json=payload, timeout=timeout)
-        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
+        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason"), tool_calls=c.get("tool_calls")) for c in data.get("choices", [])]
         elapsed = time.time() - start
         resp = CompletionResponse(id=data["id"], model=data.get("model", model), choices=choices, created=data.get("created", 0), usage=_parse_usage(data), generation_time=elapsed)
         self._record_call("completions", elapsed, resp.usage)
@@ -561,14 +520,9 @@ class DistLLMClient(_BaseClient):
         stop: list[str] | None = None,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> AsyncIterator[str]:
         """Stream text-completion deltas from ``/v1/completions`` (async)."""
-        from distllm_sdk.streaming import parse_sse_stream_async
-
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "prompt": prompt,
             "temperature": temperature,
@@ -578,11 +532,13 @@ class DistLLMClient(_BaseClient):
         }
         if stop:
             payload["stop"] = stop
+        if tools:
+            payload["tools"] = tools
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         async with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            await _araise_stream_error(response)
             # Yield text STRINGS matching chat_completions_stream (W2-39 /
             # A2-8): the parser emits full SSE event dicts, but callers
             # expect the same item type from both stream methods. The server
@@ -607,10 +563,20 @@ class DistLLMClient(_BaseClient):
     async def embeddings(self, input: str | list[str], model: str = "distributed-llm", encoding_format: str = "float", timeout: float | None = None) -> EmbeddingResponse:
         return await self._embeddings_async(input, model, encoding_format=encoding_format)
 
-    async def submit_batch(self, items: list[dict | Any], webhook_url: str | None = None, webhook_token: str | None = None, item_timeout: float = 30.0) -> BatchJob:
-        return await self._batch_submit_async(items, webhook_url, webhook_token, item_timeout)
+    async def submit_batch(
+        self,
+        items: list[dict],
+        *,
+        webhook_url: str | None = None,
+        webhook_token: str | None = None,
+        item_timeout: float | None = None,
+    ) -> BatchJob:
+        return await self._batch_submit_async(
+            items, webhook_url=webhook_url, webhook_token=webhook_token,
+            item_timeout=item_timeout,
+        )
 
-    async def get_batch(self, batch_id: str) -> BatchJob:
+    async def get_batch(self, batch_id: str | None = None) -> BatchJob:
         return await self._batch_get_async(batch_id)
 
     async def cancel_batch(self, batch_id: str) -> BatchCancelResult:
@@ -657,78 +623,24 @@ class DistLLMClient(_BaseClient):
             del self._stats.call_log[: len(self._stats.call_log) - self._max_call_log_size]
 
     async def _request(self, method: str, path: str, **kwargs) -> dict:
-        if self._circuit_breaker and not self._circuit_breaker.can_execute():
-            raise CircuitBreakerError("Request rejected: circuit breaker is open")
-        last_exc = None
-        for attempt in range(self._retry.max_retries + 1):
-            try:
-                response = await self._client.request(method, path, **kwargs)
-                response.raise_for_status()
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_success()
-                return response.json()
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code in self._retry.retryable_status_codes and attempt < self._retry.max_retries:
-                    delay = _compute_delay(attempt, self._retry, dict(e.response.headers))
-                    await asyncio.sleep(delay)
-                    last_exc = e
-                    continue
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_failure()
-                body = {}
-                try:
-                    body = e.response.json()
-                except (json.JSONDecodeError, httpx.DecodingError):
-                    pass
-                raise _map_http_error(e.response.status_code, body) from e
-            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as e:
-                if attempt < self._retry.max_retries:
-                    delay = _compute_delay(attempt, self._retry)
-                    await asyncio.sleep(delay)
-                    last_exc = e
-                    continue
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_failure()
-                if isinstance(e, httpx.TimeoutException):
-                    raise TimeoutError(str(e)) from e
-                raise
-        if self._circuit_breaker:
-            self._circuit_breaker.record_failure()
-        raise last_exc  # type: ignore[misc]
+        """Make an HTTP request with automatic retry and circuit breaker."""
+        from distllm_sdk.transport import _async_request_with_retry
+        return await _async_request_with_retry(
+            self._client, method, path,
+            self._circuit_breaker, self._retry, self._sleep, **kwargs,
+        )
 
     async def _request_raw(self, method: str, path: str, **kwargs) -> httpx.Response:
-        if self._circuit_breaker and not self._circuit_breaker.can_execute():
-            raise CircuitBreakerError("Request rejected: circuit breaker is open")
-        last_exc = None
-        for attempt in range(self._retry.max_retries + 1):
-            try:
-                response = await self._client.request(method, path, **kwargs)
-                response.raise_for_status()
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_success()
-                return response
-            except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as e:
-                if attempt < self._retry.max_retries:
-                    retry_headers = dict(e.response.headers) if isinstance(e, httpx.HTTPStatusError) else None
-                    delay = _compute_delay(attempt, self._retry, retry_headers)
-                    await asyncio.sleep(delay)
-                    last_exc = e
-                    continue
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_failure()
-                if isinstance(e, httpx.HTTPStatusError):
-                    body = {}
-                    try:
-                        body = e.response.json()
-                    except (json.JSONDecodeError, httpx.DecodingError):
-                        pass
-                    raise _map_http_error(e.response.status_code, body) from e
-                if isinstance(e, httpx.TimeoutException):
-                    raise TimeoutError(str(e)) from e
-                raise
-        if self._circuit_breaker:
-            self._circuit_breaker.record_failure()
-        raise last_exc  # type: ignore[misc]
+        """Make a raw HTTP request (for binary responses) with circuit breaker."""
+        from distllm_sdk.transport import _async_request_raw_with_retry
+        return await _async_request_raw_with_retry(
+            self._client, method, path,
+            self._circuit_breaker, self._retry, self._sleep, **kwargs,
+        )
+
+    @staticmethod
+    async def _sleep(delay: float):
+        await asyncio.sleep(delay)
 
 
 class DistLLMClientSync(_BaseClient):
@@ -769,11 +681,8 @@ class DistLLMClientSync(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> ChatCompletionResponse:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, stream, response_format, adapter, logprobs, include_usage, tools=tools)
         start = time.time()
         data = self._request("POST", "/v1/chat/completions", json=payload, timeout=timeout)
         choices = [ChatChoice(index=c.get("index", 0), message=DataChatMessage(role=c["message"]["role"], content=c["message"]["content"]) if c.get("message") else None, finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
@@ -795,16 +704,13 @@ class DistLLMClientSync(_BaseClient):
         include_usage: bool = False,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
-        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools, federation_strategy=federation_strategy, preferred_regions=preferred_regions, spillover_enabled=spillover_enabled)
+        payload = self._build_chat_payload(messages, model, temperature, top_p, max_tokens, True, response_format, adapter, logprobs, include_usage, tools=tools)
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         with self._client.stream("POST", "/v1/chat/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             # Yield content STRINGS matching the async stream (F-036): the
             # parser emits full SSE event dicts, but callers expect the same
             # item type from both sync and async chat_completions_stream.
@@ -819,7 +725,7 @@ class DistLLMClientSync(_BaseClient):
         payload = {"model": model, "prompt": prompt, "temperature": temperature, "top_p": top_p, "max_tokens": max_tokens}
         start = time.time()
         data = self._request("POST", "/v1/completions", json=payload, timeout=timeout)
-        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason")) for c in data.get("choices", [])]
+        choices = [CompletionChoice(index=c.get("index", 0), text=c.get("text", ""), finish_reason=c.get("finish_reason"), tool_calls=c.get("tool_calls")) for c in data.get("choices", [])]
         elapsed = time.time() - start
         resp = CompletionResponse(id=data["id"], model=data.get("model", model), choices=choices, created=data.get("created", 0), usage=_parse_usage(data), generation_time=elapsed)
         self._record_call("completions", elapsed, resp.usage)
@@ -835,9 +741,6 @@ class DistLLMClientSync(_BaseClient):
         stop: list[str] | None = None,
         timeout: float | None = None,
         tools: list[dict] | None = None,
-        federation_strategy: str | None = None,
-        preferred_regions: list[str] | None = None,
-        spillover_enabled: bool | None = None,
     ) -> Iterator[str]:
         """Stream text-completion deltas from ``/v1/completions``.
 
@@ -845,9 +748,7 @@ class DistLLMClientSync(_BaseClient):
         not exist (only ``chat_completions_stream`` did). Streaming is implicit
         here — no ``stream`` argument (the payload always sets ``stream=True``).
         """
-        from distllm_sdk.streaming import parse_sse_stream_sync
-
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "prompt": prompt,
             "temperature": temperature,
@@ -857,11 +758,13 @@ class DistLLMClientSync(_BaseClient):
         }
         if stop:
             payload["stop"] = stop
+        if tools:
+            payload["tools"] = tools
         kw = {}
         if timeout:
             kw["timeout"] = timeout
         with self._client.stream("POST", "/v1/completions", json=payload, **kw) as response:
-            response.raise_for_status()
+            _raise_stream_error(response)
             # Yield text STRINGS matching chat_completions_stream (W2-39 /
             # A2-8); see the async counterpart above for the rationale.
             for event in parse_sse_stream_sync(response):
@@ -883,10 +786,20 @@ class DistLLMClientSync(_BaseClient):
     def embeddings(self, input: str | list[str], model: str = "distributed-llm", encoding_format: str = "float", timeout: float | None = None) -> EmbeddingResponse:
         return self._embeddings_sync(input, model, encoding_format=encoding_format)
 
-    def submit_batch(self, items: list[dict | Any], webhook_url: str | None = None, webhook_token: str | None = None, item_timeout: float = 30.0) -> BatchJob:
-        return self._batch_submit_sync(items, webhook_url, webhook_token, item_timeout)
+    def submit_batch(
+        self,
+        items: list[dict],
+        *,
+        webhook_url: str | None = None,
+        webhook_token: str | None = None,
+        item_timeout: float | None = None,
+    ) -> BatchJob:
+        return self._batch_submit_sync(
+            items, webhook_url=webhook_url, webhook_token=webhook_token,
+            item_timeout=item_timeout,
+        )
 
-    def get_batch(self, batch_id: str) -> BatchJob:
+    def get_batch(self, batch_id: str | None = None) -> BatchJob:
         return self._batch_get_sync(batch_id)
 
     def cancel_batch(self, batch_id: str) -> BatchCancelResult:
@@ -922,6 +835,22 @@ class DistLLMClientSync(_BaseClient):
     def cancel_fine_tuning(self, job_id: str) -> FineTuningJob:
         return self._fine_tuning_cancel_sync(job_id)
 
+    def marketplace_ads(self) -> list[dict]:
+        """List active KV cache advertisements."""
+        return self._request("GET", "/v1/marketplace/listings")
+
+    def federated_peers(self) -> list[dict]:
+        """List federated peer clusters."""
+        return self._request("GET", "/v1/federated/nodes")
+
+    def webrtc_status(self) -> dict:
+        """Get WebRTC signaling server status."""
+        return self._request("GET", "/v1/webrtc/status")
+
+    def defrag_status(self) -> dict:
+        """Get defragmentation status."""
+        return self._request("GET", "/v1/defrag/status")
+
     def _record_call(self, endpoint: str, latency: float, usage: UsageInfo | None):
         self._stats.total_calls += 1
         self._stats.total_latency += latency
@@ -933,75 +862,17 @@ class DistLLMClientSync(_BaseClient):
             del self._stats.call_log[: len(self._stats.call_log) - self._max_call_log_size]
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
-        if self._circuit_breaker and not self._circuit_breaker.can_execute():
-            raise CircuitBreakerError("Request rejected: circuit breaker is open")
-        last_exc = None
-        for attempt in range(self._retry.max_retries + 1):
-            try:
-                response = self._client.request(method, path, **kwargs)
-                response.raise_for_status()
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_success()
-                return response.json()
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code in self._retry.retryable_status_codes and attempt < self._retry.max_retries:
-                    delay = _compute_delay(attempt, self._retry, dict(e.response.headers))
-                    time.sleep(delay)
-                    last_exc = e
-                    continue
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_failure()
-                body = {}
-                try:
-                    body = e.response.json()
-                except (json.JSONDecodeError, httpx.DecodingError):
-                    pass
-                raise _map_http_error(e.response.status_code, body) from e
-            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as e:
-                if attempt < self._retry.max_retries:
-                    delay = _compute_delay(attempt, self._retry)
-                    time.sleep(delay)
-                    last_exc = e
-                    continue
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_failure()
-                if isinstance(e, httpx.TimeoutException):
-                    raise TimeoutError(str(e)) from e
-                raise
-        if self._circuit_breaker:
-            self._circuit_breaker.record_failure()
-        raise last_exc  # type: ignore[misc]
+        """Make an HTTP request with automatic retry and circuit breaker."""
+        from distllm_sdk.transport import _sync_request_with_retry
+        return _sync_request_with_retry(
+            self._client, method, path,
+            self._circuit_breaker, self._retry, time.sleep, **kwargs,
+        )
 
     def _request_raw(self, method: str, path: str, **kwargs) -> httpx.Response:
-        if self._circuit_breaker and not self._circuit_breaker.can_execute():
-            raise CircuitBreakerError("Request rejected: circuit breaker is open")
-        last_exc = None
-        for attempt in range(self._retry.max_retries + 1):
-            try:
-                response = self._client.request(method, path, **kwargs)
-                response.raise_for_status()
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_success()
-                return response
-            except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as e:
-                if attempt < self._retry.max_retries:
-                    retry_headers = dict(e.response.headers) if isinstance(e, httpx.HTTPStatusError) else None
-                    delay = _compute_delay(attempt, self._retry, retry_headers)
-                    time.sleep(delay)
-                    last_exc = e
-                    continue
-                if self._circuit_breaker:
-                    self._circuit_breaker.record_failure()
-                if isinstance(e, httpx.HTTPStatusError):
-                    body = {}
-                    try:
-                        body = e.response.json()
-                    except (json.JSONDecodeError, httpx.DecodingError):
-                        pass
-                    raise _map_http_error(e.response.status_code, body) from e
-                if isinstance(e, httpx.TimeoutException):
-                    raise TimeoutError(str(e)) from e
-                raise
-        if self._circuit_breaker:
-            self._circuit_breaker.record_failure()
-        raise last_exc  # type: ignore[misc]
+        """Make a raw HTTP request (for binary responses) with circuit breaker."""
+        from distllm_sdk.transport import _sync_request_raw_with_retry
+        return _sync_request_raw_with_retry(
+            self._client, method, path,
+            self._circuit_breaker, self._retry, time.sleep, **kwargs,
+        )

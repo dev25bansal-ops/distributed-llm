@@ -9,14 +9,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    import torch
     from transformers import BitsAndBytesConfig
 
 # torch and transformers are [self-hosted]-extra dependencies. This module is
 # imported by the coordinator, the API server and the worker on their startup
 # paths, so unconditional imports here made every console-script entry point
-# require the full ML stack. All uses are inside methods except DTYPE_MAP,
-# which is built lazily below; touching torch without it installed raises a
-# RuntimeError naming the fix.
+# require the full ML stack — and made even a torch-free machine pay torch's
+# ~500 MB import cost whenever the module was imported. All uses are inside
+# methods (annotations are deferred by the future import above), so the
+# imports are resolved lazily on first use via the helpers below; touching
+# torch without it installed raises the RuntimeError naming the fix.
 class _MlStackNotInstalled:
     def __init__(self, package: str) -> None:
         self._package = package
@@ -28,21 +31,63 @@ class _MlStackNotInstalled:
         )
 
 
-try:
-    import torch
-    import torch.nn as nn
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _MlStackNotInstalled("torch")  # type: ignore[assignment]
-    nn = _MlStackNotInstalled("torch")  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch + torch.nn on first use so module import stays torch-free."""
+    if "torch" not in globals():
+        try:
+            import torch as _t
+            import torch.nn as _nn
+        except ImportError:  # pragma: no cover - exercised only on torch-free installs
+            _t = _MlStackNotInstalled("torch")
+            _nn = _MlStackNotInstalled("torch")
+        globals()["torch"] = _t
+        globals()["nn"] = _nn
+    return globals()["torch"], globals()["nn"]
+
+
+def _get_transformers():
+    """Resolve AutoConfig / AutoModelForCausalLM / AutoTokenizer on first use."""
+    if "AutoConfig" not in globals():
+        try:
+            import importlib
+
+            _tf = importlib.import_module("transformers")
+            for _name in ("AutoConfig", "AutoModelForCausalLM", "AutoTokenizer"):
+                globals()[_name] = getattr(_tf, _name)
+        except ImportError:  # pragma: no cover - exercised only on torch-free installs
+            for _name in ("AutoConfig", "AutoModelForCausalLM", "AutoTokenizer"):
+                globals()[_name] = _MlStackNotInstalled("transformers")
+    return globals()["AutoConfig"], globals()["AutoModelForCausalLM"], globals()["AutoTokenizer"]
+
+
+def _auto_config():
+    if "AutoConfig" not in globals():
+        _get_transformers()
+    return globals()["AutoConfig"]
+
+
+def _auto_model():
+    if "AutoModelForCausalLM" not in globals():
+        _get_transformers()
+    return globals()["AutoModelForCausalLM"]
+
+
+def _auto_tokenizer():
+    if "AutoTokenizer" not in globals():
+        _get_transformers()
+    return globals()["AutoTokenizer"]
+
+
+def __getattr__(name: str):
+    if name in ("torch", "nn"):
+        return _get_torch()[0 if name == "torch" else 1]
+    if name in ("AutoConfig", "AutoModelForCausalLM", "AutoTokenizer"):
+        return dict(zip(("AutoConfig", "AutoModelForCausalLM", "AutoTokenizer"),
+                        _get_transformers()))[name]
+    raise AttributeError(f"module 'distllm.models.partitioner' has no attribute {name!r}")
+
 
 from loguru import logger
-
-try:
-    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    AutoConfig = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
-    AutoModelForCausalLM = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
-    AutoTokenizer = _MlStackNotInstalled("transformers")  # type: ignore[assignment,misc]
 
 from distllm.config.settings import QuantizationSettings as QuantizationConfig
 from distllm.dist.fsdp import FSDPConfig, FSDPShard
@@ -60,6 +105,7 @@ _TRUSTED_FROM_REGISTRY = _get_trusted_models()
 def _dtype_map() -> dict[str, Any]:
     """Build the dtype map lazily: torch.float16 is evaluated on first use,
     not at import, so this module loads on a torch-free install."""
+    torch, _ = _get_torch()
     return {
         "float16": torch.float16,
         "float32": torch.float32,
@@ -75,14 +121,6 @@ def _find_attr(model: Any, candidates: list[str]) -> Any:
     return None
 
 
-def _get_base_prefix(model: Any) -> str:
-    """Get the attribute name used for the base model wrapper."""
-    for attr in ['model', 'transformer', 'encoder']:
-        if hasattr(model, attr):
-            return attr
-    return ""
-
-
 def build_quantization_config(quant_config: QuantizationConfig | None) -> BitsAndBytesConfig | None:
     """Build a BitsAndBytesConfig from QuantizationConfig dataclass."""
     if quant_config.method == "none":
@@ -96,7 +134,7 @@ def build_quantization_config(quant_config: QuantizationConfig | None) -> BitsAn
     if quant_config.method == "bnb_4bit":
         return BitsAndBytesConfig(
             load_in_4bit=True,
-            bnb_4bit_compute_dtype=_dtype_map().get(quant_config.bnb_4bit_compute_dtype, torch.float16),
+            bnb_4bit_compute_dtype=_dtype_map().get(quant_config.bnb_4bit_compute_dtype, _get_torch()[0].float16),
             bnb_4bit_quant_type=quant_config.bnb_4bit_quant_type,
             bnb_4bit_use_double_quant=quant_config.bnb_4bit_use_double_quant,
         )
@@ -137,10 +175,10 @@ def _should_trust_remote_code(model_name: str, trust_remote_code: bool | None = 
 
     # Match model family against allowlist to prevent false positives
     # (e.g., "my-qwen-exploit" has family "my" which won't match "qwen")
-    for trusted in TRUSTED_MODELS_ALLOWLIST:
-        if model_lower == trusted or family == trusted:
-            return True
-    return False
+    return any(
+        model_lower == trusted or family == trusted
+        for trusted in TRUSTED_MODELS_ALLOWLIST
+    )
 
 
 class ModelPartitioner:
@@ -164,7 +202,7 @@ class ModelPartitioner:
         # Model components (only loaded subsets)
         self.embed_tokens = None  # Only on first node
         self.position_embeds = None  # Positional encoding (wpe), only on first node
-        self.layers = nn.ModuleList()  # Assigned layers
+        self.layers = _get_torch()[1].ModuleList()  # Assigned layers
         self.final_norm = None  # Only on last node
         self.lm_head = None  # Only on last node
         self.rotary_emb = None  # RoPE module for Qwen2, Llama, Mistral
@@ -194,15 +232,16 @@ class ModelPartitioner:
 
     def load_full_model(self) -> None:
         """Load the complete model (for single-node mode)."""
+        torch, _ = _get_torch()
         logger.info(f"Loading full model: {self.model_name}")
         trust = _should_trust_remote_code(self.model_name, self.trust_remote_code)
-        self.config = AutoConfig.from_pretrained(
+        self.config = _auto_config().from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
             cache_dir=self.cache_dir,
         )
-        self.tokenizer = AutoTokenizer.from_pretrained(
+        self.tokenizer = _auto_tokenizer().from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
@@ -222,7 +261,7 @@ class ModelPartitioner:
         if quant_config is not None:
             model_kwargs["quantization_config"] = quant_config
 
-        self.full_model = AutoModelForCausalLM.from_pretrained(
+        self.full_model = _auto_model().from_pretrained(
             self.model_name,
             revision=self.model_revision,
             cache_dir=self.cache_dir,
@@ -286,15 +325,16 @@ class ModelPartitioner:
         Tries selective safetensors loading first (download only needed shard
         files), falling back to full-model load + extract for legacy models.
         """
+        torch, _ = _get_torch()
         logger.info(f"Loading layers {start_layer}-{end_layer} of {total_layers} for {self.model_name}")
         trust = _should_trust_remote_code(self.model_name, self.trust_remote_code)
-        self.config = AutoConfig.from_pretrained(
+        self.config = _auto_config().from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
             cache_dir=self.cache_dir,
         )
-        self.tokenizer = AutoTokenizer.from_pretrained(
+        self.tokenizer = _auto_tokenizer().from_pretrained(
             self.model_name,
             trust_remote_code=trust,
             revision=self.model_revision,
@@ -313,7 +353,6 @@ class ModelPartitioner:
         logger.warning("Falling back to full-model load for layer extraction")
         quant_config = build_quantization_config(self.quantization_config) if self.quantization_config else None
 
-        d = torch.device(device)
         model_kwargs = {
             "config": self.config,
             "torch_dtype": torch_dtype,
@@ -323,7 +362,7 @@ class ModelPartitioner:
         if quant_config is not None:
             model_kwargs["quantization_config"] = quant_config
 
-        model = AutoModelForCausalLM.from_pretrained(
+        model = _auto_model().from_pretrained(
             self.model_name,
             revision=self.model_revision,
             cache_dir=self.cache_dir,
@@ -351,6 +390,7 @@ class ModelPartitioner:
         Returns:
             ``True`` on success, ``False`` to trigger the full-model fallback.
         """
+        torch, _ = _get_torch()
         try:
             from accelerate import init_empty_weights
             from safetensors import safe_open
@@ -417,7 +457,9 @@ class ModelPartitioner:
             state_dict: dict[str, torch.Tensor] = {}
             for shard, path in shard_paths.items():
                 with safe_open(path, framework="pt", device="cpu") as f:
-                    for key in f.keys():
+                    # safe_open is not iterable; its keys() returns a plain list.
+                    tensor_keys = f.keys()
+                    for key in tensor_keys:
                         if key in needed_keys:
                             state_dict[key] = f.get_tensor(key)
 
@@ -442,19 +484,6 @@ class ModelPartitioner:
         except Exception as e:
             logger.warning(f"Selective safetensors loading failed: {e}")
             return False
-
-    def _is_layer_in_range(self, param_key: str, start_layer: int, end_layer: int) -> bool:
-        """Check if a parameter key belongs to one of the target layers.
-
-        Matches keys like ``model.layers.5.self_attn.q_proj.weight``
-        and includes embedding/LM-head keys for first/last node.
-        """
-        import re
-        match = re.search(r'(?:\.layers|\.block|\.h)\.(\d+)\.', param_key)
-        if match:
-            layer_num = int(match.group(1))
-            return start_layer <= layer_num <= end_layer
-        return True  # Non-layer params (embeddings, norm, lm_head) always included
 
     def _try_load_single_safetensors(
         self, partial_model: Any, needed_keys: set[str] | None, device: str, target_device: torch.device, torch_dtype: torch.dtype,
@@ -490,7 +519,9 @@ class ModelPartitioner:
             # Load only the needed tensors
             state_dict = {}
             with safe_open(safetensors_path, framework="pt", device="cpu") as f:
-                for key in f.keys():
+                # safe_open is not iterable; its keys() returns a plain list.
+                tensor_keys = f.keys()
+                for key in tensor_keys:
                     if key in load_keys:
                         state_dict[key] = f.get_tensor(key)
 
@@ -510,6 +541,7 @@ class ModelPartitioner:
         - Decoder-only (GPT, Llama, Mistral)
         - Encoder-decoder (T5, BART, vision-language models)
         """
+        _, nn = _get_torch()
         self._is_encoder_decoder = False
 
         # Detect encoder-decoder architecture
@@ -632,6 +664,7 @@ class ModelPartitioner:
             min_param_size: Minimum number of elements to shard (smaller
                 parameters are replicated on every rank).
         """
+        _, nn = _get_torch()
         # Collect all components into a single module for FSDP sharding.
         # We build a temporary wrapper so FSDPShard can traverse parameters.
         wrapper = nn.ModuleDict()
@@ -675,6 +708,7 @@ class ModelPartitioner:
         gathers full weights before the layer loop and frees non-local
         shards after.
         """
+        torch, _ = _get_torch()
         new_past_key_values = []
         # ``hidden_states`` arrives from the wire on CPU (protobuf decode) while
         # the layer weights live on the model device. Move it (and any matching
@@ -712,8 +746,6 @@ class ModelPartitioner:
                 hidden_states.shape[0], hidden_states.shape[1],
                 device=hidden_states.device, dtype=torch.long
             )
-
-        batch_size = hidden_states.shape[0]
 
         past_len = 0
         if past_key_values and len(past_key_values) > 0:
@@ -807,6 +839,7 @@ class ModelPartitioner:
 
     def embed_input(self, input_ids: torch.Tensor, position_offset: int = 0) -> torch.Tensor:
         """Convert token IDs to embeddings with positional encoding (first node only)."""
+        torch, _ = _get_torch()
         if self.embed_tokens is None:
             raise RuntimeError("No embedding layer on this node")
 
@@ -860,7 +893,7 @@ class ModelPartitioner:
         """Get model configuration parameters."""
         if self.config is None:
             trust = _should_trust_remote_code(self.model_name, self.trust_remote_code)
-            self.config = AutoConfig.from_pretrained(
+            self.config = _auto_config().from_pretrained(
                 self.model_name,
                 trust_remote_code=trust,
                 revision=self.model_revision,

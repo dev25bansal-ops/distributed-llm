@@ -2,10 +2,9 @@
 
 HuggingFace `Text Generation Inference` (TGI) exposes an HTTP API for
 token generation. This adapter talks to a running TGI server over
-``httpx``. It is *registered* unconditionally but reports
-``is_available() == False`` unless the optional ``text_generation``
-client library is installed, so registration never crashes when the
-dependency is absent.
+``httpx``. It is *registered* unconditionally and reports
+``is_available() == True`` whenever its HTTP client stack (``httpx``) is
+installed; server reachability is ``load_model()``'s job.
 """
 from __future__ import annotations
 
@@ -14,9 +13,10 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+from distllm.backends.protocol import BackendState, GenerateOnly
 
-from distllm.backends.protocol import GenerateOnly
+# httpx is imported lazily inside the methods that make HTTP calls so that
+# ``import distllm.backends`` does not touch it.
 
 
 @dataclass
@@ -53,18 +53,20 @@ class TGIBackendAdapter(GenerateOnly):
 
     @classmethod
     def is_available(cls) -> bool:
-        """True only if the optional ``text_generation`` client is present.
+        """True when the adapter's HTTP client stack (``httpx``) is importable.
 
-        The adapter uses ``httpx`` directly for its HTTP calls, but it is
-        considered "available" only when the official TGI client library is
-        installed, so it does not advertise itself as ready when the runtime
-        dependency is missing. Import failures are caught so that merely
-        importing / registering this backend can never crash.
+        The adapter talks to TGI over ``httpx`` directly (imported lazily
+        inside the HTTP methods) — it never imports the optional
+        ``text_generation`` client, so that package must not gate
+        availability.  Mirrors the Ollama adapter convention: availability
+        means "client stack installed"; server reachability is
+        ``load_model()``/``health_check()``'s job.  Import failures are
+        caught so merely importing/registering this backend never crashes.
         """
         try:
             import importlib.util as _util
 
-            return _util.find_spec("text_generation") is not None
+            return _util.find_spec("httpx") is not None
         except Exception:
             # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
             return False
@@ -83,17 +85,33 @@ class TGIBackendAdapter(GenerateOnly):
 
     # ── Required instance methods ────────────────────────────────────
 
-    def load_model(self, model_name: str) -> bool:
+    def load_model(self, model_name: str | None = None) -> bool:
+        """Probe the TGI server's ``/info`` endpoint.
+
+        ``model_name`` is accepted for API compatibility but unused (the TGI
+        server serves its configured model); it defaults to None so the call
+        matches the protocol's zero-arg ``load_model()`` signature.
+        """
+        self.state = BackendState.LOADING
         try:
+            import httpx
+
             resp = httpx.get(f"{self.config.base_url}/info", timeout=5.0)
-            return resp.status_code == 200
         except Exception:
             # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
+            self.state = BackendState.ERROR
             return False
+        if resp.status_code == 200:
+            self.state = BackendState.READY
+            return True
+        self.state = BackendState.ERROR
+        return False
 
     def shutdown(self) -> None:
         """Nothing to release for a remote HTTP client."""
         self._headers = {}
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     # ``forward()`` is inherited from GenerateOnly: it raises
     # NotImplementedError and supports_forward() returns False.
@@ -102,7 +120,17 @@ class TGIBackendAdapter(GenerateOnly):
 
     # ── Generation ───────────────────────────────────────────────────
 
-    async def generate(self, prompt: str, max_new_tokens: int = 256, temperature: float = 0.7, top_p: float = 0.9, top_k: int = 40, repetition_penalty: float = 1.0, stop_sequences: list[str] | None = None, **kwargs: Any) -> dict[str, Any]:
+    async def generate(self, prompt: str, max_new_tokens: int = 256, temperature: float = 0.7, top_p: float = 0.9, top_k: int = 40, repetition_penalty: float = 1.0, stop_sequences: list[str] | None = None, max_tokens: int | None = None, **kwargs: Any) -> dict[str, Any]:
+        """Single-shot generation.
+
+        ``max_tokens`` is the protocol parameter name (protocol.py:144-157)
+        and aliases ``max_new_tokens``; when given it overrides it.  Appended
+        after the existing parameters so positional callers are unaffected.
+        """
+        import httpx
+
+        if max_tokens is not None:
+            max_new_tokens = max_tokens
         payload = {"inputs": prompt, "parameters": {"max_new_tokens": max_new_tokens, "temperature": temperature, "top_p": top_p, "top_k": top_k, "repetition_penalty": repetition_penalty}}
         if stop_sequences:
             payload["parameters"]["stop"] = stop_sequences
@@ -114,7 +142,12 @@ class TGIBackendAdapter(GenerateOnly):
             data = resp.json()
             return {"text": data.get("generated_text", ""), "tokens": data.get("details", {}).get("generated_tokens", 0)}
 
-    async def generate_stream(self, prompt: str, max_new_tokens: int = 256, temperature: float = 0.7, **kwargs: Any) -> AsyncIterator[str]:
+    async def generate_stream(self, prompt: str, max_new_tokens: int = 256, temperature: float = 0.7, max_tokens: int | None = None, **kwargs: Any) -> AsyncIterator[str]:
+        """Streaming generation; ``max_tokens`` aliases ``max_new_tokens``."""
+        import httpx
+
+        if max_tokens is not None:
+            max_new_tokens = max_tokens
         payload = {"inputs": prompt, "parameters": {"max_new_tokens": max_new_tokens, "temperature": temperature}}
         if kwargs:
             payload["parameters"].update(kwargs)

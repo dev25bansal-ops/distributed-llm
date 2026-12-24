@@ -24,8 +24,8 @@ import builtins
 import dataclasses
 import threading
 import time
-from datetime import datetime, timedelta, timezone
-from enum import Enum
+from datetime import UTC, datetime, timedelta, timezone
+from enum import StrEnum
 from typing import Any, Dict, List, Optional
 
 # ---------------------------------------------------------------------------
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional
 # ---------------------------------------------------------------------------
 
 
-class IncidentSeverity(str, Enum):
+class IncidentSeverity(StrEnum):
     """Severity levels for incidents."""
     CRITICAL = "critical"
     HIGH = "high"
@@ -41,7 +41,7 @@ class IncidentSeverity(str, Enum):
     LOW = "low"
 
 
-class IncidentStatus(str, Enum):
+class IncidentStatus(StrEnum):
     """Lifecycle status for an incident."""
     FIRING = "firing"
     ACKNOWLEDGED = "acknowledged"
@@ -49,7 +49,7 @@ class IncidentStatus(str, Enum):
     RESOLVED = "resolved"
 
 
-class RunbookScenario(str, Enum):
+class RunbookScenario(StrEnum):
     """Predefined runbook scenarios."""
     NODE_FAILURE = "node_failure"
     COORDINATOR_FAILURE = "coordinator_failure"
@@ -58,7 +58,7 @@ class RunbookScenario(str, Enum):
     CERTIFICATE_EXPIRY = "certificate_expiry"
 
 
-class NotificationChannel(str, Enum):
+class NotificationChannel(StrEnum):
     """Supported notification channels for on-call paging."""
     PAGERDUTY = "pagerduty"
     SLACK = "slack"
@@ -266,7 +266,7 @@ class OnCallSchedule:
 
     def get_current_oncall(self, at: datetime | None = None) -> str | None:
         """Return the name of the currently on-call engineer, or ``None``."""
-        now = _ensure_tz(at) if at is not None else datetime.now(timezone.utc)
+        now = _ensure_tz(at) if at is not None else datetime.now(UTC)
         with self._lock:
             for entry in self._entries:
                 if entry.start <= now <= entry.end:
@@ -289,7 +289,7 @@ class OnCallSchedule:
 
         Returns ``True`` if escalation was triggered.
         """
-        now = _ensure_tz(at) if at is not None else datetime.now(timezone.utc)
+        now = _ensure_tz(at) if at is not None else datetime.now(UTC)
         created = _ensure_tz(incident.created_at)
         if incident.status != IncidentStatus.FIRING:
             return False
@@ -338,7 +338,7 @@ class Incident:
     title: str
     severity: IncidentSeverity
     status: IncidentStatus = IncidentStatus.FIRING
-    created_at: datetime = dataclasses.field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = dataclasses.field(default_factory=lambda: datetime.now(UTC))
     acknowledged_at: datetime | None = None
     mitigated_at: datetime | None = None
     resolved_at: datetime | None = None
@@ -358,7 +358,7 @@ class Incident:
         if self.status != IncidentStatus.FIRING:
             raise ValueError(f"Cannot acknowledge incident in status {self.status.value!r}")
         self.status = IncidentStatus.ACKNOWLEDGED
-        self.acknowledged_at = _ensure_tz(at) if at is not None else datetime.now(timezone.utc)
+        self.acknowledged_at = _ensure_tz(at) if at is not None else datetime.now(UTC)
 
     def mitigate(self, at: datetime | None = None) -> None:
         """Mark as mitigated (auto-acknowledges if still firing).
@@ -369,10 +369,10 @@ class Incident:
         if self.status in (IncidentStatus.MITIGATED, IncidentStatus.RESOLVED):
             raise ValueError(f"Cannot mitigate incident in status {self.status.value!r}")
         if self.status == IncidentStatus.FIRING:
-            self.acknowledged_at = self.acknowledged_at or (datetime.now(timezone.utc) if at is None else _ensure_tz(at))
+            self.acknowledged_at = self.acknowledged_at or (datetime.now(UTC) if at is None else _ensure_tz(at))
             self.status = IncidentStatus.ACKNOWLEDGED
         self.status = IncidentStatus.MITIGATED
-        self.mitigated_at = _ensure_tz(at) if at is not None else datetime.now(timezone.utc)
+        self.mitigated_at = _ensure_tz(at) if at is not None else datetime.now(UTC)
 
     def resolve(self, at: datetime | None = None) -> None:
         """Mark as resolved (auto-acknowledges and auto-mitigates if earlier steps skipped).
@@ -383,15 +383,15 @@ class Incident:
         if self.status == IncidentStatus.RESOLVED:
             raise ValueError(f"Cannot resolve incident in status {self.status.value!r}")
         if self.status == IncidentStatus.FIRING:
-            now = datetime.now(timezone.utc) if at is None else _ensure_tz(at)
+            now = datetime.now(UTC) if at is None else _ensure_tz(at)
             self.acknowledged_at = self.acknowledged_at or now
             self.status = IncidentStatus.ACKNOWLEDGED
             self.mitigated_at = self.mitigated_at or self.acknowledged_at
         if self.status == IncidentStatus.ACKNOWLEDGED:
-            self.mitigated_at = self.mitigated_at or (datetime.now(timezone.utc) if at is None else _ensure_tz(at))
+            self.mitigated_at = self.mitigated_at or (datetime.now(UTC) if at is None else _ensure_tz(at))
             self.status = IncidentStatus.MITIGATED
         self.status = IncidentStatus.RESOLVED
-        self.resolved_at = _ensure_tz(at) if at is not None else datetime.now(timezone.utc)
+        self.resolved_at = _ensure_tz(at) if at is not None else datetime.now(UTC)
 
     # ------------------------------------------------------------------
     # Computed properties
@@ -421,7 +421,7 @@ class Incident:
     @property
     def duration(self) -> timedelta:
         """Total duration so far (creation to now or resolution)."""
-        end = _ensure_tz(self.resolved_at) if self.resolved_at is not None else datetime.now(timezone.utc)
+        end = _ensure_tz(self.resolved_at) if self.resolved_at is not None else datetime.now(UTC)
         return end - _ensure_tz(self.created_at)
 
 
@@ -641,7 +641,7 @@ class Postmortem:
         lines: list[str] = [
             f"# {self.title}", "",
             f"**Incident ID:** {self.incident_id}",
-            f"**Date:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}", "",
+            f"**Date:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}", "",
             "## Summary", "",
             self.summary or "*No summary provided.*", "",
             "## Timeline", "",
@@ -758,7 +758,7 @@ class IncidentResponseConfigurator:
 
 def _ensure_tz(dt: datetime) -> datetime:
     """Ensure a datetime is timezone-aware, assuming UTC if naive."""
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
 
 
 __all__ = [

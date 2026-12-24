@@ -18,25 +18,49 @@ from distllm.core.kv_cache import PagedKVCacheBackend
 
 
 def _load_dist_pam():
-    """Load dist/attention.py PagedAttentionManager directly."""
+    """Load dist/attention.py PagedAttentionManager directly.
+
+    Both the merkle and attention modules are registered under their
+    canonical names only for the duration of exec_module() (Python 3.14's
+    dataclass string-annotation probe looks the module up in sys.modules by
+    ``cls.__module__`` -- without the attention entry the class body raises
+    AttributeError on the None entry), then the previous entries are
+    restored so these direct-file copies never shadow the canonical modules
+    for later tests in the same pytest session.
+    """
     # Load merkle first so the import in attention.py works
     merkle_spec = importlib.util.spec_from_file_location(
         "distllm.dist.merkle",
         os.path.join(os.path.dirname(__file__), "..", "..", "src", "distllm", "dist", "merkle.py"),
     )
     merkle_mod = importlib.util.module_from_spec(merkle_spec)
+    _prev_merkle = sys.modules.get("distllm.dist.merkle")
     sys.modules["distllm.dist.merkle"] = merkle_mod
-    merkle_spec.loader.exec_module(merkle_mod)
+    try:
+        merkle_spec.loader.exec_module(merkle_mod)
+    finally:
+        if _prev_merkle is None:
+            sys.modules.pop("distllm.dist.merkle", None)
+        else:
+            sys.modules["distllm.dist.merkle"] = _prev_merkle
 
     spec = importlib.util.spec_from_file_location(
         "distllm.dist.attention",
         os.path.join(os.path.dirname(__file__), "..", "..", "src", "distllm", "dist", "attention.py"),
     )
     mod = importlib.util.module_from_spec(spec)
+    _prev_attn = sys.modules.get("distllm.dist.attention")
+    sys.modules["distllm.dist.attention"] = mod
     try:
-        spec.loader.exec_module(mod)
-    except ImportError as e:
-        pytest.skip(f"Cannot load dist/attention.py: {e}")
+        try:
+            spec.loader.exec_module(mod)
+        except ImportError as e:
+            pytest.skip(f"Cannot load dist/attention.py: {e}")
+    finally:
+        if _prev_attn is None:
+            sys.modules.pop("distllm.dist.attention", None)
+        else:
+            sys.modules["distllm.dist.attention"] = _prev_attn
     return mod.PagedAttentionManager
 
 

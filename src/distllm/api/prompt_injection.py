@@ -19,7 +19,7 @@ import json
 import os
 import threading
 import time
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
@@ -28,7 +28,7 @@ from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
-class InjectionAction(str, Enum):
+class InjectionAction(StrEnum):
     """Response action for detected injection."""
     BLOCK = "block"        # Return 403
     SANITIZE = "sanitize"  # Strip/paraphrase malicious content
@@ -323,9 +323,14 @@ class PromptInjectionMiddleware(BaseHTTPMiddleware):
     2. Optional LLM-as-judge — triggered by configurable threshold
 
     Three response modes per severity:
-    - score >= 0.9: BLOCK (403)
+    - score >= 0.9: BLOCK (403, error ``prompt_injection_detected``)
     - score >= 0.7: SANITIZE (strip malicious content, continue)
     - score >= 0.4: FLAG (allow, log with alert)
+
+    Placement: mounted from ``MIDDLEWARE_ORDER`` INSIDE ``AuthMiddleware``
+    (and inside ``RequestRateLimitMiddleware``), so an unauthenticated request
+    is rejected by Auth with 401 before the classifier runs — the 403 above is
+    only reachable by an authenticated caller.
 
     Configuration via environment variables:
         DISTLLM_INJECTION_ENABLED=1 (default)

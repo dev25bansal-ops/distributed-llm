@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -501,7 +501,7 @@ def build_evidence_pack(
     If ``report`` is None, N4's ``collect_all`` is invoked with ``now``.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     generated_at = now.isoformat() if isinstance(now, datetime) else str(now)
 
     # 1) N4 SOC2 / ISO27001 (never modify core/compliance_evidence.py)

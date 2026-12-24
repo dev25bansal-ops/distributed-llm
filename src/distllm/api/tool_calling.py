@@ -82,36 +82,70 @@ class ToolCallingEngine:
             return True
         return False
 
+    @staticmethod
+    def _iter_json_objects(text: str):
+        """Yield every top-level ``{...}`` block, handling arbitrary nesting.
+
+        The previous single-regex scan only matched up to two levels of braces,
+        so the documented JSON form (``{"tool_calls": [{"function": {...}}]}``
+        — three levels) never parsed while ``has_tool_calls`` still said it had.
+        """
+        depth = 0
+        start = -1
+        in_string = False
+        escaped = False
+        for i, ch in enumerate(text):
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif ch == "}" and depth > 0:
+                depth -= 1
+                if depth == 0 and start >= 0:
+                    yield text[start : i + 1]
+                    start = -1
+
     def extract_tool_calls(self, text: str) -> list[dict]:
         """Extract tool calls from assistant response text."""
         if not text:
             return []
         calls: list[dict] = []
         try:
-
-            json_pattern = r'\{(?:[^{}]|(?:\{[^{}]*\}))*\}'
-            for match in re.finditer(json_pattern, text):
+            for block in self._iter_json_objects(text):
                 try:
-                    obj = json.loads(match.group())
-                    raw_calls = obj.get("tool_calls", [])
-                    if not raw_calls:
-                        continue
-                    for tc in raw_calls:
-                        func = tc.get("function", {})
-                        name = func.get("name", "")
-                        args_str = func.get("arguments", "{}")
-                        try:
-                            args = json.loads(args_str) if isinstance(args_str, str) else args_str
-                        except json.JSONDecodeError:
-                            args = {"raw": args_str}
-                        calls.append({
-                            "id": tc.get("id", f"call_{uuid.uuid4().hex[:24]}"),
-                            "type": "function",
-                            "function": {"name": name, "arguments": args},
-                        })
-                    break
+                    obj = json.loads(block)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(obj, dict):
+                    continue
+                raw_calls = obj.get("tool_calls", [])
+                if not raw_calls:
+                    continue
+                for tc in raw_calls:
+                    func = tc.get("function", {})
+                    name = func.get("name", "")
+                    args_str = func.get("arguments", "{}")
+                    try:
+                        args = json.loads(args_str) if isinstance(args_str, str) else args_str
+                    except json.JSONDecodeError:
+                        args = {"raw": args_str}
+                    calls.append({
+                        "id": tc.get("id", f"call_{uuid.uuid4().hex[:24]}"),
+                        "type": "function",
+                        "function": {"name": name, "arguments": args},
+                    })
+                if calls:
+                    break
         except (json.JSONDecodeError, ValueError, AttributeError):
             pass
 

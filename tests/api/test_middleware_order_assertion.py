@@ -1,14 +1,21 @@
-"""Enhancement #4: middleware order startup assertion.
+"""Enhancement #4: middleware order startup assertion (ARCH-1 updated).
 
 Starlette's ``add_middleware`` PREPENDS — the LAST registered middleware
-is the OUTERMOST (runs first on request). The security posture depends on
-this exact order:
+is the OUTERMOST (runs first on request).  ``distllm.api.server`` now mounts
+everything from one ordered ``MIDDLEWARE_ORDER`` table (applied in reverse);
+these tests assert the built stack matches the secure order:
 
-- RateLimit outside Auth  (limit applies to rejected-auth requests too)
 - Auth outside Quota      (quota keyed on authenticated tenant identity)
+- Auth outside Dedup      (dedup fingerprints are tenant-scoped by
+  request.state.api_key_id; inversion re-opens the cross-tenant cache leak)
 - Quota outside PluginHook (quota enforced before plugin code runs)
 - DocsAuth inside Auth     (docs auth consults the api_key_role Auth set)
-- SecurityHeaders outermost-ish (headers on every response incl. errors)
+- RateLimit INSIDE Auth/RequestID (ARCH-1 FINDING-1: limiter key is
+  ip|api_key_id and the 429 body carries request.state.request_id)
+- SecurityHeaders/CORS OUTSIDE Auth and the other rejecters (ARCH-1
+  FINDING-2: 401/403/413/429/503 must carry security + CORS headers;
+  CORS must stay outside Auth so OPTIONS preflight works)
+- PromptInjection INSIDE Auth (ARCH-1 FINDING-4)
 
 This test imports the real app and asserts the built middleware stack
 matches the documented order, failing the build on any reordering.
@@ -40,7 +47,12 @@ def _built_stack(app) -> list[str]:
         if inner is None:
             break
         obj = inner
-    skip = {"ServerErrorMiddleware", "ExceptionMiddleware", "AsyncExitStackMiddleware"}
+    skip = {
+        "ServerErrorMiddleware",
+        "ExceptionMiddleware",
+        "AsyncExitStackMiddleware",
+        "AppBodyLimitMiddleware",  # FastAPI >= 0.168 auto-added layer
+    }
     return [n for n in names if n not in skip]
 
 
@@ -61,14 +73,37 @@ def test_middleware_stack_built(app):
     assert names, "middleware stack is empty — add_middleware was never called"
 
 
-def test_auth_runs_inside_ratelimit(app):
-    """RateLimit must be OUTSIDE Auth (limits unauthenticated traffic)."""
+def test_ratelimit_runs_inside_auth_after_request_id(app):
+    """ARCH-1 FINDING-1 (fixed): RateLimit must run AFTER RequestID and Auth.
+
+    Its limiter key is ``<client_ip>|<api_key_id>`` when authenticated
+    (middleware.py:_limit_key) and its 429 error embeds
+    ``request.state.request_id`` — both require Auth/RequestID to run first.
+    Pre-refactor this test asserted the opposite (RateLimit outside Auth);
+    that ordering was the defect."""
     names = _built_stack(app)
     rl = next(i for i, n in enumerate(names) if "RateLimit" in n)
     auth = next(i for i, n in enumerate(names) if n == "AuthMiddleware")
-    assert rl < auth, (
-        f"RateLimitMiddleware (idx {rl}) must execute BEFORE AuthMiddleware "
-        f"(idx {auth}). Current order: {names}"
+    rid = next(i for i, n in enumerate(names) if n == "RequestIDMiddleware")
+    assert auth < rl, (
+        f"AuthMiddleware (idx {auth}) must execute BEFORE RateLimit (idx {rl}) "
+        f"so the limiter key includes api_key_id. Current order: {names}"
+    )
+    assert rid < rl, (
+        f"RequestIDMiddleware (idx {rid}) must execute BEFORE RateLimit "
+        f"(idx {rl}) so the 429 body carries request_id. Current order: {names}"
+    )
+
+
+def test_prompt_injection_runs_inside_auth(app):
+    """ARCH-1 FINDING-4 (fixed): PromptInjection must not run for
+    unauthenticated callers (401 from Auth first)."""
+    names = _built_stack(app)
+    auth = next(i for i, n in enumerate(names) if n == "AuthMiddleware")
+    pi = next(i for i, n in enumerate(names) if "PromptInjection" in n)
+    assert auth < pi, (
+        f"AuthMiddleware (idx {auth}) must execute BEFORE PromptInjection "
+        f"(idx {pi}). Current order: {names}"
     )
 
 
@@ -94,6 +129,32 @@ def test_plugin_hook_inside_quota(app):
     )
 
 
+def test_dedup_runs_inside_auth(app):
+    """Dedup must run INSIDE Auth.
+
+    DedupMiddleware fingerprints requests with
+    ``tenant_id = request.state.api_key_id`` (dedup.py:36-45,
+    DedupMiddleware._fingerprint call site), which AuthMiddleware sets.
+    If Dedup is ever moved outside Auth, the key is unset for every caller:
+    identical bodies from different tenants collapse into the same
+    fingerprint and can be served each other's cached responses — the
+    original cross-tenant cache-leak defect.
+
+    The assertion walks the composed ``app.build_middleware_stack()`` chain
+    (ground truth), not just the MIDDLEWARE_ORDER table, so it fails on any
+    reordering regardless of how it was introduced.
+    """
+    names = _built_stack(app)
+    auth = next(i for i, n in enumerate(names) if n == "AuthMiddleware")
+    dedup = next(i for i, n in enumerate(names) if "DedupMiddleware" in n)
+    assert auth < dedup, (
+        f"AuthMiddleware (idx {auth}) must execute BEFORE DedupMiddleware "
+        f"(idx {dedup}) so the dedup fingerprint is namespaced by the "
+        f"authenticated api_key_id (cross-tenant cache leak if inverted). "
+        f"Current order: {names}"
+    )
+
+
 def test_docs_auth_inside_auth(app):
     """DocsAuth must be INSIDE Auth (reads api_key_role set by Auth)."""
     names = _built_stack(app)
@@ -105,17 +166,29 @@ def test_docs_auth_inside_auth(app):
     )
 
 
-def test_security_headers_wraps_routes(app):
-    """SecurityHeaders must sit INSIDE the error middlewares but OUTSIDE the
-    router — headers attach to the final response after route handlers run,
-    before CORS wraps it. Its actual position (near the router, inner side)
-    is correct; assert it executes AFTER CSRF and BEFORE the router."""
+def test_security_headers_wraps_rejections_and_cors(app):
+    """ARCH-1 FINDING-2 (fixed): SecurityHeaders + CORS must sit OUTSIDE the
+    rejecting middlewares (Auth/CSRF/RateLimit/PromptInjection/...) so their
+    401/403/413/429/503 responses carry the security + CORS headers.
+    Pre-refactor this test asserted headers AFTER CSRF (innermost); that
+    ordering was the defect (rejected requests carried no CSP/XFO)."""
     names = _built_stack(app)
     sh = next(i for i, n in enumerate(names) if "SecurityHeadersMiddleware" in n)
+    cors = next(i for i, n in enumerate(names) if "CORSMiddleware" in n)
+    auth = next(i for i, n in enumerate(names) if n == "AuthMiddleware")
     csrf = next(i for i, n in enumerate(names) if "CSRF" in n)
-    assert csrf < sh, (
-        f"CSRFSameOriginMiddleware (idx {csrf}) must execute before "
-        f"SecurityHeadersMiddleware (idx {sh}). Order: {names}"
+    assert sh < auth and cors < auth, (
+        f"SecurityHeaders (idx {sh}) and CORS (idx {cors}) must be OUTSIDE "
+        f"Auth (idx {auth}) so 401s carry their headers. Order: {names}"
+    )
+    assert sh < csrf and cors < csrf, (
+        f"SecurityHeaders (idx {sh}) and CORS (idx {cors}) must be OUTSIDE "
+        f"CSRF (idx {csrf}) so forged-origin 403s carry their headers. "
+        f"Order: {names}"
+    )
+    assert cors < auth, (
+        f"CORSMiddleware (idx {cors}) must stay outside Auth so OPTIONS "
+        f"preflight is answered without credentials. Order: {names}"
     )
 
 

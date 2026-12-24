@@ -1,7 +1,7 @@
-# CLAUDE.md — Frontends (Tauri, Website, Dashboard, UI, Extensions)
+# CLAUDE.md — Frontends (Tauri, Website, Dashboard, Extensions)
 
 ## Your Scope
-You have ownership of `tauri/`, `website/`, `extensions/vscode/`, and `src/distllm/dashboard/` + `src/distllm/ui/` — all user-facing frontend code.
+You have ownership of `tauri/`, `website/`, `extensions/vscode/`, and `src/distllm/dashboard/` — all user-facing frontend code. (The standalone Jinja web UI was removed in 2026-11-08; the dashboard is embedded in the API server at `/dashboard`.)
 
 ## Do NOT Touch
 - `src/distllm/core/` — core engine
@@ -17,7 +17,6 @@ You have ownership of `tauri/`, `website/`, `extensions/vscode/`, and `src/distl
 | `website/` | HTML/CSS/JS | Marketing site with 4 locales (EN, JA, KO, ZH) |
 | `extensions/vscode/` | TypeScript | VS Code extension — cluster health, selection inference |
 | `src/distllm/dashboard/` | HTML/CSS/JS | API dashboard static files |
-| `src/distllm/ui/` | Jinja2 + Python | Web UI templates |
 
 ## Setup Guides
 

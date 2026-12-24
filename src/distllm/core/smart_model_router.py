@@ -27,13 +27,13 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
 
 
-class TaskComplexity(str, Enum):
+class TaskComplexity(StrEnum):
     """Estimated task complexity levels."""
     TRIVIAL = "trivial"    # Greetings, yes/no, simple facts
     SIMPLE = "simple"      # Short explanations, translations

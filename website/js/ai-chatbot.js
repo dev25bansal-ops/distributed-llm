@@ -25,14 +25,14 @@ const REQUEST_TIMEOUT_MS = 15000;
 // ── Knowledge Base (fallback when DistLLM unavailable) ──────────────────
 
 const KNOWLEDGE_BASE = {
-    'install': { answer: 'Install DistLLM with `pip install distributed-llm`. Requires Python 3.10+ and PyTorch.', synonyms: ['setup', 'get started', 'begin'] },
-    'start': { answer: 'Run `distllm system api --model Qwen/Qwen2.5-3B --local --no-auth` to start the coordinator.', synonyms: ['launch', 'begin', 'init', 'run'] },
+    'install': { answer: 'Install DistLLM with `pip install "distributed-llm[cli,self-hosted]"`. Requires Python 3.10+ and PyTorch.', synonyms: ['setup', 'get started', 'begin'] },
+    'start': { answer: 'Set `export API_KEY="choose-a-secret-value"`, then run `distllm system api --model Qwen/Qwen2.5-3B --local` to start the API server.', synonyms: ['launch', 'begin', 'init', 'run'] },
     'connect': { answer: 'On another machine, run `distllm cluster join --coordinator <IP>:50050` to connect a worker.', synonyms: ['join', 'link', 'add node', 'worker'] },
-    'models': { answer: 'Any HuggingFace model: Llama, Qwen, Mistral, Mixtral, Falcon, Phi, DeepSeek, CodeLlama.', synonyms: ['which', 'support', 'compatible'] },
-    'cheaper': { answer: 'DistLLM is ~10x cheaper than cloud APIs. A 70B model costs ~$0.01/1K tokens vs $0.015 on OpenAI.', synonyms: ['cost', 'price', 'save', 'savings', 'expensive'] },
+    'models': { answer: 'HuggingFace transformers models: Llama, Qwen, Mistral, Mixtral, Falcon, Phi, DeepSeek, CodeLlama.', synonyms: ['which', 'support', 'compatible'] },
+    'cheaper': { answer: 'Self-hosted DistLLM costs electricity only (hardware excluded). We do not publish a per-token price comparison.', synonyms: ['cost', 'price', 'save', 'savings', 'expensive'] },
     'langchain': { answer: 'Use `ChatOpenAI(base_url="<your-coordinator>:8000/v1", api_key="your-key")` with any LangChain app.', synonyms: ['langchain', 'llamaindex', 'crewai', 'haystack'] },
-    'unauthorized': { answer: 'Set the API key: `export API_KEY=dev` then restart, or use `--no-auth` for development.', synonyms: ['auth', 'authentication', 'api key', '401', 'forbidden'] },
-    'cuda out of memory': { answer: 'Use a smaller model, enable quantization (`--quantization bitsandbytes_4bit`), or add more GPUs.', synonyms: ['oom', 'memory', 'gpu memory', 'vram'] },
+    'unauthorized': { answer: 'Set the API key: `export API_KEY=<your-key>` then restart. There is no `--no-auth` bypass.', synonyms: ['auth', 'authentication', 'api key', '401', 'forbidden'] },
+    'cuda out of memory': { answer: 'Use a smaller model, enable quantization (`distllm cluster deploy <model> --quantization bitsandbytes_4bit`), or add more GPUs.', synonyms: ['oom', 'memory', 'gpu memory', 'vram'] },
     'connection refused': { answer: 'Check firewall (ports 8000, 50050), ensure coordinator is running, verify both machines are on same network.', synonyms: ['timeout', 'unreachable', 'network'] },
     'macbook': { answer: 'Install Tailscale on both machines, then `distllm cluster join --coordinator <tailscale-ip>:50050`.', synonyms: ['mac', 'apple', 'osx', 'macos'] },
     'phone': { answer: 'Use ngrok: `ngrok http 8000` then open the URL on your phone.', synonyms: ['mobile', 'android', 'ios'] },

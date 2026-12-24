@@ -101,6 +101,7 @@ _dead_code.tsv
 
 # runtime data dir (get_data_dir default: persistent_store.py) — never commit
 .distllm/
+.distllm_baselines/
 .usage.db*
 
 # generated SDK/integration artifacts (rebuild in CI, never commit)

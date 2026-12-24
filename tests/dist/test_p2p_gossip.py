@@ -241,10 +241,25 @@ class TestHMAC:
         assert gp.verify_message(signed) is False
 
     def test_sign_with_body_subkey(self, gp):
-        """When _body subkey is present, only _body is serialized for signing."""
+        """A message carrying a _body subkey signs the WHOLE message.
+
+        Regression for the _body re-wrap spoof: signing only the nested
+        ``_body`` let an attacker re-wrap a captured signed message with
+        arbitrary outer fields and still pass verification.  The signature
+        now covers every field except ``_hmac`` itself, so the nested message
+        verifies and tampering with either outer or nested fields fails.
+        """
         msg = {"_body": {"node_id": "n1", "payload": "secret"}, "extra": "ignored"}
         signed = gp.sign_message(msg)
         assert gp.verify_message(signed) is True
+        # Outer fields are part of the signed scope: tampering MUST fail.
+        tampered_outer = dict(signed)
+        tampered_outer["extra"] = "attacker-chosen"
+        assert gp.verify_message(tampered_outer) is False
+        # Nested fields are part of the signed scope: tampering MUST fail.
+        tampered_inner = dict(signed)
+        tampered_inner["_body"] = {"node_id": "n1", "payload": "evil"}
+        assert gp.verify_message(tampered_inner) is False
 
     def test_different_key_fails_verification(self, gp):
         """Message signed with one key cannot be verified with another."""

@@ -53,7 +53,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
@@ -121,7 +121,7 @@ class BatchResponse(BaseModel):
 
 # ─── New background-batch models ───────────────────────────────────────────
 
-class BatchItemStatus(str, Enum):
+class BatchItemStatus(StrEnum):
     """Status of a single batch item."""
     PENDING = "pending"
     RUNNING = "running"
@@ -131,7 +131,7 @@ class BatchItemStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-class BatchStatus(str, Enum):
+class BatchStatus(StrEnum):
     """Status of an entire batch."""
     PENDING = "pending"
     RUNNING = "running"
@@ -759,7 +759,7 @@ async def _stream_events(
             try:
                 await asyncio.wait_for(state._changed.wait(), timeout=15.0)
                 state._changed.clear()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # Send keepalive to prevent proxy timeouts
                 yield b"event: keepalive\ndata: {}\n\n"
 
@@ -949,7 +949,7 @@ async def _process_single_background_item(
         item_state.status = BatchItemStatus.COMPLETED
         item_state.cost = _estimate_cost(prompt_tokens, completion_tokens)
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(
             f"Batch item {item_state.request_id} timed out "
             f"after {batch_state.item_timeout}s"

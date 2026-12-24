@@ -17,7 +17,16 @@ import pytest
 
 
 def _get_module():
-    """Load the p2p load_balancer module directly from source."""
+    """Load the p2p load_balancer module directly from source.
+
+    ``sys.modules`` gets the module under its canonical name only for the
+    duration of ``exec_module`` (dataclass/string-annotation introspection
+    looks it up there by ``cls.__module__``).  The previous entry is restored
+    afterwards so this direct-file copy never shadows the canonical module
+    for the rest of the pytest session (a leaked entry left
+    ``distllm.dist.p2p.load_balancer`` pointing at a second module object
+    whose classes fail ``isinstance`` against the canonical ones).
+    """
     path = os.path.join("src", "distllm", "dist", "p2p", "load_balancer.py")
     spec = importlib.util.spec_from_file_location(
         "distllm.dist.p2p.load_balancer",
@@ -30,8 +39,16 @@ def _get_module():
     for level in ("debug", "info", "warning", "error", "exception"):
         setattr(mod.logger, level, lambda *a, **kw: None)
 
-    sys.modules["distllm.dist.p2p.load_balancer"] = mod
-    spec.loader.exec_module(mod)
+    _name = "distllm.dist.p2p.load_balancer"
+    _prev = sys.modules.get(_name)
+    sys.modules[_name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        if _prev is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _prev
     return mod
 
 

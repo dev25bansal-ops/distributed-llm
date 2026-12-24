@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
@@ -256,7 +256,7 @@ def schedule_heterogeneous_pipeline(
     return assignments
 
 
-class NodeRole(str, Enum):
+class NodeRole(StrEnum):
     """Node role for prefill-decode disaggregation."""
     AUTO = "auto"
     PREFILL = "prefill"

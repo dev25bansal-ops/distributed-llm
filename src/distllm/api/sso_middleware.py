@@ -37,7 +37,7 @@ import hashlib
 import os
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
@@ -178,7 +178,7 @@ def _create_jwt(
             "Install with: pip install pyjwt"
         )
 
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     jti = secrets.token_hex(16)
     payload: dict[str, Any] = {
         "iss": _get_jwt_issuer(),

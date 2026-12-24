@@ -74,6 +74,10 @@ RUN pip install --no-cache-dir grpcio-tools==1.85.1 \
 RUN pip install --no-cache-dir "transformers>=4.48.0" \
     "safetensors>=0.4.0" "huggingface-hub>=0.20.0" "sentencepiece>=0.1.99" \
     "accelerate>=1.0.0" "nvidia-ml-py>=12.0"
+# Re-pin setuptools AFTER the last pip step that resolves torch's metadata
+# (`setuptools<82`): the torch line and the transformers/accelerate line both
+# downgrade it to 78.x/81.x. See the main Dockerfile for the full note.
+RUN pip install --no-cache-dir --no-deps --upgrade "setuptools>=84.1.0"
 RUN pip install --no-cache-dir . --no-deps
 RUN test -x /install/bin/distllm-api \
     && test -x /install/bin/distllm-coordinator \

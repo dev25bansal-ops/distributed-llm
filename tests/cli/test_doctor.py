@@ -24,7 +24,10 @@ class TestCheckCUDA:
         for r in results:
             assert "check" in r
             assert "status" in r
-            assert r["status"] in ("ok", "warn", "error", "info")
+            # "skip" is emitted for checks that do not apply on this platform
+            # (e.g. nvidia-smi on macOS, GPU benchmark without CUDA) and is a
+            # first-class status in doctor's STATUS_LABELS.
+            assert r["status"] in ("ok", "warn", "error", "info", "skip")
 
 
 class TestCheckPorts:

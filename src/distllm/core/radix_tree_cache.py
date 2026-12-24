@@ -6,9 +6,17 @@ for storing and retrieving KV cache entries by token prefix.
 
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from typing import Any
+
+# Monotonic tiebreaker for LRU ordering. time.time() on Windows CI ticks at
+# ~15.6 ms, so a store() and the next store()/lookup() in the same tick get
+# equal last_access values and the sort picked an arbitrary victim (a freshly
+# stored entry could be evicted immediately). A process-wide sequence counter
+# orders ties exactly while last_access remains the primary key.
+_ACCESS_SEQ = itertools.count(1)
 
 
 class RadixNode:
@@ -31,6 +39,7 @@ class RadixNode:
         self.children: dict[int, RadixNode] = {}
         self.kv_data: Any = None
         self.last_access: float = time.time()
+        self.access_seq: int = 0  # Tiebreaker for equal last_access values
         self.size: int = 0  # Number of descendants-with-data plus self
         self.parent: RadixNode | None = None
 
@@ -47,6 +56,7 @@ class RadixNode:
         was_new = node.kv_data is None
         node.kv_data = kv_data
         node.last_access = time.time()
+        node.access_seq = next(_ACCESS_SEQ)
         if was_new:
             # One more live entry in every node on the path to root.
             n: RadixNode | None = node
@@ -73,6 +83,7 @@ class RadixNode:
             node = child
             if node.kv_data is not None:
                 node.last_access = time.time()
+                node.access_seq = next(_ACCESS_SEQ)
                 best_match = i + 1
                 best_kv = node.kv_data
 
@@ -101,13 +112,15 @@ class RadixNode:
         token chains cannot hit the recursion limit.
         """
         best_time = float("inf")
+        best_seq = float("inf")
         best_node: RadixNode | None = None
         stack: list[RadixNode] = [self]
         while stack:
             node = stack.pop()
             if node.kv_data is not None and not node.children:
-                if node.last_access < best_time:
+                if (node.last_access, node.access_seq) < (best_time, best_seq):
                     best_time = node.last_access
+                    best_seq = node.access_seq
                     best_node = node
             stack.extend(node.children.values())
         return best_time, best_node
@@ -130,7 +143,7 @@ class RadixNode:
                 if not node.children:
                     found.append((node.last_access, node))
             stack.extend(node.children.values())
-        found.sort(key=lambda pair: pair[0])
+        found.sort(key=lambda pair: (pair[0], pair[1].access_seq))
         return found, live
 
     def _collect_leaves(self) -> list[RadixNode]:

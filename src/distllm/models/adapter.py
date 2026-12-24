@@ -18,14 +18,39 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
 from loguru import logger
 
 from distllm.security import hf_revision
+
+if TYPE_CHECKING:
+    import torch
+
+
+# torch is an optional dependency ([self-hosted] extra). Importing this module
+# must not import torch: it sits behind the lazy ``distllm.AdapterManager``
+# facade, and module load previously paid the full ~500 MB torch import cost
+# even when no adapter was ever loaded. All torch uses are inside methods (and
+# ``from __future__ import annotations`` keeps the annotations lazy), so torch
+# is resolved on first use via ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    mod = optional_import("torch")
+    if type(mod).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = mod
+    return mod
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.models.adapter' has no attribute {name!r}")
 
 
 @dataclass
@@ -267,7 +292,7 @@ class AdapterManager:
     ):
         self.base_model = base_model
         self.tokenizer = tokenizer
-        self._device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self._device = device or ("cuda" if _get_torch().cuda.is_available() else "cpu")
         self._quantize_int8 = quantize_int8
         self._pool = AdapterPool(max_vram_bytes=max_vram_bytes)
         self._swapping = SwappingScheduler(self._pool, max_gpu_adapters=4)
@@ -310,6 +335,7 @@ class AdapterManager:
             model = model.cpu()
             import gc
             gc.collect()
+            torch = _get_torch()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             self._offloaded_models[adapter_id] = model
@@ -334,6 +360,7 @@ class AdapterManager:
         model = self._loaded_models[adapter_id]
         quantized_state = {}
         converted = 0
+        torch = _get_torch()
         with torch.no_grad():
             for name, param in model.named_parameters():
                 if not torch.is_floating_point(param.data):
@@ -645,7 +672,7 @@ class AdapterManager:
             )
             os.makedirs(os.path.dirname(path), exist_ok=True)
 
-        torch.save(weights, path)
+        _get_torch().save(weights, path)
 
         # If adapter is already loaded, update its weights
         model = self._loaded_models.get(adapter_id)
@@ -694,6 +721,7 @@ class AdapterManager:
 
         # Training loop
         model.train()
+        torch = _get_torch()
         optimizer = torch.optim.AdamW(
             [p for p in model.parameters() if p.requires_grad],
             lr=learning_rate,

@@ -83,7 +83,10 @@ class TestTokenSampling:
         logits = torch.zeros(1, 10)
         logits[0, 5] = 1.0
         bias = {5: 5.0}
-        tokens, _ = gen.sample(logits, temperature=1.0, logit_bias=bias)
+        # temperature=0 (argmax): deterministic. At temperature=1.0 the bias
+        # still left a ~0.25% chance of sampling another token (observed as
+        # a CI flake: token 6 instead of 5).
+        tokens, _ = gen.sample(logits, temperature=0.0, logit_bias=bias)
         assert tokens[0].item() == 5
 
     def test_bias_out_of_range_ignored(self, gen):
@@ -107,7 +110,10 @@ class TestTokenSampling:
         logits[0, 1] = 10.0
         logits[0, 2] = 9.0
         token_counts = {1: 1, 2: 0}
-        tokens, _ = gen.sample(logits, temperature=1.0,
+        # temperature=0 (argmax) — the penalty drops token 1 (count 1) from
+        # 10 to 5, below token 2 at 9; with temperature=1.0 this was a ~2%
+        # random flake (token 1 could still be sampled).
+        tokens, _ = gen.sample(logits, temperature=0.0,
                                 frequency_penalty=5.0,
                                 token_counts=token_counts)
         assert tokens[0].item() == 2

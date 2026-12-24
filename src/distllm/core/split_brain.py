@@ -30,7 +30,6 @@ from typing import Any
 
 from loguru import logger
 
-
 _FENCE_STATE_DIR_ENV = "DISTLLM_FENCE_STATE_DIR"
 
 

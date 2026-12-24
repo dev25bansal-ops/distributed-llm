@@ -82,6 +82,7 @@ class FederatedCoordinatorMock:
 
     def __init__(self) -> None:
         self._nodes: dict[str, _NodeState] = {}
+        self._public_keys: dict[str, str] = {}
 
     def register_node(
         self,
@@ -96,6 +97,15 @@ class FederatedCoordinatorMock:
 
     def unregister_node(self, node_id: str) -> None:
         self._nodes.pop(node_id, None)
+        self._public_keys.pop(node_id, None)
+
+    def get_node_states(self) -> dict:
+        return dict(self._nodes)
+
+    def register_node_public_key(self, node_id: str, public_key) -> bool:
+        replaced = node_id in self._public_keys
+        self._public_keys[node_id] = public_key
+        return replaced
 
     def start_round(self) -> _RoundInfo:
         return _RoundInfo(
@@ -111,6 +121,7 @@ class FederatedCoordinatorMock:
         adapter_path: str,
         loss: float,
         dataset_size: int = 0,
+        signature: str = "",
     ) -> bool:
         return True
 
@@ -356,7 +367,7 @@ class TestSubmitAdapter:
     ) -> None:
         bad = FederatedCoordinatorMock()
         bad.submit_node_adapter = (  # type: ignore[method-assign]
-            lambda node_id, adapter_path, loss, dataset_size=0: False
+            lambda node_id, adapter_path, loss, dataset_size=0, signature="": False
         )
         monkeypatch.setattr(
             g,

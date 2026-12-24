@@ -38,6 +38,10 @@ def _make_tuner(responses):
 
     ``responses`` is a list of messages (or None) consumed in order; once
     exhausted, receive returns None (peer went silent).
+
+    Every ``peer_id`` mentioned in a queued response is registered via
+    ``add_peer`` so the SEC-5 unknown-peer rejection does not drop the
+    messages this file is about (stale-round filtering).
     """
     queue = list(responses)
 
@@ -47,7 +51,7 @@ def _make_tuner(responses):
         return None
 
     merged_history = []
-    return FederatedFineTuner(
+    tuner = FederatedFineTuner(
         node_id="node-a",
         local_steps=1,
         num_rounds=len(responses) + 2,
@@ -55,7 +59,11 @@ def _make_tuner(responses):
         gossip_broadcast=None,
         gossip_receive=receive,
         apply_gradients=lambda grads, lr: merged_history.append(grads[0].clone()),
-    ), merged_history
+    )
+    for msg in responses:
+        if isinstance(msg, dict) and isinstance(msg.get("peer_id"), str):
+            tuner.add_peer(msg["peer_id"])
+    return tuner, merged_history
 
 
 class TestStaleGradientIsolation:

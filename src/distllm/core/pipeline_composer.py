@@ -9,13 +9,13 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
 
 
-class StepType(str, Enum):
+class StepType(StrEnum):
     embedding = "embedding"
     reranker = "reranker"
     generate = "generate"

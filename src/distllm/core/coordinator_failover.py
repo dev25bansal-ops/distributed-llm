@@ -161,7 +161,7 @@ class CoordinatorFailoverHandler:
             )
             sock.close()
             return True
-        except (OSError, socket.timeout, ConnectionError):
+        except (TimeoutError, OSError, ConnectionError):
             return False
 
     def _trigger_failover(self) -> None:

@@ -193,6 +193,21 @@ class HealthPlugin(PluginBase):
         coord = self._resolve_coordinator()
         if coord is None:
             reasons.append("no_coordinator")
+        else:
+            # NEW-3: remote generate-only backends (Ollama/...) are ready only
+            # when their server answers the adapter's load_model() probe.
+            remote_backend = self._resolve_remote_backend(coord)
+            if remote_backend is not None:
+                try:
+                    load = getattr(remote_backend, "load_model", None)
+                    reachable = bool(load()) if callable(load) else False
+                except Exception:
+                    reachable = False
+                if not reachable:
+                    reasons.append(
+                        "remote_backend_unreachable "
+                        f"({type(remote_backend).__name__})"
+                    )
 
         # Resource checks
         resource_reasons = self._check_resources()
@@ -379,6 +394,15 @@ class HealthPlugin(PluginBase):
             from distllm.api.api_state import g
             return g.coordinator
         except (ImportError, AttributeError):
+            return None
+
+    @staticmethod
+    def _resolve_remote_backend(coord: Any) -> Any:
+        """Return *coord*'s remote backend adapter, or None (mock-safe)."""
+        try:
+            from distllm.core.strategies.remote_http import get_remote_backend
+            return get_remote_backend(coord)
+        except Exception:
             return None
 
     # ── Helpers ──────────────────────────────────────────────────────────

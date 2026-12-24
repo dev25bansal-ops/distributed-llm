@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import time
@@ -34,7 +35,7 @@ torch = optional_import("torch")
 from loguru import logger
 
 from distllm.backends.model_validation import validate_model_name
-from distllm.backends.protocol import BackendAdapter
+from distllm.backends.protocol import BackendAdapter, BackendState
 from distllm.errors import ModelLoadError
 
 # ── Constants ────────────────────────────────────────────────────────
@@ -225,6 +226,7 @@ class NimNodeAdapter(BackendAdapter):
         """
         logger.info(f"[NIM] Connecting to NIM endpoint at {self.api_url}")
 
+        self.state = BackendState.LOADING
         # Test connectivity
         try:
             import httpx
@@ -257,15 +259,22 @@ class NimNodeAdapter(BackendAdapter):
 
             logger.info(f"[NIM] NIM endpoint ready: {self.api_url}")
         except ImportError as e:
+            self.state = BackendState.ERROR
             raise ModelLoadError(
                 self.model_name,
                 "httpx is required for the NIM backend. "
                 "Install with: pip install httpx",
             ) from e
         except ModelLoadError:
+            # Failed-load path: release the HTTP client created above so a
+            # later health_check()/generate() cannot observe a half-connected
+            # session after load_model() raised.
+            self.state = BackendState.ERROR
+            self._close_session()
             raise
         except Exception as e:
             self._session = None
+            self.state = BackendState.ERROR
             logger.error(f"[NIM] Failed to connect to {self.api_url}: {e}")
             raise ModelLoadError(self.model_name, str(e)) from e
 
@@ -295,6 +304,8 @@ class NimNodeAdapter(BackendAdapter):
             except Exception:
                 # CQ-08: intentional fail-open: fallback default assigned on failure.
                 self._tokenizer = None
+
+        self.state = BackendState.READY
 
     def forward(
         self,
@@ -708,15 +719,22 @@ class NimNodeAdapter(BackendAdapter):
 
     # ── Shutdown ─────────────────────────────────────────────────────
 
+    def _close_session(self) -> bool:
+        """Close and drop the HTTP session, if one exists (best-effort).
+
+        Returns True when a session was actually closed.
+        """
+        if self._session is None:
+            return False
+        with contextlib.suppress(Exception):
+            # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
+            self._session.close()
+        self._session = None
+        return True
+
     def shutdown(self) -> None:
         """Close the HTTP session and release resources."""
-        if self._session is not None:
-            try:
-                self._session.close()
-            except Exception:
-                # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
-                pass
-            self._session = None
+        if self._close_session():
             logger.info(f"[NIM] Session closed for {self.api_url}")
 
         # Release CUDA Graph resources
@@ -730,6 +748,8 @@ class NimNodeAdapter(BackendAdapter):
                 torch.cuda.empty_cache()
 
         self._tokenizer = None
+        if self.state is not BackendState.ERROR:
+            self.state = BackendState.SHUTDOWN
 
     # ── Tokenizer ────────────────────────────────────────────────────
 
@@ -743,6 +763,22 @@ class NimNodeAdapter(BackendAdapter):
         return "NVIDIA NIM"
 
     @classmethod
+    def supports_forward(cls) -> bool:
+        """NIM is generate-only at the class level (remote HTTP API).
+
+        NIM's HTTP API exposes only top_logprobs for the generated token and
+        per-layer access is impossible, so ``forward()`` raises
+        ``NotImplementedError`` unless the adapter was constructed with an
+        explicit ``local_model=``.  ``registry.select()`` consults this
+        classmethod without an instance, so it must report the remote
+        (default) capability as False — otherwise a pipeline node could be
+        handed an adapter whose ``forward()`` always raises.  A directly
+        constructed ``NimNodeAdapter(local_model=...)`` still serves
+        ``forward()`` when called (instance-level capability).
+        """
+        return False
+
+    @classmethod
     def is_available(cls) -> bool:
         try:
             import httpx  # noqa: F401
@@ -752,9 +788,10 @@ class NimNodeAdapter(BackendAdapter):
 
     @classmethod
     def priority_for(cls, device_type: str) -> int:
-        # NIM is designed for NVIDIA GPUs; works well on CUDA.
+        # NIM is designed for NVIDIA GPUs; works well on CUDA. Protocol caps
+        # priority at 10 (best-in-class); clamp so callers can assume 0..10.
         if device_type == "cuda":
-            return 11
+            return 10
         if device_type == "rocm":
             return 5
         return 0

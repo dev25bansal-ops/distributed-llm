@@ -84,10 +84,12 @@ install, which is why they had survived every earlier audit.
 - Kubernetes NetworkPolicy restricting pod-to-pod traffic
 - Kubernetes PodDisruptionBudget for coordinator (minAvailable: 1)
 - Grafana password now required via environment variable (fails fast if unset)
+- `DISTLLM_DEBUG_MIDDLEWARE=1` logs the effective middleware chain at startup (`distllm.api.server.EFFECTIVE_MIDDLEWARE` / `log_middleware_chain()`)
 
 ### Security
 - API key no longer logged in plaintext (masked in all log output)
 - Kubernetes security hardening (non-root, read-only filesystem, dropped capabilities)
+- **Middleware order centralized in `MIDDLEWARE_ORDER` (ARCH-1).** All user middleware is registered from one ordered table in `distllm.api.server` (`SsoMiddleware` outermost via `setup_sso(app)`). `RequestRateLimitMiddleware` and `PromptInjectionMiddleware` now run inside `AuthMiddleware` and after `RequestIDMiddleware`: an unauthenticated request gets 401 `auth_error` regardless of body (previously an injection-shaped payload could get 403 `prompt_injection_detected` before auth), the rate-limiter key is `ip|api_key_id`, and 429/401 bodies carry `request_id`. `SecurityHeadersMiddleware` + `CORSMiddleware` moved outside Auth/CSRF/rate-limit/injection/size-limit/backpressure/circuit-breaker and outside Dedup, so every rejection and dedup cache hit carries CSP/`X-Frame-Options`/CORS headers (CORS stays outside Auth so OPTIONS preflight works). Locked by `tests/api/test_middleware_order.py`.
 
 ### Planned
 - Web dashboard for monitoring and management (in progress)

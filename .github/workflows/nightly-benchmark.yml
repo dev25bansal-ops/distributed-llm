@@ -9,8 +9,11 @@
 name: Nightly Benchmark
 
 on:
-  schedule:
-    - cron: "0 6 * * *"  # 06:00 UTC daily
+  # Automatic schedule removed: every job below is `runs-on: [self-hosted, gpu]`
+  # and no self-hosted GPU runner is registered, so the nightly cron only
+  # queued forever and was cancelled after 24h (same reason gpu-tests.yml
+  # is manual-only). Re-add the schedule once a GPU runner is registered.
+  # Run manually: gh workflow run nightly-benchmark.yml
   workflow_dispatch:
     inputs:
       model:
@@ -51,11 +54,26 @@ jobs:
       - name: Compare with baseline
         id: compare
         run: |
+          # --threshold 0.15 is read as a fraction (15%); --tolerance is a
+          # percentage so 0.15 would have meant 0.15%. The compare output is
+          # teed to the report path read by the "Post regression report" step
+          # (--output only applies together with --run); pipefail keeps the
+          # gate's non-zero exit status through tee.
+          set -o pipefail
+          # benchmarks/baseline.json is gitignored and never created on a
+          # fresh runner, so regression_check.py exited 1 ("Baseline not
+          # found") on every nightly run and the failure step opened an
+          # issue nightly. Skip the gate only when no baseline exists; a
+          # present baseline still gates hard (same bootstrap rule as
+          # benchmark-regression.yml).
+          if [ ! -f benchmarks/baseline.json ]; then
+            echo "::notice::No benchmark baseline at benchmarks/baseline.json; skipping regression gate (nothing to compare against)."
+            exit 0
+          fi
           python -m benchmarks.regression_check \
             --current benchmarks/results/throughput_$(date +%Y%m%d).json \
             --baseline benchmarks/baseline.json \
-            --tolerance 0.15 \
-            --output benchmarks/results/regression_$(date +%Y%m%d).md
+            --threshold 0.15 2>&1 | tee benchmarks/results/regression_${{ github.run_id }}.md
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
@@ -69,7 +87,10 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const report = fs.readFileSync('benchmarks/results/regression_${{ github.run_id }}.md', 'utf8');
+            const path = 'benchmarks/results/regression_${{ github.run_id }}.md';
+            const report = fs.existsSync(path)
+              ? fs.readFileSync(path, 'utf8')
+              : 'Nightly benchmark job failed before the regression report was written; see the workflow run logs.';
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -93,8 +114,10 @@ jobs:
 
       - name: Run pipeline throughput benchmarks
         run: |
+          # "tiny" is not a MODEL_REGISTRY key; smol135m (SmolLM-135M) is the
+          # tiny model.
           python -m benchmarks.cluster_benchmark \
-            --models tiny \
+            --models smol135m \
             --clusters 1 2 \
             --format json \
             --output benchmarks/results/pipeline_$(date +%Y%m%d).json

@@ -103,6 +103,21 @@ RUN pip install --no-cache-dir grpcio-tools==1.85.1 \
 RUN pip install --no-cache-dir "transformers>=4.48.0" \
     "safetensors>=0.4.0" "huggingface-hub>=0.20.0" "sentencepiece>=0.1.99" \
     "accelerate>=1.0.0" "nvidia-ml-py>=12.0"
+# Re-pin setuptools AFTER the last pip step that resolves torch's metadata.
+# The torch wheel declares `setuptools<82`; every pip install above that
+# re-evaluates torch (the torch line itself, then the transformers/accelerate
+# line -- accelerate depends on torch) silently downgrades /install's
+# setuptools 84.x to 78.1.0 (or 81.0.0) and drags in the vendored
+# jaraco.context/wheel advisories (CVE-2025-47273, CVE-2026-23949,
+# CVE-2026-24049). Placing this re-pin earlier (e.g. right after the torch
+# line) does NOT survive: the transformers install downgrades it again -- it
+# must be the LAST resolving pip step before `pip install . --no-deps`.
+#   --no-deps    don't let pip re-resolve torch's `<82` cap against this pin
+#   --upgrade    cleanly replaces the installed dist-info; --ignore-installed
+#                would leave the old 78.1.0 dist-info behind in the venv
+# Safe because: our own code no longer needs pkg_resources, and setuptools 84
+# is runtime-only here (the `pip install .` below uses build isolation).
+RUN pip install --no-cache-dir --no-deps --upgrade "setuptools>=84.1.0"
 RUN pip install --no-cache-dir . --no-deps
 
 # Fail the build (not the container at runtime) if the package installed without

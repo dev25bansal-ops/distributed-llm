@@ -218,22 +218,28 @@ class TestPeerCircuitBreaker:
         assert "peer-a" in state["open_breakers"]
 
     def test_open_to_half_open_on_timeout(self) -> None:
-        cb = PeerCircuitBreaker(threshold=2, reset_s=0.01)
+        cb = PeerCircuitBreaker(threshold=2, reset_s=60.0)
         cb.record_failure("peer-b")
         cb.record_failure("peer-b")
         assert cb.is_open("peer-b") is True
-        time.sleep(0.02)
-        # Now the reset window should have elapsed -> HALF_OPEN -> is_open returns False
+        # Rewind the deadline instead of sleeping: time.time() ticks at
+        # ~15.6 ms on Windows, so a 0.01 s window could elapse between
+        # record_failure and the first is_open check (the breaker would
+        # already read HALF_OPEN on the assertion above).
+        cb._entries["peer-b"].open_until = time.time() - 1.0
+        # Reset window elapsed -> HALF_OPEN -> is_open returns False
         assert cb.is_open("peer-b") is False  # transitions to HALF_OPEN
         state = cb.get_state()
         assert "peer-b" in state["half_open_breakers"]
 
     def test_half_open_success_closes_breaker(self) -> None:
-        cb = PeerCircuitBreaker(threshold=2, reset_s=0.01, half_open_max=2)
+        cb = PeerCircuitBreaker(threshold=2, reset_s=60.0, half_open_max=2)
         cb.record_failure("peer-c")
         cb.record_failure("peer-c")
         assert cb.is_open("peer-c") is True
-        time.sleep(0.02)
+        # See test_open_to_half_open_on_timeout: rewind the deadline rather
+        # than sleep across a coarse Windows clock tick.
+        cb._entries["peer-c"].open_until = time.time() - 1.0
         # Transition to HALF_OPEN
         assert cb.is_open("peer-c") is False
         # Probe successes should close

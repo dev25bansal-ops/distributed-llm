@@ -1,7 +1,7 @@
 """Node roles, node settings, tensor/hybrid parallelism, partitioning,
 batching, chunked prefill, priority, and disaggregation configuration classes."""
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -20,7 +20,7 @@ __all__ = [
 ]
 
 
-class NodeRole(str, Enum):
+class NodeRole(StrEnum):
     """Node role for prefill-decode disaggregation."""
     AUTO = "auto"
     PREFILL = "prefill"

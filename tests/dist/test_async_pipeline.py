@@ -11,15 +11,27 @@ from pathlib import Path
 import pytest
 import torch
 
-# Import async_pipeline directly to bypass the circular import in distllm/__init__.py
+# Import async_pipeline directly to bypass the circular import in distllm/__init__.py.
+# The canonical sys.modules entry is installed only while exec_module() runs
+# (dataclass/string-annotation introspection looks the module up there by
+# cls.__module__) and the previous entry is restored afterwards so this
+# direct-file copy never shadows the canonical module for later tests in the
+# same pytest session.
 _src = Path(__file__).resolve().parents[2] / "src"
 _spec = importlib.util.spec_from_file_location(
     "distllm.dist.async_pipeline",
     _src / "distllm" / "dist" / "async_pipeline.py",
 )
 _async_pipeline = importlib.util.module_from_spec(_spec)
+_async_pipeline_prev = sys.modules.get("distllm.dist.async_pipeline")
 sys.modules["distllm.dist.async_pipeline"] = _async_pipeline
-_spec.loader.exec_module(_async_pipeline)
+try:
+    _spec.loader.exec_module(_async_pipeline)
+finally:
+    if _async_pipeline_prev is None:
+        sys.modules.pop("distllm.dist.async_pipeline", None)
+    else:
+        sys.modules["distllm.dist.async_pipeline"] = _async_pipeline_prev
 
 AsyncPipelineConfig = _async_pipeline.AsyncPipelineConfig
 AsyncPipelineEngine = _async_pipeline.AsyncPipelineEngine

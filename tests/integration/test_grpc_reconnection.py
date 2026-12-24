@@ -212,6 +212,44 @@ class TestDNSResolutionChanges:
                     assert client.channel is mock_channel
                     client.close()
 
+    def test_tls_and_plaintext_channels_never_share_pool_entry(self):
+        """SEC-4: a pooled TLS channel must not be served to a plaintext
+        request (or vice versa) for the same host:port. The pool key
+        carries the transport-security discriminator."""
+        # Arrange: one pooled plaintext channel, then a TLS request.
+        plain_channel = _make_mock_channel()
+        tls_channel = _make_mock_channel()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
+        with patch("distllm.dist.node_client.grpc.insecure_channel", return_value=plain_channel) as mock_plain, \
+                patch("distllm.dist.node_client.grpc.channel_ready_future", return_value=mock_future):
+            plain_client = create_node_client("localhost", 50051, use_tls=False, timeout_s=1.0)
+
+            with patch("distllm.dist.node_client.grpc.secure_channel", return_value=tls_channel) as mock_secure, \
+                    patch("distllm.dist.node_client.grpc.ssl_channel_credentials"):
+                # Act: same target, TLS requested — must build a NEW channel.
+                tls_client = create_node_client("localhost", 50051, use_tls=True, timeout_s=1.0)
+
+                # Assert: distinct channels, distinct pool keys.
+                assert tls_client.channel is tls_channel
+                assert tls_client.channel is not plain_client.channel
+                mock_secure.assert_called_once()
+                assert "localhost:50051|tls" in channel_pool
+                assert channel_pool.ref_count("localhost:50051|tls") == 1
+                assert channel_pool.ref_count("localhost:50051") == 1
+
+                # And a second TLS request reuses the TLS entry, not plaintext.
+                tls_client2 = create_node_client("localhost", 50051, use_tls=True, timeout_s=1.0)
+                assert tls_client2.channel is tls_channel
+                assert channel_pool.ref_count("localhost:50051|tls") == 2
+
+                tls_client.close()
+                tls_client2.close()
+            plain_client.close()
+        # Both entries removed when their last refs close.
+        assert "localhost:50051|tls" not in channel_pool
+        assert "localhost:50051" not in channel_pool
+
 
 # ---------------------------------------------------------------------------
 # Test: Connection pool behavior under failures
@@ -308,25 +346,36 @@ class TestConnectionPoolBehaviorUnderFailures:
         the correct final refcount."""
         # Arrange
         mock_channel = _make_mock_channel()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
         results = []
         barrier = threading.Barrier(5)
 
         def _connect():
-            with patch("distllm.dist.node_client.grpc.insecure_channel", return_value=mock_channel):
-                with patch("distllm.dist.node_client.grpc.channel_ready_future") as mock_ready:
-                    mock_future = MagicMock()
-                    mock_future.result.return_value = None
-                    mock_ready.return_value = mock_future
-                    barrier.wait(timeout=2.0)
-                    client = create_node_client("localhost", 50051, use_tls=False)
-                    results.append(client)
+            barrier.wait(timeout=2.0)
+            client = create_node_client("localhost", 50051, use_tls=False)
+            results.append(client)
 
-        # Act
-        threads = [threading.Thread(target=_connect) for _ in range(5)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=5.0)
+        # Enter/exit the patches on the MAIN thread only.  unittest.mock.patch
+        # is not thread-safe: if each worker enters and exits its own patch
+        # concurrently, an exit can restore a value another worker captured
+        # (i.e. a MagicMock) as its original, leaving grpc.insecure_channel
+        # / grpc.channel_ready_future permanently mocked for every later test
+        # in the same pytest process.  The patches mutate the shared grpc
+        # module object, so main-thread scoping is sufficient for visibility.
+        with patch(
+            "distllm.dist.node_client.grpc.insecure_channel",
+            return_value=mock_channel,
+        ), patch(
+            "distllm.dist.node_client.grpc.channel_ready_future",
+            return_value=mock_future,
+        ):
+            # Act
+            threads = [threading.Thread(target=_connect) for _ in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5.0)
 
         # Assert: all 5 clients got a channel, refcount is 5
         assert len(results) == 5

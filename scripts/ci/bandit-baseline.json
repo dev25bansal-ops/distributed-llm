@@ -1,9 +1,17 @@
 {
+  "src/distllm/api/context_guard.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
   "src/distllm/api/routes/admin.py:B108": {
     "confidence": "MEDIUM",
     "severity": "MEDIUM"
   },
   "src/distllm/api/routes/admin.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/api/routes/cache_admin.py:B110": {
     "confidence": "HIGH",
     "severity": "LOW"
   },
@@ -23,6 +31,10 @@
     "confidence": "HIGH",
     "severity": "LOW"
   },
+  "src/distllm/api/routes/speculative.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
   "src/distllm/api/routes/webhooks.py:B105": {
     "confidence": "MEDIUM",
     "severity": "LOW"
@@ -34,10 +46,6 @@
   "src/distllm/api/routes/webhooks.py:B110": {
     "confidence": "HIGH",
     "severity": "LOW"
-  },
-  "src/distllm/api/routes/webrtc.py:B104": {
-    "confidence": "MEDIUM",
-    "severity": "MEDIUM"
   },
   "src/distllm/api/routes/webrtc.py:B110": {
     "confidence": "HIGH",
@@ -111,6 +119,10 @@
     "confidence": "MEDIUM",
     "severity": "LOW"
   },
+  "src/distllm/cli/audit.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
   "src/distllm/cli/autopsy.py:B110": {
     "confidence": "HIGH",
     "severity": "LOW"
@@ -147,6 +159,10 @@
     "confidence": "HIGH",
     "severity": "LOW"
   },
+  "src/distllm/cli/cluster.py:B112": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
   "src/distllm/cli/cluster.py:B404": {
     "confidence": "HIGH",
     "severity": "LOW"
@@ -158,6 +174,10 @@
   "src/distllm/cli/compress.py:B615": {
     "confidence": "HIGH",
     "severity": "MEDIUM"
+  },
+  "src/distllm/cli/coordinator_serve.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
   },
   "src/distllm/cli/devices.py:B404": {
     "confidence": "HIGH",
@@ -182,14 +202,6 @@
   "src/distllm/cli/doctor.py:B607": {
     "confidence": "HIGH",
     "severity": "LOW"
-  },
-  "src/distllm/cli/main.py:B104": {
-    "confidence": "MEDIUM",
-    "severity": "MEDIUM"
-  },
-  "src/distllm/cli/main.py:B108": {
-    "confidence": "MEDIUM",
-    "severity": "MEDIUM"
   },
   "src/distllm/cli/main.py:B110": {
     "confidence": "HIGH",
@@ -219,11 +231,19 @@
     "confidence": "HIGH",
     "severity": "MEDIUM"
   },
-  "src/distllm/cli/status.py:B110": {
+  "src/distllm/cli/quickstart.py:B404": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/cli/quickstart.py:B603": {
     "confidence": "HIGH",
     "severity": "LOW"
   },
   "src/distllm/cli/status.py:B112": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/cli/trust.py:B110": {
     "confidence": "HIGH",
     "severity": "LOW"
   },
@@ -523,6 +543,10 @@
     "confidence": "HIGH",
     "severity": "LOW"
   },
+  "src/distllm/core/request_pipeline.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
   "src/distllm/core/secret_manager.py:B107": {
     "confidence": "MEDIUM",
     "severity": "LOW"
@@ -551,8 +575,20 @@
     "confidence": "HIGH",
     "severity": "MEDIUM"
   },
+  "src/distllm/core/webhook_manager.py:B101": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/core/webhook_manager.py:B105": {
+    "confidence": "MEDIUM",
+    "severity": "LOW"
+  },
   "src/distllm/core/webhook_manager.py:B107": {
     "confidence": "MEDIUM",
+    "severity": "LOW"
+  },
+  "src/distllm/core/webhook_manager.py:B110": {
+    "confidence": "HIGH",
     "severity": "LOW"
   },
   "src/distllm/dashboard/verification_history.py:B105": {
@@ -598,10 +634,6 @@
   "src/distllm/dist/daas_server.py:B104": {
     "confidence": "MEDIUM",
     "severity": "MEDIUM"
-  },
-  "src/distllm/dist/daas_server.py:B311": {
-    "confidence": "HIGH",
-    "severity": "LOW"
   },
   "src/distllm/dist/disagg/transfer_engine.py:B110": {
     "confidence": "HIGH",
@@ -919,11 +951,27 @@
     "confidence": "HIGH",
     "severity": "MEDIUM"
   },
+  "src/distllm/observability/exporter.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/observability/exporter.py:B112": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
   "src/distllm/observability/exporter_datadog.py:B311": {
     "confidence": "HIGH",
     "severity": "LOW"
   },
   "src/distllm/observability/loki_sink.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/observability/otel_logging.py:B110": {
+    "confidence": "HIGH",
+    "severity": "LOW"
+  },
+  "src/distllm/observability/otel_logging.py:B112": {
     "confidence": "HIGH",
     "severity": "LOW"
   },

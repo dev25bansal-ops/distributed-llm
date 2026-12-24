@@ -222,6 +222,17 @@ class GossipState:
     _max_metadata_ts: float = 0.0
     _max_tombstone_ts: float = 0.0
 
+    # Change-sequence tracking for delta advertisements. Wall-clock metadata
+    # timestamps tie on coarse clocks (Windows CI ticks at ~15.6 ms): a write
+    # performed right after advertise() gets the SAME timestamp as
+    # last_exchange_time and was silently dropped from every later delta
+    # (`meta.timestamp > cutoff` false forever until rewritten). A strictly
+    # increasing local counter cannot tie, so delta selection is exact.
+    _change_seq: int = 0
+    _last_exchange_seq: int = 0
+    _entry_seq: dict[str, int] = field(default_factory=dict)
+    _tombstone_seq: dict[str, int] = field(default_factory=dict)
+
 class GossipProtocol:
     def __init__(self, node_id: str, max_peers: int = 16, cache_ttl: float = 300.0,
                  hmac_key: str | None = None,
@@ -316,29 +327,44 @@ class GossipProtocol:
 
     def sign_message(self, message: dict) -> dict:
         msg = dict(message)
-        body = msg.get("_body", msg)
-        serialized = _serialize_for_hmac(body)
+        # SECURITY: sign the ENTIRE message (minus _hmac) — the same scope
+        # receivers actually consume (node_id, cache_prefixes, vector_clock,
+        # tombstones, ...).  Previously a nested "_body" key was signed alone;
+        # an attacker could re-wrap any captured signed message as
+        # {"_body": <captured>, ...arbitrary outer fields...} and verification
+        # passed while process_advertisement acted on the attacker's fields.
+        signed_fields = {k: v for k, v in msg.items() if k != "_hmac"}
+        serialized = _serialize_for_hmac(signed_fields)
         signature = hmac.new(
             self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
         ).hexdigest()
         msg["_hmac"] = signature
         return msg
 
-    def verify_message(self, message: dict) -> bool:
+    def _verify_with_key(self, message: dict, key: str) -> bool:
+        """Verify *message*'s HMAC with *key*, failing closed on any hostile input."""
         signature = message.get("_hmac")
-        # Guard against non-string signatures: hmac.compare_digest raises
-        # TypeError on mixed types, which would turn a malformed/malicious
-        # message into an unhandled 500 instead of a clean rejection.
-        if not isinstance(signature, str):
+        # Guard against non-string and non-ASCII signatures: hmac.compare_digest
+        # raises TypeError on mixed types and on non-ASCII str arguments.
+        if not isinstance(signature, str) or not signature.isascii():
             return False
         unsigned = dict(message)
         unsigned.pop("_hmac", None)
-        body = unsigned.get("_body", unsigned)
-        serialized = _serialize_for_hmac(body)
+        try:
+            serialized = _serialize_for_hmac(unsigned)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            # e.g. huge int (ValueError), unserializable object (TypeError),
+            # deeply nested structure (RecursionError): reject, never raise.
+            return False
         expected = hmac.new(
-            self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
+            key.encode(), msg=serialized, digestmod=hashlib.sha256
         ).hexdigest()
         return hmac.compare_digest(signature, expected)
+
+    def verify_message(self, message: dict) -> bool:
+        if not isinstance(message, dict):
+            return False
+        return self._verify_with_key(message, self._hmac_key)
 
     def add_peer(self, peer_id: str) -> None:
         with self._lock:
@@ -381,16 +407,26 @@ class GossipProtocol:
             self.state.vector_clock.increment(self.state.node_id)
 
             now = time.time()
+            updated = False
             if prefix_hash not in self.state.entry_metadata:
                 self.state.entry_metadata[prefix_hash] = LWWRegister(
                     value=entry_ref, timestamp=now, writer_id=self.state.node_id
                 )
+                updated = True
             else:
                 reg = self.state.entry_metadata[prefix_hash]
-                if now > reg.timestamp:
+                # `>=` (not `>`): on a coarse clock (Windows ~15.6 ms ticks) a
+                # local write in the same tick as the last observed write used
+                # to lose the tie and was silently dropped, even though it is
+                # the newest write. A strictly older timestamp (clock
+                # rollback / time travel) still does not overwrite.
+                if now >= reg.timestamp:
                     reg.value = entry_ref
                     reg.timestamp = now
                     reg.writer_id = self.state.node_id
+                    updated = True
+            if updated:
+                self._bump_entry_seq(prefix_hash)
 
             if prefix_hash not in self.state.cache_index:
                 self.state.cache_index[prefix_hash] = []
@@ -421,14 +457,18 @@ class GossipProtocol:
         now = time.time()
 
         if delta_only and self.state.last_exchange_time > 0:
-            # Only include entries modified since last exchange
-            cutoff = self.state.last_exchange_time
+            # Only include entries modified since last exchange. Selection is
+            # by the strictly-increasing local change sequence, not by wall
+            # timestamp: on a coarse clock a write right after the previous
+            # advertise() carries the SAME timestamp as last_exchange_time and
+            # `meta.timestamp > cutoff` dropped it from every later delta.
+            cutoff_seq = self.state._last_exchange_seq
             prefixes = []
             entry_metadata = {}
             for prefix_hash, meta in self.state.entry_metadata.items():
                 if prefix_hash in self.state.tombstones:
                     continue
-                if meta.timestamp > cutoff:
+                if self.state._entry_seq.get(prefix_hash, 0) > cutoff_seq:
                     prefixes.append(prefix_hash)
                     entry_metadata[prefix_hash] = {
                         "value": meta.value,
@@ -437,7 +477,7 @@ class GossipProtocol:
                     }
             tombstones = {
                 k: v for k, v in self.state.tombstones.items()
-                if v > cutoff
+                if self.state._tombstone_seq.get(k, 0) > cutoff_seq
             }
         else:
             # Full state
@@ -452,6 +492,7 @@ class GossipProtocol:
             tombstones = dict(self.state.tombstones)
 
         self.state.last_exchange_time = now
+        self.state._last_exchange_seq = self.state._change_seq
 
         return {
             "node_id": self.state.node_id,
@@ -468,53 +509,111 @@ class GossipProtocol:
         """Quick check if any entries changed since a timestamp.
 
         Uses O(1) max-timestamp tracking instead of scanning all entries.
+        `>=` (not `>`) so a write that shares its tick with the recorded
+        exchange time is still reported as a change; an empty state (max 0.0)
+        has no changes even for since_time == 0.0.
         """
-        return max(
+        max_ts = max(
             self.state._max_metadata_ts,
             self.state._max_tombstone_ts,
-        ) > since_time
+        )
+        return max_ts > 0.0 and max_ts >= since_time
 
     def process_advertisement(self, peer_ad: dict) -> list[str]:
         # Verify HMAC signature before processing any peer data
         if not self.verify_message(peer_ad):
+            if not isinstance(peer_ad, dict):
+                logger.warning(
+                    "Gossip advertisement from unknown failed HMAC verification — ignoring"
+                )
+            else:
+                logger.warning(
+                    f"Gossip advertisement from {peer_ad.get('node_id', 'unknown')} "
+                    f"failed HMAC verification — ignoring"
+                )
+            return []
+        return self._process_verified_advertisement(peer_ad)
+
+    def _process_verified_advertisement(self, peer_ad: dict) -> list[str]:
+        """Merge an advertisement whose HMAC has already been verified."""
+        # Authenticated does not mean well-formed: a valid signer (or a
+        # corrupted/partial payload) must not crash consumers with KeyError /
+        # AttributeError / TypeError.  Validate the schema and drop malformed.
+        peer_id = peer_ad.get("node_id")
+        raw_prefixes = peer_ad.get("cache_prefixes", [])
+        if not isinstance(peer_id, str) or not peer_id:
+            logger.warning("Gossip advertisement missing/invalid node_id — ignoring")
+            return []
+        if (
+            not isinstance(raw_prefixes, (list, tuple, set))
+            or not all(isinstance(p, str) for p in raw_prefixes)
+        ):
             logger.warning(
-                f"Gossip advertisement from {peer_ad.get('node_id', 'unknown')} "
-                f"failed HMAC verification — ignoring"
+                f"Gossip advertisement from {peer_id[:64]} has invalid "
+                "cache_prefixes — ignoring"
             )
             return []
-
-        peer_id = peer_ad["node_id"]
-        peer_prefixes = set(peer_ad["cache_prefixes"])
+        peer_prefixes = set(raw_prefixes)
         local_prefixes = set(self.state.local_entries.keys())
 
         if "vector_clock" in peer_ad:
-            peer_vc = VectorClock(clocks=peer_ad["vector_clock"])
-            self.state.vector_clock.merge(peer_vc)
+            vc = peer_ad["vector_clock"]
+            if isinstance(vc, dict):
+                self.state.vector_clock.merge(VectorClock(clocks=vc))
 
         now = time.time()
-        if "tombstones" in peer_ad:
-            for prefix_hash, ts in peer_ad["tombstones"].items():
+        tombstones = peer_ad.get("tombstones")
+        if isinstance(tombstones, dict):
+            for prefix_hash, ts in tombstones.items():
+                # Non-numeric / non-finite timestamps would raise on compare
+                # (NaN silently never wins, but reject junk outright).
+                if (
+                    not isinstance(prefix_hash, str)
+                    or not isinstance(ts, (int, float))
+                    or isinstance(ts, bool)
+                    or not math.isfinite(ts)
+                ):
+                    continue
                 existing_ts = self.state.tombstones.get(prefix_hash, 0.0)
                 if ts > existing_ts:
                     self.state.tombstones[prefix_hash] = ts
                     self.state.local_entries.pop(prefix_hash, None)
                     if ts > self.state._max_tombstone_ts:
                         self.state._max_tombstone_ts = ts
+                    self._bump_tombstone_seq(prefix_hash)
 
-        if "entry_metadata" in peer_ad:
-            for prefix_hash, meta_dict in peer_ad["entry_metadata"].items():
+        entry_metadata = peer_ad.get("entry_metadata")
+        if isinstance(entry_metadata, dict):
+            for prefix_hash, meta_dict in entry_metadata.items():
+                if not isinstance(meta_dict, dict):
+                    continue
+                try:
+                    value = meta_dict["value"]
+                    timestamp = meta_dict["timestamp"]
+                    writer_id = meta_dict["writer_id"]
+                except KeyError:
+                    continue
+                if not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp):
+                    continue
                 peer_reg = LWWRegister(
-                    value=meta_dict["value"],
-                    timestamp=meta_dict["timestamp"],
-                    writer_id=meta_dict["writer_id"],
+                    value=value,
+                    timestamp=timestamp,
+                    writer_id=writer_id,
                 )
+                changed = False
                 if prefix_hash in self.state.entry_metadata:
-                    self.state.entry_metadata[prefix_hash].merge(peer_reg)
+                    cur = self.state.entry_metadata[prefix_hash]
+                    before = (cur.value, cur.timestamp, cur.writer_id)
+                    cur.merge(peer_reg)
+                    changed = (cur.value, cur.timestamp, cur.writer_id) != before
                 else:
                     self.state.entry_metadata[prefix_hash] = peer_reg
+                    changed = True
                 meta_ts = self.state.entry_metadata[prefix_hash].timestamp
                 if meta_ts > self.state._max_metadata_ts:
                     self.state._max_metadata_ts = meta_ts
+                if changed:
+                    self._bump_entry_seq(prefix_hash)
 
         for prefix_hash in peer_prefixes:
             if prefix_hash in self.state.tombstones:
@@ -558,6 +657,7 @@ class GossipProtocol:
         for h in stale_prefixes:
             self.state.cache_index.pop(h, None)
             self.state.entry_metadata.pop(h, None)
+            self.state._entry_seq.pop(h, None)
 
         # Recalculate max timestamps after removal
         self.state._max_metadata_ts = max(
@@ -623,9 +723,9 @@ class GossipProtocol:
             # Legacy unauthenticated mode (warned once, below).
             self._warn_legacy_fetch_mode()
             return True, ""
-        if request is None:
+        if not isinstance(request, dict):
             return False, "missing_request"
-        if not isinstance(request.get("_hmac"), str):
+        if not isinstance(request.get("_hmac"), str) or not request["_hmac"].isascii():
             return False, "missing_signature"
         if not self.verify_message_any_key(request):
             return False, "invalid_signature"
@@ -645,7 +745,7 @@ class GossipProtocol:
         )
 
     def process_response(self, response: dict | None) -> int:
-        if response is None:
+        if not isinstance(response, dict):
             return 0
         if not response.get("success", False):
             return 0
@@ -666,10 +766,18 @@ class GossipProtocol:
             return 0
 
         cache_entries = response.get("cache_entries", {})
+        if not isinstance(cache_entries, dict):
+            logger.warning(
+                f"Gossip fetch response has non-mapping cache_entries "
+                f"({type(cache_entries).__name__}) — ignoring"
+            )
+            return 0
         count = 0
         now = time.time()
 
         for prefix_hash, entry_ref in cache_entries.items():
+            if not isinstance(prefix_hash, str):
+                continue
             if prefix_hash not in self.state.cache_index:
                 self.state.cache_index[prefix_hash] = []
             updated = False
@@ -729,11 +837,24 @@ class GossipProtocol:
         now = time.time()
         self.state.vector_clock.increment(self.state.node_id)
         existing_ts = self.state.tombstones.get(prefix_hash, 0.0)
-        if now > existing_ts:
+        # >= so a re-tombstone in the same clock tick still counts as a change
+        # (existing_ts is 0.0 when absent, and now > 0 always).
+        if now >= existing_ts:
             self.state.tombstones[prefix_hash] = now
+            self._bump_tombstone_seq(prefix_hash)
         self.state.local_entries.pop(prefix_hash, None)
-        if now > self.state._max_tombstone_ts:
+        if now >= self.state._max_tombstone_ts:
             self.state._max_tombstone_ts = now
+
+    def _bump_entry_seq(self, prefix_hash: str) -> None:
+        """Record that *prefix_hash* changed locally (or by merge) — caller holds _lock."""
+        self.state._change_seq += 1
+        self.state._entry_seq[prefix_hash] = self.state._change_seq
+
+    def _bump_tombstone_seq(self, prefix_hash: str) -> None:
+        """Record that tombstone *prefix_hash* changed — caller holds _lock."""
+        self.state._change_seq += 1
+        self.state._tombstone_seq[prefix_hash] = self.state._change_seq
 
     def cleanup_expired(self) -> int:
         now = time.time()
@@ -755,6 +876,8 @@ class GossipProtocol:
             if self.state.tombstones[prefix_hash] < tombstone_cutoff:
                 del self.state.tombstones[prefix_hash]
                 self.state.entry_metadata.pop(prefix_hash, None)
+                self.state._tombstone_seq.pop(prefix_hash, None)
+                self.state._entry_seq.pop(prefix_hash, None)
 
         return removed
 
@@ -863,49 +986,83 @@ class GossipProtocol:
         if not self.verify_message(msg):
             return {"success": False, "error": "HMAC verification failed", "cache_entries": {}}
 
-        # Merge CRDT metadata carried in the message
-        if "vector_clock" in msg:
-            peer_vc = VectorClock(clocks=msg["vector_clock"])
+        # Merge CRDT metadata carried in the message.  Types are validated
+        # because a signed-but-malformed message must not crash the handler.
+        vc = msg.get("vector_clock")
+        if isinstance(vc, dict):
+            peer_vc = VectorClock(clocks=vc)
             with self._lock:
                 self.state.vector_clock.merge(peer_vc)
 
-        if "tombstones" in msg:
+        tombstones = msg.get("tombstones")
+        if isinstance(tombstones, dict):
             with self._lock:
-                for prefix_hash, ts in msg["tombstones"].items():
+                for prefix_hash, ts in tombstones.items():
+                    if (
+                        not isinstance(prefix_hash, str)
+                        or not isinstance(ts, (int, float))
+                        or isinstance(ts, bool)
+                        or not math.isfinite(ts)
+                    ):
+                        continue
                     existing_ts = self.state.tombstones.get(prefix_hash, 0.0)
                     if ts > existing_ts:
                         self.state.tombstones[prefix_hash] = ts
                         self.state.local_entries.pop(prefix_hash, None)
                         if ts > self.state._max_tombstone_ts:
                             self.state._max_tombstone_ts = ts
+                        self._bump_tombstone_seq(prefix_hash)
 
-        if "entry_metadata" in msg:
+        entry_metadata = msg.get("entry_metadata")
+        if isinstance(entry_metadata, dict):
             with self._lock:
-                for prefix_hash, meta_dict in msg["entry_metadata"].items():
+                for prefix_hash, meta_dict in entry_metadata.items():
+                    if not isinstance(meta_dict, dict):
+                        continue
+                    try:
+                        value = meta_dict["value"]
+                        timestamp = meta_dict["timestamp"]
+                        writer_id = meta_dict["writer_id"]
+                    except KeyError:
+                        continue
+                    if not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp):
+                        continue
                     peer_reg = LWWRegister(
-                        value=meta_dict["value"],
-                        timestamp=meta_dict["timestamp"],
-                        writer_id=meta_dict["writer_id"],
+                        value=value,
+                        timestamp=timestamp,
+                        writer_id=writer_id,
                     )
+                    changed = False
                     if prefix_hash in self.state.entry_metadata:
-                        self.state.entry_metadata[prefix_hash].merge(peer_reg)
+                        cur = self.state.entry_metadata[prefix_hash]
+                        before = (cur.value, cur.timestamp, cur.writer_id)
+                        cur.merge(peer_reg)
+                        changed = (cur.value, cur.timestamp, cur.writer_id) != before
                     else:
                         self.state.entry_metadata[prefix_hash] = peer_reg
+                        changed = True
                     meta_ts = self.state.entry_metadata[prefix_hash].timestamp
                     if meta_ts > self.state._max_metadata_ts:
                         self.state._max_metadata_ts = meta_ts
+                    if changed:
+                        self._bump_entry_seq(prefix_hash)
 
         # Determine which of our entries are missing on the caller
         bloom_data = msg.get("bloom_filter")
         push_entries: dict[str, str] = {}
-        if bloom_data:
-            bf = GossipBloomFilter.from_dict(bloom_data)
-            with self._lock:
-                for k, v in self.state.local_entries.items():
-                    if k in self.state.tombstones:
-                        continue
-                    if not bf.contains(k):
-                        push_entries[k] = v
+        if isinstance(bloom_data, dict) and bloom_data:
+            try:
+                bf = GossipBloomFilter.from_dict(bloom_data)
+            except (KeyError, TypeError, ValueError):
+                logger.warning("Gossip bloom exchange: malformed bloom_filter — ignoring")
+                bf = None
+            if bf is not None:
+                with self._lock:
+                    for k, v in self.state.local_entries.items():
+                        if k in self.state.tombstones:
+                            continue
+                        if not bf.contains(k):
+                            push_entries[k] = v
 
         # Build a bloom filter of our entries so the caller can reciprocate
         our_bf = self.build_bloom_filter()
@@ -1045,25 +1202,17 @@ class GossipProtocol:
         This allows messages signed with the previous key to be accepted
         during the rotation overlap period.
         """
+        if not isinstance(message, dict):
+            return False
         # Try the current key first
-        if self.verify_message(message):
+        if self._verify_with_key(message, self._hmac_key):
             return True
 
         # Check if we're in the overlap period
         overlap_key = getattr(self, "_overlap_hmac_key", None)
         overlap_start = getattr(self, "_overlap_start", 0.0)
         if overlap_key is not None and (time.time() - overlap_start) < self._key_overlap_period:
-            signature = message.get("_hmac")
-            if not isinstance(signature, str):
-                return False
-            unsigned = dict(message)
-            unsigned.pop("_hmac", None)
-            body = unsigned.get("_body", unsigned)
-            serialized = _serialize_for_hmac(body)
-            expected = hmac.new(
-                overlap_key.encode(), msg=serialized, digestmod=hashlib.sha256
-            ).hexdigest()
-            return hmac.compare_digest(signature, expected)
+            return self._verify_with_key(message, overlap_key)
 
         return False
 
@@ -1080,10 +1229,14 @@ class GossipProtocol:
         self._cleanup_overlap_key()
 
         if self.verify_message_any_key(peer_ad):
-            return self.process_advertisement(peer_ad)
+            # Already verified with current OR overlap key — do NOT call
+            # process_advertisement(), which re-verifies with the CURRENT key
+            # only and would drop every overlap-key-signed message.
+            return self._process_verified_advertisement(peer_ad)
         else:
+            node = peer_ad.get("node_id", "unknown") if isinstance(peer_ad, dict) else "unknown"
             logger.warning(
-                f"Gossip advertisement from {peer_ad.get('node_id', 'unknown')} "
+                f"Gossip advertisement from {node} "
                 f"failed HMAC verification (tried current + overlap key) — ignoring"
             )
             return []
@@ -1117,6 +1270,10 @@ class GossipProtocol:
         state = self.state
         now = time.time()
         state.last_exchange_time = now
+        # NOTE: do NOT advance `_last_exchange_seq` here. This advertisement
+        # carries only block hashes, not cache entries — advancing the cache
+        # delta cursor would silently drop every cache entry written since the
+        # previous advertise() from the next `advertise(delta_only=True)`.
 
         return {
             "node_id": state.node_id,
@@ -1275,6 +1432,24 @@ class GossipReplicator:
                 if not getattr(self._client._transport, '_hmac_key', None):
                     self._client._transport._hmac_key = hmac_key
 
+    def _sync_transport_hmac_key(self) -> None:
+        """Refresh the client transport's HMAC key from the protocol.
+
+        Called after ``check_key_rotation()``: rotation replaces
+        ``protocol._hmac_key`` (and stores the old one as the overlap key),
+        so a transport still holding the old key would sign outgoing messages
+        with a key the protocol no longer treats as current.
+        """
+        transport = getattr(self._client, "_transport", None)
+        if transport is None:
+            return
+        current = getattr(self._protocol, "_hmac_key", None)
+        if current and getattr(transport, "_hmac_key", None) != current:
+            transport._hmac_key = current
+        overlap = getattr(self._protocol, "_overlap_hmac_key", None)
+        if hasattr(transport, "_overlap_hmac_key") and getattr(transport, "_overlap_hmac_key", None) != overlap:
+            transport._overlap_hmac_key = overlap
+
     def start(self) -> None:
         if self._running:
             return
@@ -1342,6 +1517,27 @@ class GossipReplicator:
         resp = self._client.exchange(peer, msg)
         if resp is None:
             return False  # fall through to standard exchange
+        # SECURITY: the bloom pre-check response carries CRDT metadata and
+        # cache entries that are merged into local state.  Previously the
+        # response was never verified — the code rebuilt a pseudo-advertisement
+        # from it and signed it with OUR OWN key, making verification vacuous
+        # and letting any peer tombstone local entries / poison cache_index.
+        # Fail closed when a shared key is configured; in legacy dev/test
+        # mode (no shared key) an unsigned response is tolerated, but a
+        # present-and-invalid signature is still rejected.
+        if not isinstance(resp, dict):
+            return False
+        if self._protocol.has_shared_hmac_key:
+            if not self._protocol.verify_message_any_key(resp):
+                logger.warning(
+                    f"Gossip bloom response from {peer} failed HMAC verification — ignoring"
+                )
+                return False
+        elif "_hmac" in resp and not self._protocol.verify_message_any_key(resp):
+            logger.warning(
+                f"Gossip bloom response from {peer} carries invalid HMAC — ignoring"
+            )
+            return False
 
         # Check if the peer understood the bloom exchange
         if resp.get("type") == "bloom_exchange" or "cache_entries" in resp:
@@ -1351,7 +1547,7 @@ class GossipReplicator:
             success = resp.get("success", False)
             self._protocol.update_peer_metrics(peer, success, (now - t0) * 1000)
 
-            # Process any CRDT metadata in the response
+            # Process any CRDT metadata in the response (resp is verified)
             if "entry_metadata" in resp or "tombstones" in resp or "vector_clock" in resp:
                 # Reconstruct as a pseudo-advertisement for CRDT merge
                 pseudo_ad = {
@@ -1361,7 +1557,9 @@ class GossipReplicator:
                     "tombstones": resp.get("tombstones", {}),
                     "vector_clock": resp.get("vector_clock", self._protocol.state.vector_clock.clocks),
                 }
-                self._protocol.process_advertisement(self._protocol.sign_message(pseudo_ad))
+                # resp has already been HMAC-verified above — do NOT re-sign
+                # attacker-controlled data with our own key.
+                self._protocol._process_verified_advertisement(pseudo_ad)
 
             # Process cache entries from the peer's bloom response
             if success:
@@ -1398,6 +1596,11 @@ class GossipReplicator:
         if self._enable_key_rotation:
             self._protocol._cleanup_overlap_key()
             self._protocol.check_key_rotation()
+            # Keep the wire transport in step with the protocol's key: the
+            # transport received the key once at construction and would
+            # otherwise keep signing with the pre-rotation key (the peer
+            # rejects every response during the rotation overlap).
+            self._sync_transport_hmac_key()
 
         # Use adaptive fanout based on current cluster size
         effective_fanout = self._compute_fanout()

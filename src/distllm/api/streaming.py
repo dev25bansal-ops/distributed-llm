@@ -57,8 +57,10 @@ import threading
 
 
 # torch is an [self-hosted]-extra dependency; this module is imported by
-# routes/chat.py on the API startup path. Both torch uses below are inside
-# methods, so the import is deferred rather than fatal at module scope.
+# routes/chat.py on the API startup path (api.server -> routes -> chat ->
+# streaming), so a module-scope torch import made every API import pay torch's
+# ~500 MB import cost. Both torch uses below are inside _generate_tokens, so
+# resolution is deferred to first use via ``_get_torch()``.
 class _TorchNotInstalled:
     def __getattr__(self, name: str):
         raise RuntimeError(
@@ -67,10 +69,23 @@ class _TorchNotInstalled:
         )
 
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - exercised only on torch-free installs
-    torch = _TorchNotInstalled()  # type: ignore[assignment]
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    try:
+        import torch as _t
+    except ImportError:  # pragma: no cover - exercised only on torch-free installs
+        return _TorchNotInstalled()
+    globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module 'distllm.api.streaming' has no attribute {name!r}")
 
 from distllm.core.token_generator import TokenGenerator
 
@@ -150,12 +165,15 @@ def ensure_streaming_available(coord: Any) -> None:
     call this before returning a StreamingResponse so the failure surfaces as
     a real HTTP error (500, code ``config_error``) instead.
 
-    Mirrors the dispatch conditions of :func:`_generate_tokens`: the local
-    partitioner (directly or on the inference engine) serves single-node
+    Mirrors the dispatch conditions of :func:`_generate_tokens`: a configured
+    remote backend adapter (NEW-3) streams through ``RemoteHttpStrategy``; the
+    local partitioner (directly or on the inference engine) serves single-node
     installs; a non-empty ``node_order`` serves distributed pipelines.
     """
     if coord is None:
         # Routes raise their own 503 when no coordinator is loaded at all.
+        return
+    if _remote_backend_of(coord) is not None:
         return
     partitioner = getattr(coord, "local_partitioner", None)
     if partitioner is None:
@@ -166,6 +184,18 @@ def ensure_streaming_available(coord: Any) -> None:
     raise ConfigError(
         "No nodes registered in the pipeline", context={"action": "stream"}
     )
+
+
+def _remote_backend_of(coord: Any) -> Any:
+    """Return *coord*'s remote backend adapter, or None.
+
+    ``object.__getattribute__``-based lookup keeps MagicMock coordinators
+    (which fabricate any attribute on ``getattr``) from reading as having a
+    remote backend configured.
+    """
+    from distllm.core.strategies.remote_http import get_remote_backend
+
+    return get_remote_backend(coord)
 
 
 async def _stream_zero_tokens(
@@ -271,6 +301,32 @@ async def _generate_tokens(
     local_partitioner = getattr(local_coord, 'local_partitioner', None)
     local_node_order = getattr(local_coord, 'node_order', None) or []
 
+    # NEW-3: a configured remote backend adapter (e.g. Ollama) streams
+    # directly from the adapter's async generate_stream(). It wins over the
+    # local/distributed branches, mirroring InferenceEngine._select_strategy
+    # precedence. There is no local tokenizer on this path, so no
+    # token-level constraint is built (logprobs are remote-unsupported too).
+    remote_backend = _remote_backend_of(local_coord)
+    if remote_backend is not None:
+        from distllm.core.strategies.remote_http import RemoteHttpStrategy
+
+        try:
+            engine = object.__getattribute__(local_coord, "_inference_engine")
+        except AttributeError:
+            engine = local_coord
+        if engine is None:
+            engine = local_coord
+        strategy = RemoteHttpStrategy(engine)
+        stream_start = time.monotonic()
+        first = True
+        async for token_text in strategy.generate_stream_nowait(
+            prompt, max_tokens, temperature, top_p, top_k,
+        ):
+            ttft = (time.monotonic() - stream_start) if first else None
+            first = False
+            yield token_text, None, ttft
+        return
+
     # Build constraint from response_format if provided
     constraint = None
     if response_format and local_tokenizer:
@@ -296,6 +352,7 @@ async def _generate_tokens(
 
         prefill_start = time.monotonic()
         token_gen = _get_token_gen()
+        torch = _get_torch()
 
         with torch.no_grad():
             for step in range(max_tokens):
@@ -359,6 +416,7 @@ async def _generate_tokens(
                     break
 
     elif local_node_order:
+        torch = _get_torch()
         tokenizer = local_tokenizer
         input_ids = tokenizer.encode(prompt, return_tensors="pt")
         prompt_len = input_ids.shape[1]

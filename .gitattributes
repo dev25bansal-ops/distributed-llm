@@ -1,3 +1,5 @@
 
 # detect-secrets baseline: hash stability across Windows/Linux checkouts
 .secrets.baseline text eol=lf
+# Shell scripts must check out LF everywhere (bash/sh reject CRLF; shellcheck SC1017)
+*.sh text eol=lf

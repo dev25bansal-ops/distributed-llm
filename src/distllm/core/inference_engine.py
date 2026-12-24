@@ -7,12 +7,13 @@ import os
 import time
 import uuid
 from collections.abc import Generator
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
 from loguru import logger
+
+if TYPE_CHECKING:
+    import torch
+    from transformers import AutoTokenizer
 
 from distllm.core.request_replay import DeterministicMode, RequestReplayBuffer, get_replay_buffer
 
@@ -26,11 +27,49 @@ from distllm.dist.reputation import ReputationSystem
 from distllm.dist.straggler import StragglerDetector
 from distllm.errors import ConfigError
 
-# transformers is optional — only needed for model loading, not routing
-try:
-    from transformers import AutoTokenizer
-except ImportError:
-    AutoTokenizer = None  # type: ignore[assignment,misc]
+
+# torch and transformers are [self-hosted]-extra dependencies. This module is
+# imported by core/coordinator.py on the coordinator startup path, so
+# module-scope torch/transformers imports made every coordinator import pay
+# their full import cost (optional_import() imports the real module when
+# installed). Both are used inside methods only (annotations are deferred by
+# the future import above), so resolution is deferred to first use via the
+# helpers and module __getattr__ below.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def _get_auto_tokenizer():
+    """Resolve transformers.AutoTokenizer on first use."""
+    cached = globals().get("AutoTokenizer")
+    if cached is not None:
+        return cached
+    try:
+        import importlib
+
+        _tok = importlib.import_module("transformers").AutoTokenizer
+    except ImportError:
+        return None
+    globals()["AutoTokenizer"] = _tok
+    return _tok
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    if name == "AutoTokenizer":
+        return _get_auto_tokenizer()
+    raise AttributeError(f"module 'distllm.core.inference_engine' has no attribute {name!r}")
+
 
 try:
     from distllm.models.partitioner import ModelPartitioner, get_model_info
@@ -87,6 +126,7 @@ from distllm.core.strategies import (  # noqa: E402
     _DistributedStrategy,
     _LocalStrategy,
     _PromptLookupStrategy,
+    _RemoteHttpStrategy,
     _SpeculativeStrategy,
 )
 
@@ -115,11 +155,17 @@ class InferenceEngine:
         draft_model_fn=None,
         draft_model_fns: list | None = None,
         cache_dir: str | None = None,
+        remote_backend: Any | None = None,
     ):
         self.model_name = model_name
         self.dtype = dtype
         # Where HuggingFace downloads land; None keeps the library default.
         self.cache_dir = cache_dir
+        # NEW-3: optional generate-only remote backend adapter (e.g.
+        # OllamaBackendAdapter).  When set, _select_strategy() routes every
+        # request through RemoteHttpStrategy and the local/distributed
+        # strategies are never used (remote wins over local_partitioner).
+        self._remote_backend = remote_backend
         # O-02: never forward an ambiguous None to from_pretrained — HF
         # treats a repo as trusted when None is allowed to leak through the
         # deep loader's own defaulting. Explicit caller value wins; else
@@ -185,6 +231,7 @@ class InferenceEngine:
         self._distributed_spec_strategy = _DistributedSpeculativeStrategy(self)
         self._distributed_strategy = _DistributedStrategy(self)
         self._prompt_lookup_strategy = _PromptLookupStrategy(self)
+        self._remote_strategy = _RemoteHttpStrategy(self)
 
     @property
     def _node_order(self):
@@ -206,7 +253,13 @@ class InferenceEngine:
             cache_dir=self.cache_dir,
         )
         self.local_partitioner.load_full_model()
-        self.tokenizer = AutoTokenizer.from_pretrained(
+        auto_tokenizer = _get_auto_tokenizer()
+        if auto_tokenizer is None:
+            raise ImportError(
+                "transformers and torch required for model loading. "
+                "Install with: pip install distributed-llm[self-hosted]"
+            )
+        self.tokenizer = auto_tokenizer.from_pretrained(
             self.model_name,
             trust_remote_code=self.trust_remote_code,
             revision=self.model_revision,
@@ -238,7 +291,7 @@ class InferenceEngine:
             )
             head_dim = int(info.get("head_dim") or 64)
             num_blocks = int(os.environ.get("DISTLLM_PAGED_NUM_BLOCKS", "1024"))
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            device = "cuda" if _get_torch().cuda.is_available() else "cpu"
             self._paged_mgr = PagedAttentionManager(
                 num_blocks=num_blocks,
                 block_size=16,
@@ -277,6 +330,7 @@ class InferenceEngine:
             # Create a small dummy prompt
             dummy_prompt = "Hello" * 2
             dummy_ids = self.tokenizer.encode(dummy_prompt, return_tensors="pt")
+            torch = _get_torch()
             if hasattr(dummy_ids, 'to') and torch.cuda.is_available():
                 dummy_ids = dummy_ids.to("cuda")
 
@@ -322,6 +376,7 @@ class InferenceEngine:
         (a causal LM's next-token logits depend only on the prefix, which the
         cache encodes exactly).
         """
+        torch = _get_torch()
         model = self.local_partitioner.full_model
         prompt_len = input_ids.shape[-1]
         generated = torch.zeros(
@@ -375,6 +430,19 @@ class InferenceEngine:
     def _select_strategy(self, spec_method: str | None = None) -> GenerationStrategy:
         """Select the generation strategy based on current engine configuration.
 
+        Precedence (highest first):
+
+        1. ``remote_backend`` — a generate-only backend adapter set at
+           construction (NEW-3) always serves through ``RemoteHttpStrategy``.
+           It wins over every in-process path, including ``local_partitioner``
+           and per-request ``spec_method`` overrides (a remote generate-only
+           backend cannot run speculative decoding; the override is ignored
+           with a debug log rather than routing to a strategy with no model
+           or nodes behind it).
+        2. Per-request ``spec_method`` override.
+        3. Cluster default: prompt-lookup for local, draft+target spec,
+           remote-draft spec, else plain distributed.
+
         Args:
             spec_method: Per-request override for the speculative decoder
                 (``"greedy"``, ``"ngram"``, ``"medusa"``, ``"tree"``,
@@ -382,6 +450,14 @@ class InferenceEngine:
                 — the engine picks the best strategy automatically based on
                 the model and draft-model configuration.
         """
+        if getattr(self, "_remote_backend", None) is not None:
+            if spec_method:
+                logger.debug(
+                    f"spec_method='{spec_method}' ignored: remote backend "
+                    "adapter is active"
+                )
+            return self._remote_strategy
+
         # Per-request override: map method names to strategy instances.
         # Unknown / unsupported values fall through to the cluster default
         # so a typo doesn't break generation — we log the override but pick
@@ -672,6 +748,7 @@ class InferenceEngine:
 
         gen_id = request_id or str(uuid.uuid4())
 
+        torch = _get_torch()
         input_ids = self.tokenizer.encode(prompt, return_tensors="pt")
         prompt_len = input_ids.shape[-1]
         total_len = prompt_len + max_new_tokens

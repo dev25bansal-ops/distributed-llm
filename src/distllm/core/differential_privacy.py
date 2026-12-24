@@ -15,12 +15,30 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from loguru import logger
 
 from distllm._optional_deps import optional_import
 
-torch = optional_import("torch")
-from loguru import logger
+if TYPE_CHECKING:
+    import torch
+
+
+def _torch():
+    """Resolve torch lazily.
+
+    Importing this module must not pull torch into the process: it is an
+    optional ([self-hosted]) dependency, and this module is imported from
+    startup paths and DP tooling that often need only the config classes or
+    ``InputAnonymizer``. ``from __future__ import annotations`` keeps the
+    ``torch.Tensor`` annotations lazy, so the only runtime uses are inside
+    ``DifferentialPrivacy``'s tensor methods — resolving torch there keeps
+    module import torch-free and still raises the
+    ``MissingOptionalDependency`` RuntimeError naming the install hint when
+    torch is absent and a tensor method is actually called.
+    """
+    return optional_import("torch")
 
 
 @dataclass
@@ -79,7 +97,7 @@ class DifferentialPrivacy:
             return tensor.clone()
 
         clipped = self.clip_tensor(tensor)
-        noise = torch.randn_like(clipped) * sigma
+        noise = _torch().randn_like(clipped) * sigma
         return clipped + noise
 
     def add_noise_to_kv_cache(
@@ -102,7 +120,7 @@ class DifferentialPrivacy:
 
     def clip_tensor(self, tensor: torch.Tensor) -> torch.Tensor:
         """Clip tensor norm to max_grad_norm for bounded sensitivity."""
-        norm = torch.norm(tensor)
+        norm = _torch().norm(tensor)
         if norm > self._config.max_grad_norm:
             tensor = tensor * (self._config.max_grad_norm / norm)
         return tensor

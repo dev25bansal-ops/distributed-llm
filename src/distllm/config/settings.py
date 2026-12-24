@@ -12,7 +12,7 @@ from pydantic import Field, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from distllm.config._application import AgentSettings, PluginSettings, RAGSettings
-from distllm.config._backends import LlamacppSettings, VLLMSettings
+from distllm.config._backends import LlamacppSettings, OllamaSettings, VLLMSettings
 from distllm.config._cache import (
     CachePersistenceSettings,
     CacheSettings,
@@ -134,6 +134,7 @@ __all__ = [
     "WideAreaSettings",
     "VLLMSettings",
     "LlamacppSettings",
+    "OllamaSettings",
     "RouteRuleSettings",
     "ChatRouterSettings",
     "HardwareSettings",
@@ -234,6 +235,7 @@ class DistLLMSettings(BaseSettings):
     hardware: HardwareSettings = Field(default_factory=HardwareSettings)
     vllm: VLLMSettings = Field(default_factory=VLLMSettings)
     llamacpp: LlamacppSettings = Field(default_factory=LlamacppSettings)
+    ollama: OllamaSettings = Field(default_factory=OllamaSettings)
     wide_area: WideAreaSettings = Field(default_factory=WideAreaSettings)
     defragmentation: DefragmentationSettings = Field(default_factory=DefragmentationSettings)
 

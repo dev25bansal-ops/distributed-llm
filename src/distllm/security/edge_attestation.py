@@ -37,11 +37,11 @@ The decision contract is what is proven and reused by ``federation.py``.
 
 from __future__ import annotations
 
-import enum
 import hmac
 import json
 import secrets
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 # Reuse A4's SVID verifier as one of the attestation proofs.  The import is
@@ -61,7 +61,7 @@ SCAFFOLD_MARKER = "SCAFFOLD"
 EDGE_MARKER = "EDGE"
 
 
-class DeviceKind(str, enum.Enum):
+class DeviceKind(StrEnum):
     """The class of edge device joining federation.
 
     Each kind shares the same policy (mTLS + attestation required) but the

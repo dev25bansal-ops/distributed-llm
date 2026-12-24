@@ -103,15 +103,34 @@ class VLLMNodeAdapter(BackendAdapter):
         self.state = BackendState.UNINITIALIZED
 
     def load_model(self):
-        """Initialize the vLLM engine. Must be called before any forward pass."""
-        from vllm import LLM
+        """Initialize the vLLM engine. Must be called before any forward pass.
 
+        Raises ``ModelLoadError`` when the ``vllm`` package is not installed
+        or when the engine fails to initialise (``OOMError`` on OOM signals).
+        """
         self.state = BackendState.LOADING
 
         logger.info(
             f"[VLLM] Loading model {self.model_name} "
             f"{f'(layers {self.layer_start}-{self.layer_end})' if self._is_pipeline_mode else '(full model)'}"
         )
+
+        # Import inside the load path: a missing optional SDK is a load
+        # failure like any other and must surface as the documented
+        # ModelLoadError, not as a bare ModuleNotFoundError escaping the
+        # adapter contract.
+        try:
+            from vllm import LLM
+        except ImportError as e:
+            self._llm = None
+            self._tokenizer = None
+            self.state = BackendState.ERROR
+            logger.error(f"[VLLM] vllm package not installed: {e}")
+            raise ModelLoadError(
+                self.model_name,
+                "vllm package is not installed — install the vllm extra "
+                f"(pip install 'distllm[vllm]') to use the vLLM backend: {e}",
+            ) from e
 
         try:
             self._llm = LLM(model=self.model_name, **self._config)
@@ -299,26 +318,69 @@ class VLLMNodeAdapter(BackendAdapter):
 
     def generate(
         self,
-        prompts: list[str],
+        prompt: str | list[str],
+        max_tokens: int | Any = 256,
+        temperature: float = 0.7,
         sampling_params: Any | None = None,
-    ) -> list[Any]:
-        """Direct vLLM generation API for single-node use.
+        **kwargs: Any,
+    ) -> str | list[Any]:
+        """Generate text — supports the protocol single-prompt shape and the legacy batch shape.
+
+        Protocol shape (protocol.py:144-157)::
+
+            generate(prompt: str, max_tokens: int = 256, temperature: float = 0.7) -> str
+
+        A single ``str`` prompt builds a ``SamplingParams(temperature=...,
+        max_tokens=...)`` internally and returns the generated text.
+
+        Legacy batch shape (kept for existing callers)::
+
+            generate(prompts: list[str], sampling_params=None) -> list[RequestOutput]
+
+        The second positional argument keeps the historical ``sampling_params``
+        meaning: a non-int value there (e.g. a ``SamplingParams`` instance) is
+        treated as ``sampling_params``, not as ``max_tokens``.
 
         Args:
-            prompts: List of text prompts.
-            sampling_params: vLLM SamplingParams object. Uses defaults if None.
+            prompt: A single prompt string (protocol shape), or a list of
+                prompts (batch shape).
+            max_tokens: Protocol shape: max tokens to generate.
+            temperature: Protocol shape: sampling temperature.
+            sampling_params: vLLM SamplingParams object (batch shape or override).
+            **kwargs: Forwarded to ``SamplingParams`` when built internally.
 
         Returns:
-            List of vLLM RequestOutput objects.
+            ``str`` for a single-prompt call; a list of vLLM RequestOutput
+            objects for a list-of-prompts call.
         """
         if self._llm is None:
             raise ModelLoadError("vllm", "vLLM not loaded. Call load_model() first.")
 
+        # Historical positional form: generate(prompts, sampling_params).
+        if max_tokens is not None and not isinstance(max_tokens, int):
+            if sampling_params is not None:
+                raise TypeError(
+                    "generate() got sampling_params twice: the second positional "
+                    "argument is not an int (looks like a SamplingParams object) "
+                    "and sampling_params= was also given"
+                )
+            sampling_params = max_tokens
+            max_tokens = 256
+        if max_tokens is None:
+            max_tokens = 256
+
         from vllm import SamplingParams
         if sampling_params is None:
-            sampling_params = SamplingParams(temperature=0.7, max_tokens=256)
+            sampling_params = SamplingParams(
+                temperature=temperature, max_tokens=max_tokens, **kwargs
+            )
 
-        return self._llm.generate(prompts, sampling_params)
+        single = isinstance(prompt, str)
+        prompts = [prompt] if single else list(prompt)
+        outputs = self._llm.generate(prompts, sampling_params)
+        if single:
+            return outputs[0].outputs[0].text
+        return outputs
 
     async def async_generate(
         self,
@@ -375,17 +437,26 @@ class VLLMNodeAdapter(BackendAdapter):
 
     def generate_stream(
         self,
-        prompts: list[str],
+        prompt: str | list[str],
+        max_tokens: int | Any = 256,
+        temperature: float = 0.7,
         sampling_params: Any | None = None,
+        **kwargs: Any,
     ):
         """Streaming generation using vLLM's stream API.
 
-        Yields tokens as they are generated, enabling real-time
-        response streaming for chat applications.
+        Accepts the protocol single-prompt shape
+        ``generate_stream(prompt, max_tokens=..., temperature=...)`` as well as
+        the legacy ``generate_stream(prompts: list[str], sampling_params)``
+        batch shape (a non-int second positional argument is treated as
+        ``sampling_params``).
 
         Args:
-            prompts: List of text prompts.
+            prompt: A single prompt string, or a list of prompts.
+            max_tokens: Protocol shape: max tokens to generate.
+            temperature: Protocol shape: sampling temperature.
             sampling_params: vLLM SamplingParams object.
+            **kwargs: Forwarded to ``SamplingParams`` when built internally.
 
         Yields:
             vLLM RequestOutput objects as tokens are generated.
@@ -393,10 +464,26 @@ class VLLMNodeAdapter(BackendAdapter):
         if self._llm is None:
             raise ModelLoadError("vllm", "vLLM not loaded. Call load_model() first.")
 
+        # Historical positional form: generate_stream(prompts, sampling_params).
+        if max_tokens is not None and not isinstance(max_tokens, int):
+            if sampling_params is not None:
+                raise TypeError(
+                    "generate_stream() got sampling_params twice: the second "
+                    "positional argument is not an int and sampling_params= "
+                    "was also given"
+                )
+            sampling_params = max_tokens
+            max_tokens = 256
+        if max_tokens is None:
+            max_tokens = 256
+
         from vllm import SamplingParams
         if sampling_params is None:
-            sampling_params = SamplingParams(temperature=0.7, max_tokens=256)
+            sampling_params = SamplingParams(
+                temperature=temperature, max_tokens=max_tokens, **kwargs
+            )
 
+        prompts = [prompt] if isinstance(prompt, str) else list(prompt)
         for output in self._llm.generate(prompts, sampling_params, stream=True):
             yield output
 

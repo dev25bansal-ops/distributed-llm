@@ -8,8 +8,11 @@
 name: Nightly Integration + Soak
 
 on:
-  schedule:
-    - cron: "17 3 * * *"  # 03:17 UTC daily
+  # Automatic schedule removed: every job below is `runs-on: [self-hosted, gpu]`
+  # and no self-hosted GPU runner is registered, so the nightly cron only
+  # queued forever and was cancelled after 24h (same reason gpu-tests.yml
+  # is manual-only). Re-add the schedule once a GPU runner is registered.
+  # Run manually: gh workflow run nightly-integration.yml
   workflow_dispatch:
     inputs:
       soak_minutes:
@@ -26,6 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Start cluster (coordinator + 2 workers)
         run: |
           docker compose -f ${{ env.COMPOSE_FILE }} up --build -d coordinator node_0 node_1
@@ -35,18 +43,39 @@ jobs:
           done
           curl -sf http://localhost:8000/v1/health || { echo "Cluster failed to start"; exit 1; }
 
+      # node_pb2*.py are gitignored build products; on a fresh runner checkout
+      # tests/dist/integration/test_federation_suite.py and test_wan_scenario.py
+      # die at collection with "ImportError: cannot import name 'node_pb2'".
+      # Mirrors ci.yml's docker-compose-integration job.
+      - uses: ./.github/actions/generate-protobuf
+
       - name: Run multi-node integration tests
+        env:
+          # tests/dist/integration/* read TEST_API_KEY (not API_KEY); the
+          # compose stack sets API_KEY=integration-test-api-key on the
+          # coordinator (tests/dist/integration/docker-compose.yml).
+          TEST_API_KEY: integration-test-api-key
         run: |
-          pip install httpx pytest
+          # pytest-timeout: the command passes --timeout=600, and without the
+          # plugin pytest rejects the flag outright (exit 4). Correctness half:
+          # tests/conftest.py imports distllm (federation_suite imports
+          # distllm.dist), so the package itself must be installed.
+          pip install httpx pytest pytest-timeout
+          pip install -e ".[testing]"
           python -m pytest tests/dist/integration/ -v -k "not chaos" --timeout=600
 
       - name: Soak test (sustained traffic to surface leaks, §6.6.3/M16)
+        env:
+          # Belongs to the compose stack (API_KEY=integration-test-api-key),
+          # not the host env: without it locust sends no Authorization
+          # header and every non-exempt request 401s -> 100% failure rate.
+          API_KEY: integration-test-api-key
         run: |
           pip install locust
           locust -f tests/load/locust/locustfile.py \
             --headless -u 20 -r 2 --run-time ${{ env.SOAK_MINUTES }}m \
             --host http://localhost:8000 \
-            --csv tests/load/results/soak --csv-full-body \
+            --csv tests/load/results/soak --csv-full-history \
             --stop-timeout 10
         continue-on-error: false
 

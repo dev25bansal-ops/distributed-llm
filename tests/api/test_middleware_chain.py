@@ -22,7 +22,7 @@ pytest.skip(
     allow_module_level=True,
 )
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from distllm.api.middleware import (

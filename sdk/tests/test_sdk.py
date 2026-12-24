@@ -469,6 +469,7 @@ def test_public_api_exports():
         "UsageInfo", "ClientStats", "CallStats",
         "ApiError", "AuthenticationError", "RateLimitError", "TimeoutError",
         "ModelNotFoundError", "ServiceUnavailableError", "InvalidRequestError",
+        "UnsupportedEndpointError",
         "__version__",
     }
     assert set(public_api) == expected

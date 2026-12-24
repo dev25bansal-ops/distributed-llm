@@ -95,6 +95,22 @@ def _wait_for_posts(client: _RecordingClient, count: int, timeout: float = 5.0) 
     return len(client.posts) >= count
 
 
+def _wait_for_warning(sink: "_WarningSink", needle: str, timeout: float = 5.0) -> bool:
+    """Poll the sink until a WARNING containing *needle* arrives.
+
+    The replication loop appends the POST inside _RecordingClient.post() and
+    only logs the WARNING after it returns, so checking sink.messages the
+    instant the 2nd POST is recorded races the loop's next line (flaked on
+    Windows 3.12 CI, run 51426824475).
+    """
+    deadline = threading.Event()
+    for _ in range(int(timeout * 50)):
+        if any(needle in m for m in sink.messages):
+            return True
+        deadline.wait(0.02)
+    return any(needle in m for m in sink.messages)
+
+
 # ── CoordinatorElection sender ────────────────────────────────────────────
 
 
@@ -148,11 +164,10 @@ def test_election_replication_failure_logged_at_warning(monkeypatch):
         # Simulate the receiver's fail-closed rejection.
         client.status_code = 403
         assert _wait_for_posts(client, 2)
-        assert any(
-            "peer-c" in m for m in sink.messages
-        ), (
+        assert _wait_for_warning(sink, "peer-c"), (
             "Replication failures must be visible at WARNING level "
-            "(were debug-only, so silent 403s went unnoticed)"
+            f"(were debug-only, so silent 403s went unnoticed); "
+            f"captured: {sink.messages!r}"
         )
     finally:
         logger.remove(handler_id)

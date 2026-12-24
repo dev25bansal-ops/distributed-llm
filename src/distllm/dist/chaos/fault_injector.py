@@ -929,8 +929,9 @@ class ChaosTemplate:
                             "name": "check-node-health",
                             "type": "httpProbe",
                             "httpProbe": {
+                                # Do not emit insecureSkipVerify: an HTTPS
+                                # probe must verify the node certificate.
                                 "url": f"http://{target_node}:50051/healthz",
-                                "insecureSkipVerify": True,
                             },
                         },
                     ],

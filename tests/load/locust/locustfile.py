@@ -59,7 +59,7 @@ def random_prompt():
 # --- Event Hooks ---
 
 
-@events.test_start.add_context
+@events.test_start.add_listener
 def on_test_start(environment, **kwargs):
     """Log test configuration at start."""
     print(f"\n{'='*60}")
@@ -71,7 +71,7 @@ def on_test_start(environment, **kwargs):
     print(f"{'='*60}\n")
 
 
-@events.test_stop.add_context
+@events.test_stop.add_listener
 def on_test_stop(environment, **kwargs):
     """Print summary statistics at end."""
     stats = environment.runner.stats
@@ -331,7 +331,11 @@ class StressUser(HttpUser):
                 {"role": "system", "content": "You are a helpful AI assistant."},
                 {"role": "user", "content": random_prompt()},
             ],
-            "max_tokens": 256,
+            # Honor the MAX_TOKENS cap: CI sets MAX_TOKENS=16 on the CPU
+            # runner, but a hardcoded 256 here kept generating long
+            # completions in the same Aggregated bucket as the 16-token
+            # bursts (shared default name), defeating the cap.
+            "max_tokens": min(256, MAX_TOKENS),
             "temperature": TEMPERATURE,
             "stream": False,
         }

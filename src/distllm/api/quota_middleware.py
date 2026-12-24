@@ -7,9 +7,10 @@ usage for billing.
 Integrates with the ``UsageMeter`` and the role-based auth system
 to attribute usage to API keys and tenants.
 
-Mounted in ``server.py`` immediately after AuthMiddleware executes
-(registered before it in code so Starlette makes it inner), gated by
-``DISTLLM_QUOTA_ENABLED`` (default "1" = on).
+Mounted from the ``MIDDLEWARE_ORDER`` table in ``server.py`` after
+AuthMiddleware executes (inside Auth, so ``request.state`` carries the
+authenticated identity), gated by ``DISTLLM_QUOTA_ENABLED`` (default
+"1" = on).
 """
 
 from __future__ import annotations
@@ -177,8 +178,8 @@ class QuotaMiddleware(BaseHTTPMiddleware):
     Requires ``request.state.tenant_id`` (SSO requests) or
     ``request.state.api_key_id`` (API-key requests) to be set by earlier
     middleware — i.e. it must execute AFTER AuthMiddleware.  In server.py
-    it is registered BEFORE ``add_middleware(AuthMiddleware)``, which under
-    Starlette's prepend semantics places it inside (after) auth.
+    it is a row in the ``MIDDLEWARE_ORDER`` table placed inside (after)
+    ``auth`` (see the table's placement rationale).
 
     Tenant attribution falls back ``tenant_id`` -> ``api_key_id`` ->
     ``"anonymous"`` because AuthMiddleware sets only ``api_key_*`` fields.

@@ -37,7 +37,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from loguru import logger
@@ -62,7 +62,7 @@ except Exception:  # pragma: no cover
     _HAVE_CRYPTO = False
 
 
-class PluginCapability(str, Enum):
+class PluginCapability(StrEnum):
     """Capabilities a plugin may request (least-privilege, deny-by-default)."""
 
     FILESYSTEM_READ = "filesystem_read"
@@ -228,7 +228,7 @@ _CAP_NAMES = {c.value for c in PluginCapability}
 # default (``off`` is also available for explicit opt-out / back-compat).
 # ─────────────────────────────────────────────────────────────────────────────
 
-class IsolationLevel(str, Enum):
+class IsolationLevel(StrEnum):
     """Granularity of in-process plugin isolation applied by ``run_isolated``.
 
     * ``FULL``   — setrlimit + unshare(CLONE_NEWNET) + seccomp-bpf (Linux).

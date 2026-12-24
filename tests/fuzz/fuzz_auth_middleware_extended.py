@@ -49,13 +49,11 @@ from hypothesis import (  # noqa: E402
     HealthCheck,
 )
 
-# Activate dev/insecure mode so module-level auth bootstraps without an
-# external key.  ``PYTEST_CURRENT_TEST`` is set automatically by pytest,
-# which is itself sufficient for the API middleware to allow instantiation
-# during tests, but we set DEV_MODE explicitly for clarity.
-os.environ.setdefault("DISTLLM_DEV_MODE", "1")
-os.environ.setdefault("DISTLLM_NO_AUTH", "0")
-os.environ.setdefault("DISABLE_AUTH", "0")
+# No module-level env mutation: pytest sets ``PYTEST_CURRENT_TEST`` for the
+# duration of each test, which is sufficient for the API middleware to allow
+# instantiation during tests.  (A module-level ``DISTLLM_DEV_MODE`` /
+# ``DISABLE_AUTH`` set at import time leaked into every later test in the
+# same pytest session.)
 
 from distllm.api.ip_utils import get_client_ip  # noqa: E402
 

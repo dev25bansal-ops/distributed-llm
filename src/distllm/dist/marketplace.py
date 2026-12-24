@@ -154,6 +154,11 @@ class MarketplaceJob:
     cost_accumulated: float = 0.0
     started_at: float = 0.0
     completed_at: float = 0.0
+    # High-resolution monotonic start/stop (perf_counter) used for billing
+    # duration: wall-clock started_at/completed_at can fall in the same
+    # ~15.6 ms Windows tick, making a fast job free (duration_hours == 0).
+    _started_mono: float = 0.0
+    _completed_mono: float = 0.0
 
     # Metadata
     created_at: float = field(default_factory=time.time)
@@ -162,6 +167,8 @@ class MarketplaceJob:
 
     @property
     def duration_hours(self) -> float:
+        if self._started_mono and self._completed_mono:
+            return max(0.0, self._completed_mono - self._started_mono) / 3600.0
         if self.started_at and self.completed_at:
             return (self.completed_at - self.started_at) / 3600.0
         if self.started_at:
@@ -614,6 +621,7 @@ class Marketplace:
                 return False
             job.status = JobStatus.RUNNING
             job.started_at = time.time()
+            job._started_mono = time.perf_counter()
 
         self._persist_job(job)
         self._emit("job.started", {
@@ -632,6 +640,7 @@ class Marketplace:
 
             job.status = JobStatus.COMPLETED
             job.completed_at = time.time()
+            job._completed_mono = time.perf_counter()
             job.tokens_generated = tokens_generated
 
             # Calculate cost

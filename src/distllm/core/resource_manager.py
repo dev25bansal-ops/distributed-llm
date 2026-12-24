@@ -400,7 +400,7 @@ class ResourceManager:
             sock.settimeout(timeout)
             self._conn_pool.put(host, port, sock)
             return True
-        except (OSError, ConnectionError, socket.timeout):
+        except (TimeoutError, OSError, ConnectionError):
             # Connection failed — remove any stale pooled connections
             self._conn_pool.remove(host, port)
             return False
@@ -414,7 +414,7 @@ class ResourceManager:
             )
             await self._async_conn_pool.put(host, port, writer)
             return True
-        except (OSError, ConnectionError, asyncio.TimeoutError):
+        except (TimeoutError, OSError, ConnectionError):
             await self._async_conn_pool.remove(host, port)
             return False
 

@@ -30,7 +30,7 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -121,7 +121,7 @@ def _ensure_dev_ca() -> tuple[bytes, bytes]:
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "DistLLM-DEV"),
             x509.NameAttribute(NameOID.COMMON_NAME, "DistLLM Dev SPIFFE CA"),
         ])
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cert = (
             x509.CertificateBuilder()
             .subject_name(subject)
@@ -189,7 +189,7 @@ def issue_svid(identity: PeerIdentity, ca_key: bytes | None = None) -> SVID:
 
     leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     spiffe_id = identity.spiffe_id
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(x509.Name([
@@ -335,7 +335,7 @@ def verify_svid(svid_pem: str, trust_domain: str | None = None,
             return False
 
     # (4) time validity.
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if now < cert.not_valid_before_utc or now > cert.not_valid_after_utc:
         return False
 

@@ -749,3 +749,69 @@ class TestModuleExports:
         import distllm.dist.worker as w
 
         assert w._validate_state_dict_keys is _validate_state_dict_keys
+
+
+# ---------------------------------------------------------------------------
+# Worker main(): DISTLLM_CLUSTER_KEY env fallback without a config file
+# ---------------------------------------------------------------------------
+
+
+class TestWorkerMainClusterKeyEnvFallback:
+    """The worker's env-only startup must honor DISTLLM_CLUSTER_KEY.
+
+    Regression: the env fallback lived inside `if settings is not None:`, so
+    a container/config-less worker started with only env vars got
+    cluster_key=None and its gRPC servicer fail-closed rejected every RPC —
+    the coordinator's health probes evicted the node and every generate()
+    raised "No nodes registered in the pipeline".
+    """
+
+    def _run_main(self, monkeypatch, argv_tail, env):
+        import sys
+
+        import distllm.dist.worker as w
+
+        captured: dict = {}
+
+        class FakeNode:
+            def __init__(self, **kwargs):
+                captured["init"] = kwargs
+                self.cluster_key = None
+
+            def start(self, **kwargs):
+                captured["start"] = kwargs
+
+        monkeypatch.setattr(w, "WorkerNode", FakeNode)
+        monkeypatch.setattr(sys, "argv", ["distllm-node", *argv_tail])
+        monkeypatch.delenv("DISTLLM_CLUSTER_KEY", raising=False)
+        monkeypatch.delenv("CLUSTER_KEY", raising=False)
+        monkeypatch.delenv("DISTLLM_CONFIG", raising=False)
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        # Ensure the config resolver finds no config file for this run.
+        from distllm.config.resolver import ConfigResolver
+
+        monkeypatch.setattr(
+            ConfigResolver, "_resolve_config_path", classmethod(lambda cls, *a, **k: None)
+        )
+        w.main()
+        return captured
+
+    def test_env_cluster_key_reaches_worker_start_without_config(self, monkeypatch):
+        captured = self._run_main(
+            monkeypatch,
+            ["--node-id", "n1", "--model", "m", "--port", "50051",
+             "--start-layer", "0", "--end-layer", "3", "--total-layers", "8"],
+            {"DISTLLM_CLUSTER_KEY": "integration-test-key"},
+        )
+        assert captured["start"]["cluster_key"] == "integration-test-key"
+
+    def test_cli_cluster_key_still_wins(self, monkeypatch):
+        captured = self._run_main(
+            monkeypatch,
+            ["--node-id", "n1", "--model", "m", "--port", "50051",
+             "--start-layer", "0", "--end-layer", "3", "--total-layers", "8",
+             "--cluster-key", "cli-key"],
+            {"DISTLLM_CLUSTER_KEY": "env-key"},
+        )
+        assert captured["start"]["cluster_key"] == "cli-key"

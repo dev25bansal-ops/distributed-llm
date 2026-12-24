@@ -79,13 +79,13 @@ optional cross-cluster federation, and an optional HA standby coordinator.
 | KV-cache poisoning across nodes | KV integrity checks + Merkle digests | Present — `src/distllm/dist/merkle.py`, `cache_digest.py`; tests `tests/security/test_kv_cache_integrity.py`, `test_cache_poisoning.py`. Mechanism not re-read line-by-line this pass |
 | Malicious model/plugin supply chain | HF revision pinning helper (`DISTLLM_MODEL_REVISION`, hard-require mode); plugin manifests signed with Ed25519 and verified before load | Verified for helpers — `src/distllm/security/utils.py:14-36`, `src/distllm/core/plugin_sandbox.py`. Sandbox runtime isolation not audited this pass |
 | Cache-entry tampering across tenants | tenant-scoped cache keys | Fixed + adversarially verified 2026-08-11; regression test `tests/security/test_cache_plugin_tenant_isolation.py` |
-| Dedup-cache poisoning | `DedupMiddleware` exists; internal audit still lists a dedup authentication bypass as an **open release blocker** | Open — see gaps |
+| Dedup-cache poisoning | `DedupMiddleware` runs INSIDE `AuthMiddleware` (`MIDDLEWARE_ORDER` row `dedup`) and fingerprints are namespaced by the authenticated `api_key_id` (`dedup.py::_FingerprintCache.fingerprint(tenant_id=...)`). Ordering and tenant isolation locked by `tests/api/test_middleware_order.py` (unauthenticated replay of a seeded entry gets 401; other-tenant entries are not served) | Fixed — ARCH-1 ordering refactor 2026-12-22; the 2026-08-11 audit's dedup-bypass blocker is closed |
 
 ### Repudiation
 
 | Threat | Mitigation | Status |
 |---|---|---|
-| "We never sent that prompt" disputes | Request-ID middleware on every response; prompt-injection audit log setting (`DISTLLM_INJECTION_AUDIT_LOG`) | Partially verified — middleware wired at `server.py:687`; audit log is local-file based |
+| "We never sent that prompt" disputes | Request-ID middleware on every response (including 401/403/429/413 rejections — it sits outside Auth); prompt-injection audit log setting (`DISTLLM_INJECTION_AUDIT_LOG`) | Partially verified — `RequestIDMiddleware` = `MIDDLEWARE_ORDER` row `request_id`; `PromptInjectionMiddleware` = row `prompt_injection`; audit log is local-file based |
 | Tampered/PII-leaking logs | Log-redaction module (`LogRedactor`, `RedactingFilter`) installed at server startup via `_init_observability()` in `api/server.py` | **Verified — wired at live startup path (2026-11-05)** — `install_global_redaction()` called during FastAPI lifespan; covers loguru core patcher + stdlib root handler filter. Residual gap: `record["exception"]` (traceback text) is unscrubbed |
 
 ### Information disclosure
@@ -103,10 +103,10 @@ optional cross-cluster federation, and an optional HA standby coordinator.
 | Threat | Mitigation | Status |
 |---|---|---|
 | API-key brute force | per-IP failed-auth rate limiter escalates to 429 lockout | Verified — `src/distllm/api/middleware.py:287-329` |
-| Request floods | unified request rate limiter + backpressure + circuit breaker middlewares | Wired — `server.py:692, 900, 906` |
-| Oversized payloads | request size limit middleware; gRPC message caps; protobuf input-size validation (batch ≤1024, hidden dim ≤16384, seq ≤131072, layers ≤256) | Verified — `server.py:809`, `node_service.py:116-120, 155-158` |
-| Slow-loris / hung handlers | timeout middleware | Wired — `server.py:662` |
-| Unauthenticated CPU burn via injection scanner | none effective — scanner runs outermost relative to auth (repo's own audit flags ordering) | Open gap |
+| Request floods | unified request rate limiter + backpressure + circuit breaker middlewares | Wired — `MIDDLEWARE_ORDER` rows `request_rate_limit`, `backpressure`, `circuit_breaker` |
+| Oversized payloads | request size limit middleware; gRPC message caps; protobuf input-size validation (batch ≤1024, hidden dim ≤16384, seq ≤131072, layers ≤256) | Verified — `MIDDLEWARE_ORDER` row `request_size_limit` (413, now carries security/CORS headers), `node_service.py:116-120, 155-158` |
+| Slow-loris / hung handlers | timeout middleware | Wired — `MIDDLEWARE_ORDER` row `timeout` (innermost) |
+| Unauthenticated CPU burn via injection scanner | `PromptInjectionMiddleware` runs INSIDE `AuthMiddleware` (`MIDDLEWARE_ORDER` row `prompt_injection`, and inside `request_rate_limit`): an unauthenticated request is rejected 401 by Auth before the classifier runs (the 403 `prompt_injection_detected` is only reachable by an authenticated caller) | Fixed — ARCH-1 ordering refactor 2026-12-22; locked by `tests/api/test_middleware_order.py::test_prompt_injection_runs_after_auth` |
 | DHT/gossip floods | HMAC requirement blocks unauthenticated senders *when secrets are configured* | Conditional |
 
 ### Elevation of Privilege
@@ -162,14 +162,22 @@ Honest list of things this threat model cannot claim today:
 5. **WAF is implemented but not attached.** `WAFMiddleware`
    (`src/distllm/api/waf.py`) has no default registration in `server.py`;
    deployments must call `add_waf_middleware()` themselves.
-6. **Middleware ordering exposes pre-auth scanning.** `PromptInjectionMiddleware`
-   is registered after `AuthMiddleware` in `server.py` (lines 682 vs 698),
-   which makes it run *before* auth in Starlette's wrapping order —
-   unauthenticated requests consume classifier CPU. The repo's own
-   `api/strategic_report.md` tracks this.
+6. **Middleware ordering — FIXED (ARCH-1, 2026-12-22).** All user middleware
+   is registered from the single ordered `MIDDLEWARE_ORDER` table in
+   `src/distllm/api/server.py` (`SsoMiddleware` outermost via `setup_sso`).
+   `PromptInjectionMiddleware`, `RequestRateLimitMiddleware`,
+   `DocsAuthMiddleware`, `QuotaMiddleware` and `DedupMiddleware` execute
+   INSIDE `AuthMiddleware`, so unauthenticated requests get 401 from Auth
+   before the injection classifier, limiter or caches see them; the old
+   "pre-auth scanning" gap is closed and locked by
+   `tests/api/test_middleware_order.py` +
+   `tests/api/test_middleware_order_assertion.py`. (`api/strategic_report.md`
+   and `api/api_audit_report.md` are historical snapshots of the 2026-07-16
+   state.)
 7. **Known open release blockers from the internal audit** (2026-08-11):
-   dedup-middleware authentication bypass and sibling-cache token issues
-   remain unfixed at time of writing.
+   the dedup-middleware authentication bypass is closed (Auth wraps Dedup;
+   tenant-scoped fingerprints — see the Dedup-cache poisoning row). The
+   sibling-cache token issue remains as recorded at time of writing.
 8. **Single shared cluster key.** Any single compromised worker can impersonate
    the coordinator toward every other worker; there is no per-node gRPC
    identity unless TLS client certs are deployed.

@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from loguru import logger
 
@@ -157,6 +157,25 @@ class ChannelPool:
 channel_pool = ChannelPool()
 
 
+def _pool_key(target: str, use_tls: bool, ca_cert: str | None) -> str:
+    """Channel-pool key for *target* under the requested transport security.
+
+    SEC-4 (Comprehensive Analysis 2026-12-12 §2.2): the pool used to key
+    channels by bare ``host:port``, so a channel created with TLS could be
+    silently reused for a later ``use_tls=False`` request to the same
+    target (and vice versa) — the caller's explicit transport choice was
+    ignored on a pool hit. Plaintext keeps the legacy bare key (existing
+    tests and ``ref_count("host:port")`` probes depend on it); TLS keys
+    carry a discriminator, including the CA identity when one is given,
+    so channels validated against different roots never share either.
+    """
+    if not use_tls:
+        return target
+    if ca_cert:
+        return f"{target}|tls|ca:{ca_cert}"
+    return f"{target}|tls"
+
+
 def reset_channel_pool() -> None:
     """Close all tracked channels and empty the pool.
 
@@ -173,10 +192,24 @@ class NodeClient:
     stub: node_pb2_grpc.NodeServiceStub
     cluster_key: str | None = None
     _target: str = ""
+    _closed: bool = field(default=False, init=False, repr=False)
 
     def close(self) -> None:
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
         try:
-            channel_pool.decrement_ref(self._target)
+            if self._target and channel_pool.ref_count(self._target) is not None:
+                # Pooled channel: release our reference only. The pool closes
+                # the channel itself when the last holder releases it.
+                # Closing the shared channel here unconditionally tore it out
+                # from under concurrent pipeline hops (20 in-flight requests
+                # share one channel per node): the other 19 RPCs failed, the
+                # circuit breaker opened, and the whole cluster went 503.
+                channel_pool.decrement_ref(self._target)
+                return
+            # Not pooled (direct construction or pool cleared externally):
+            # this client owns the channel and closes it.
             self.channel.close()
         except Exception:
             # CQ-08: best-effort: failure is non-fatal (optional capability / telemetry / cleanup).
@@ -224,15 +257,17 @@ def create_node_client(host: str, port: int,
     """
     _require_grpc()
     target = f"{host}:{port}"
+    key = _pool_key(target, use_tls, ca_cert)
 
-    # Check channel pool first
-    entry = channel_pool.increment_ref(target)
+    # Check channel pool first (keyed by transport security: a TLS channel
+    # is never served to a plaintext request and vice versa — SEC-4).
+    entry = channel_pool.increment_ref(key)
     if entry is not None:
         channel, _ = entry
         stub = node_pb2_grpc.NodeServiceStub(channel)
         logger.debug(f"gRPC client reusing pooled connection to {target}")
         client = NodeClient(channel=channel, stub=stub, cluster_key=cluster_key)
-        client._target = target
+        client._target = key
         return client
 
     MAX_MSG_SIZE = 100 * 1024 * 1024  # 100 MB — must match server setting
@@ -260,12 +295,12 @@ def create_node_client(host: str, port: int,
 
     # Atomically insert -- handles the race when another thread
     # created a channel for the same target simultaneously.
-    channel = channel_pool.set_if_absent(target, channel)
+    channel = channel_pool.set_if_absent(key, channel)
     stub = node_pb2_grpc.NodeServiceStub(channel)
     logger.debug(f"gRPC client connected to {target}")
 
     client = NodeClient(channel=channel, stub=stub, cluster_key=cluster_key)
-    client._target = target
+    client._target = key
     return client
 
 
@@ -382,10 +417,22 @@ def _verify_weight_payload(payload: bytes,
 
     Returns the payload on success, or ``None`` (after logging).
     """
+    # Hostile wire types (None/int/metadata=None) are rejected like any other
+    # invalid transfer rather than raising and aborting the caller.
+    if not isinstance(payload, (bytes, bytearray)):
+        logger.error(f"{context_desc}: weight payload is not bytes — rejecting transfer")
+        return None
+    if not isinstance(metadata_keys, dict):
+        logger.error(f"{context_desc}: weight metadata is not a mapping — rejecting transfer")
+        return None
+    payload = bytes(payload)
     context = f"{context_desc} ({len(payload)} bytes)"
 
     legacy_checksum = metadata_keys.get(LEGACY_CHECKSUM_METADATA_KEY)
     if legacy_checksum:
+        if not isinstance(legacy_checksum, str) or not legacy_checksum.isascii():
+            logger.error(f"{context}: malformed checksum metadata — rejecting corrupted transfer")
+            return None
         actual_checksum = hashlib.sha256(payload).hexdigest()
         if actual_checksum != legacy_checksum:
             logger.error(
@@ -403,6 +450,14 @@ def _verify_weight_payload(payload: bytes,
                 f"{context}: peer sent no {WEIGHTS_HMAC_METADATA_KEY} tag — "
                 "weight transfer rejected (fail-closed). Upgrade the serving "
                 "node to a DistLLM version that signs weight payloads."
+            )
+            return None
+        # hmac.compare_digest raises TypeError on non-str and non-ASCII str
+        # arguments — reject those tags cleanly instead of raising.
+        if not isinstance(expected_hmac, str) or not expected_hmac.isascii():
+            logger.error(
+                f"{context}: malformed {WEIGHTS_HMAC_METADATA_KEY} tag — "
+                "rejecting transfer"
             )
             return None
         computed = compute_weights_hmac(

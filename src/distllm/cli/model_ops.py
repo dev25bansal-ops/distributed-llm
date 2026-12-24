@@ -69,7 +69,7 @@ def _pull_model(
     dest = download_dir or kwargs.get("cache_dir", "(default HuggingFace cache)")
     console.print(f"Downloading [cyan]{model_id}[/cyan] to {dest} ...")
     try:
-        path = snapshot_download(**kwargs)
+        path = snapshot_download(**kwargs)  # nosec B615 - kwargs built only from typed repo_id/revision/local_dir params above; no user-controlled keys reach the call
     except Exception as exc:
         # Offline / gated repo / typo all land here; name the model so the
         # message is actionable rather than a bare hub traceback.
@@ -130,7 +130,17 @@ def _tokenize_text(text: str, model: str, host: str, port: int, no_server: bool)
             with client_for(host, port, timeout=10.0, connect_timeout=0.75) as client:
                 resp = client.post("/v1/tokenize", json={"model": model, "input": text})
                 if resp.status_code == 200:
-                    return int(resp.json()["input_tokens"])
+                    n = int(resp.json()["input_tokens"])
+                    # --model is user input and may contain Rich markup
+                    # characters (e.g. "[/dim]"), which would raise
+                    # MarkupError or be silently swallowed as a tag.
+                    from rich.markup import escape
+
+                    console.print(
+                        f"{n} tokens [dim](server: {escape(model)})[/dim]",
+                        highlight=False,
+                    )
+                    return n
                 if resp.status_code == 503:
                     pass  # server without tiktoken -> try local below
                 else:

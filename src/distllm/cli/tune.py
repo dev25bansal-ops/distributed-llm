@@ -617,7 +617,11 @@ def run_tune_batch(
                     )
                     raise SystemExit(1)
                 for _ in range(3):  # 3 samples per batch size
-                    start = time.monotonic()
+                    # perf_counter (ns resolution, CPU-time-grade): monotonic()
+                    # on Windows CI ticks at ~15.6 ms, so a fast mocked/local
+                    # POST could measure 0.0 s and the throughput division
+                    # below raised ZeroDivisionError.
+                    start = time.perf_counter()
                     try:
                         resp = client.post(
                             f"http://{host}:{port}/v1/completions",
@@ -629,7 +633,7 @@ def run_tune_batch(
                             },
                         )
                         resp.raise_for_status()
-                        latencies.append(time.monotonic() - start)
+                        latencies.append(time.perf_counter() - start)
                     except Exception:
                         # CQ-08: count the failure and continue (reported at the end); do not abort the batch.
                         errors += 1
@@ -637,8 +641,15 @@ def run_tune_batch(
             if latencies:
                 avg_s = sum(latencies) / len(latencies)
                 avg_lat: float | None = avg_s * 1000
-                tps: float | None = (32 * bs) / avg_s
-                console.print(f"avg {avg_lat:.0f}ms, ~{tps:.1f} tok/s")
+                # Even perf_counter can return an identical value twice on a
+                # very fast mocked call (or a frozen/virtualized clock). Guard
+                # the division so a zero-width sample records tps=None (valid
+                # JSON null) instead of crashing the whole tune command.
+                tps: float | None = (32 * bs) / avg_s if avg_s > 0 else None
+                if tps is not None:
+                    console.print(f"avg {avg_lat:.0f}ms, ~{tps:.1f} tok/s")
+                else:
+                    console.print(f"avg {avg_lat:.0f}ms, ~n/a tok/s")
             else:
                 # A probe with zero successful samples has no measured latency.
                 # Represent it as null in the report — never inf/NaN, which are
@@ -678,7 +689,15 @@ def run_tune_batch(
     viable = [r for r in valid if r["avg_latency_ms"] <= target_latency_ms and r["errors"] == 0]
 
     if viable:
-        best = max(viable, key=lambda r: r["throughput_tok_s"])
+        # throughput_tok_s is None only for a zero-width sample (guarded
+        # above); sort those last so a real measurement always wins.
+        best = max(
+            viable,
+            key=lambda r: (
+                r["throughput_tok_s"] is not None,
+                r["throughput_tok_s"] if r["throughput_tok_s"] is not None else 0.0,
+            ),
+        )
     else:
         # Fall back to lowest-latency result that has a real sample
         best = min(valid, key=lambda r: r["avg_latency_ms"])
@@ -738,7 +757,11 @@ def run_tune_batch(
         "max_tokens_per_batch",
         str(recommended_max_tokens) if recommended_max_tokens is not None else "unknown",
     )
-    table.add_row("Expected throughput", f"{best.get('throughput_tok_s', 0):.1f} tok/s")
+    best_tps = best.get("throughput_tok_s")
+    table.add_row(
+        "Expected throughput",
+        f"{best_tps:.1f} tok/s" if best_tps is not None else "n/a tok/s",
+    )
     table.add_row("Expected latency", f"{best.get('avg_latency_ms', 0):.0f} ms")
     console.print(table)
 

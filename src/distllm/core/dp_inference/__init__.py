@@ -604,7 +604,10 @@ class DifferentialPrivacyInference:
             if temperature == 0:
                 return noisy_logits.argmax(dim=-1)
             probs = torch.softmax(noisy_logits / temperature, dim=-1)
-            return torch.multinomial(probs, num_samples=1)
+            # squeeze(-1) so a (batch, 1) multinomial draw is a 1-D tensor of
+            # token ids, matching the argmax branch's shape (and the
+            # `_dp_sample` contract: "Sampled token ID (scalar tensor)").
+            return torch.multinomial(probs, num_samples=1).squeeze(-1)
 
     def _estimate_epsilon_cost(self, sigma: float, num_tokens: int) -> float:
         """Estimate the privacy cost (epsilon) for *num_tokens* tokens.

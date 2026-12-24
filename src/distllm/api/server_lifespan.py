@@ -109,6 +109,15 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     _init_observability()
 
+    # DISTLLM_DEBUG_MIDDLEWARE=1: log the effective middleware chain at startup.
+    # The import-time call in server.py runs before setup_logging() reconfigures
+    # loguru (logger.remove() drops the default stderr sink); repeating it here
+    # guarantees the line lands in the configured JSON/loki sink.
+    if os.environ.get("DISTLLM_DEBUG_MIDDLEWARE") == "1":
+        from distllm.api.server import log_middleware_chain
+
+        log_middleware_chain()
+
     # Initialize plugin system and register built-in plugins
     plugin_config = {"verify_plugins": getattr(state, "verify_plugins", False)}
     state.plugin_system = PluginSystem(config=plugin_config)

@@ -1,4 +1,4 @@
 {
-  "total_coverage": 0.0,
-  "note": "bootstrap baseline; ratchet records real coverage on first CI run"
+  "total_coverage": 11.39,
+  "note": "Bounded local sample measured 2026-12-23 from tests/security, tests/api/test_cost_middleware.py, and tests/dist/test_node_client.py: PYTHONPATH=src python -m pytest tests/security tests/api/test_cost_middleware.py tests/dist/test_node_client.py -q --cov=distllm --cov-report=xml -p no:cacheprovider. 522 passed, 3 skipped; coverage.xml line-rate 0.1139 (12817 of 112483 lines). Conservative bootstrap floor from this bounded sample, not a full-suite measurement; promote the guarded master CI baseline artifact after review."
 }

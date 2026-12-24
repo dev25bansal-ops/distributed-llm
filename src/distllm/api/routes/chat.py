@@ -26,6 +26,7 @@ from ..streaming import (
     _stream_zero_tokens,
     ensure_streaming_available,
 )
+from ..tool_calling import ToolCallingEngine as _ToolCallingEngine
 
 # Shorthand used in route ``responses={...}`` dicts so Swagger UI renders the
 # concrete error envelope every failure path returns.
@@ -33,285 +34,6 @@ ERR_ENTRY = error_openapi_entry
 
 # Module-level structured output engine for post-hoc validation
 _so_engine = StructuredOutputEngine()
-
-
-class _ToolCallingEngine:
-    """Tool-calling engine that parses and executes OpenAI-format tool calls.
-
-    Supports two formats:
-    1. JSON block: {"tool_calls": [...]}
-    2. XML-style: <tool_call>{"name": "...", "arguments": {...}}</tool_call>
-
-    Tool execution:
-    - Register callable handlers via register_tool(name, func)
-    - execute_tool_calls() dispatches to registered handlers
-    - Unregistered tools return a diagnostic message
-    """
-
-    def __init__(self):
-        self._registered_tools: dict[str, callable] = {}
-
-    def register_tool(self, name: str, func: callable) -> None:
-        """Register a callable handler for a tool name."""
-        self._registered_tools[name] = func
-
-    def register_tools_from_schemas(self, tools: list[dict]) -> None:
-        """Register tools from OpenAI-format tool schemas.
-
-        Only registers tools that have a 'handler' key in their metadata.
-        """
-        for tool in tools:
-            func_def = tool.get("function", tool)
-            name = func_def.get("name", "")
-            handler = tool.get("handler") or func_def.get("handler")
-            if handler and callable(handler):
-                self._registered_tools[name] = handler
-
-    def parse_schemas(self, tools):
-        return list(tools) if tools else []
-
-    def build_tool_prompt(self, schemas, messages, tool_choice="auto"):
-        prompts = []
-        for msg in messages:
-            role = msg.get("role", "user")
-            content = msg.get("content", "")
-            prompts.append(f"{role}: {content}")
-
-        tool_descriptions = []
-        for tool in schemas:
-            func = tool.get("function", tool)
-            name = func.get("name", "unknown")
-            desc = func.get("description", "")
-            params = func.get("parameters", {})
-            tool_descriptions.append(f"- {name}: {desc}\n  Parameters: {params}")
-
-        tool_section = "Available tools:\n" + "\n".join(tool_descriptions)
-        tool_section += '\n\nTo call a tool, respond with: {"tool_calls": [{"id": "call_<id>", "type": "function", "function": {"name": "<name>", "arguments": "<json>"}}]}'
-        return "\n".join(prompts) + "\n\n" + tool_section, None
-
-    def has_tool_calls(self, text):
-        if not text:
-            return False
-        # Check for JSON tool_calls format
-        if '"tool_calls"' in text and '"function"' in text:
-            return True
-        # Check for XML-style format
-        if "<tool_call>" in text and "</tool_call>" in text:
-            return True
-        return False
-
-    def extract_tool_calls(self, text):
-        if not text:
-            return []
-        calls = []
-        try:
-            import json
-            import re
-            # C-09: Use regex to find JSON objects containing tool_calls
-            # This is more robust than brace-matching which fails on nested JSON
-            json_pattern = r'\{(?:[^{}]|(?:\{[^{}]*\}))*\}'
-            for match in re.finditer(json_pattern, text):
-                try:
-                    obj = json.loads(match.group())
-                    raw_calls = obj.get("tool_calls", [])
-                    if not raw_calls:
-                        continue
-                    for tc in raw_calls:
-                        func = tc.get("function", {})
-                        name = func.get("name", "")
-                        args_str = func.get("arguments", "{}")
-                        try:
-                            args = json.loads(args_str) if isinstance(args_str, str) else args_str
-                        except json.JSONDecodeError:
-                            args = {"raw": args_str}
-                        calls.append({
-                            "id": tc.get("id", f"call_{uuid.uuid4().hex[:24]}"),
-                            "type": "function",
-                            "function": {"name": name, "arguments": args},
-                        })
-                    break  # Found tool_calls, stop
-                except json.JSONDecodeError:
-                    continue
-        except (json.JSONDecodeError, ValueError, AttributeError):
-            pass
-
-        # Try XML-style format
-        if not calls:
-            import re
-            xml_pattern = r'<tool_call>(.*?)</tool_call>'
-            matches = re.findall(xml_pattern, text, re.DOTALL)
-            for match in matches:
-                try:
-                    import json
-                    obj = json.loads(match.strip())
-                    name = obj.get("name", "")
-                    args = obj.get("arguments", {})
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except json.JSONDecodeError:
-                            args = {"raw": args}
-                    calls.append({
-                        "id": f"call_{uuid.uuid4().hex[:24]}",
-                        "type": "function",
-                        "function": {"name": name, "arguments": args},
-                    })
-                except (json.JSONDecodeError, ValueError):
-                    continue
-
-        return calls
-
-    def enforce_tool_choice(self, choice, calls):
-        if not calls:
-            return calls
-        if choice == "none":
-            return []
-        if choice == "required":
-            return calls
-        if isinstance(choice, dict) and choice.get("type") == "function":
-            func_name = choice.get("function", {}).get("name", "")
-            return [c for c in calls if c.get("function", {}).get("name") == func_name]
-        return calls
-
-    def execute_tool_calls(self, calls, timeout_s: float = 30.0):
-        """Execute tool calls using registered handlers.
-
-        For each call, looks up the function name in the registered tools
-        registry. If a handler is found, calls it with the arguments.
-        Otherwise returns a diagnostic message.
-
-        All calls are submitted to one shared bounded executor up front so
-        parallel tool calls of a single assistant turn actually run
-        concurrently. Results are returned in submission order; each call keeps
-        its own ``timeout_s`` deadline.
-
-        Returns:
-            List of tool result dicts with tool_call_id, role, and content.
-        """
-        import concurrent.futures as _cf
-
-        from ..tool_executor import get_tool_executor
-
-        if not calls:
-            return []
-
-        executor = get_tool_executor()
-        pending: list[tuple[int, str, str, Any]] = []  # (index, tool_call_id, name, future)
-        results: list[dict | None] = [None] * len(calls)
-
-        for index, call in enumerate(calls):
-            func = call.get("function", {})
-            name = func.get("name", "")
-            args = func.get("arguments", {})
-            tool_call_id = call.get("id", f"call_{uuid.uuid4().hex[:24]}")
-
-            handler = self._registered_tools.get(name)
-            if not handler:
-                results[index] = {
-                    "tool_call_id": tool_call_id,
-                    "role": "tool",
-                    "content": f"Tool '{name}' is not registered. Available tools: {list(self._registered_tools.keys())}",
-                }
-                continue
-
-            try:
-                if isinstance(args, dict):
-                    invoke = functools.partial(handler, **args)
-                elif isinstance(args, str):
-                    parsed_args = json.loads(args)
-                    invoke = functools.partial(handler, **parsed_args)
-                else:
-                    invoke = functools.partial(handler, args)
-            except Exception as e:
-                # CQ-08: tool failure is recorded in the results payload (visible to the LLM); other tool calls still run.
-                results[index] = {
-                    "tool_call_id": tool_call_id,
-                    "role": "tool",
-                    "content": f"Error executing tool '{name}': {e}",
-                }
-                continue
-
-            try:
-                future = executor.submit(invoke)
-            except RuntimeError:
-                # Pool was shut down underneath us; fall back to inline.
-                try:
-                    results[index] = {
-                        "tool_call_id": tool_call_id,
-                        "role": "tool",
-                        "content": str(invoke()),
-                    }
-                except Exception as inline_e:
-                    # CQ-08: tool failure is recorded in the results payload (visible to the LLM); other tool calls still run.
-                    results[index] = {
-                        "tool_call_id": tool_call_id,
-                        "role": "tool",
-                        "content": f"Error executing tool '{name}': {inline_e}",
-                    }
-                continue
-            pending.append((index, tool_call_id, name, future))
-
-        for index, tool_call_id, name, future in pending:
-            try:
-                result = future.result(timeout=timeout_s)
-                results[index] = {
-                    "tool_call_id": tool_call_id,
-                    "role": "tool",
-                    "content": str(result),
-                }
-            except _cf.TimeoutError:
-                future.cancel()
-                results[index] = {
-                    "tool_call_id": tool_call_id,
-                    "role": "tool",
-                    "content": f"Error executing tool '{name}': timed out after {timeout_s}s",
-                }
-            except Exception as e:
-                # CQ-08: tool failure is recorded in the results payload (visible to the LLM); other tool calls still run.
-                results[index] = {
-                    "tool_call_id": tool_call_id,
-                    "role": "tool",
-                    "content": f"Error executing tool '{name}': {e}",
-                }
-
-        return results
-
-    def should_continue_after_tool_calls(self, calls, results):
-        # C-10: Continue if we got tool results to inject into the conversation
-        return bool(results) and any(r.get("content") for r in results)
-
-    def inject_tool_results(self, messages, result, calls, results):
-        # H-09: Build proper OpenAI-compatible tool response with individual
-        # tool_call_ids per result message instead of dumping str(results)
-        new_messages = list(messages)
-        # Add assistant message with tool_calls
-        assistant_msg = {"role": "assistant", "content": result or None}
-        if result:
-            assistant_msg["content"] = result
-        if calls:
-            assistant_msg["tool_calls"] = [
-                {
-                    "id": tc.get("id", f"call_{uuid.uuid4().hex[:24]}"),
-                    "type": "function",
-                    "function": {
-                        "name": tc.get("function", {}).get("name", ""),
-                        "arguments": tc.get("function", {}).get("arguments", ""),
-                    },
-                }
-                for i, tc in enumerate(calls)
-            ]
-        new_messages.append(assistant_msg)
-        # Add individual tool result messages
-        for i, tc in enumerate(calls):
-            tc_id = tc.get("id", f"call_{uuid.uuid4().hex[:24]}")
-            result_content = results[i].get("content", str(results)) if i < len(results) else str(results)
-            new_messages.append({
-                "tool_call_id": tc_id,
-                "role": "tool",
-                "content": result_content,
-            })
-        return new_messages
-
 
 router = APIRouter(tags=["chat"])
 
@@ -560,8 +282,9 @@ class ChatCompletionResponse(BaseModel):
             },
         },
         400: ERR_ENTRY("Model not found, adapter not found, or invalid request", type_="invalid_request_error", code="400"),
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
-        403: ERR_ENTRY("Authenticated but not permitted (e.g. non-admin using X-Model-Router bypass)", type_="auth_error", code="forbidden"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup — unauthenticated requests always get 401", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Authenticated but not permitted (e.g. non-admin using X-Model-Router bypass) — or blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded or tokenizer not available", type_="service_unavailable", code="503"),
         504: ERR_ENTRY("Request exceeded the 300s inference timeout", type_="timeout_error", code="504"),
@@ -895,7 +618,7 @@ async def chat_completions(
 
                 # Second generation pass with tool results
                 # H-08: Use remaining budget instead of original max_tokens
-                remaining = body.max_tokens - len(coord.tokenizer.encode(generated)) if coord.tokenizer else body.max_tokens
+                remaining = (body.max_tokens - len(coord.tokenizer.encode(generated))) if coord.tokenizer else max(1, body.max_tokens - (len(generated) // 4))
                 final_result = await asyncio.to_thread(
                     coord.generate,
                     final_prompt,
@@ -909,9 +632,28 @@ async def chat_completions(
 
     # Compute token counts
     if coord.tokenizer is None:
-        raise HTTPException(status_code=503, detail="Tokenizer not loaded")
-    prompt_tokens = len(coord.tokenizer.encode(prompt))
-    completion_tokens = len(coord.tokenizer.encode(generated))
+        # NEW-3: a remote backend coordinator (e.g. Ollama) has no local
+        # tokenizer — its model_name is a server-side tag, not a HF repo.
+        # Estimate counts with the same conservative char heuristic the
+        # context guard uses rather than failing the completion with a 503.
+        from ..context_guard import estimate_tokens_without_tokenizer
+
+        remote_backend = None
+        try:
+            from distllm.core.strategies.remote_http import get_remote_backend
+
+            remote_backend = get_remote_backend(coord)
+        except Exception:
+            remote_backend = None
+        if remote_backend is None:
+            raise HTTPException(status_code=503, detail="Tokenizer not loaded")
+        prompt_tokens = estimate_tokens_without_tokenizer(prompt)
+        completion_tokens = (
+            estimate_tokens_without_tokenizer(generated) if generated else 0
+        )
+    else:
+        prompt_tokens = len(coord.tokenizer.encode(prompt))
+        completion_tokens = len(coord.tokenizer.encode(generated))
 
     # Build response message
     response_message = {"role": "assistant"}
@@ -998,10 +740,12 @@ class ChatCompletionResponseV2(ChatCompletionResponse):
     response_model=ChatCompletionResponseV2,
     responses={
         400: ERR_ENTRY("Model not found, adapter not found, or invalid request", type_="invalid_request_error", code="400"),
-        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`); checked before rate limiting, prompt-injection scanning and dedup", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Blocked by PromptInjectionMiddleware (error: prompt_injection_detected, score >= 0.9)", type_="auth_error", code="forbidden"),
+        413: ERR_ENTRY("Request body exceeds the size limit", type_="request_too_large", code="413"),
         429: ERR_ENTRY("Rate limit or auth-failure limit exceeded; retry after the interval in the error body", type_="rate_limit_error", code="rate_limit_exceeded"),
         503: ERR_ENTRY("No model loaded or tokenizer not available", type_="service_unavailable", code="503"),
-        504: ERR_ENTRY("Request exceeded the 300s inference timeout", type_="timeout_error", code="504"),
+        504: ERR_ENTRY("Inference timeout exceeded", type_="timeout_error", code="504"),
     },
 )
 async def chat_completions_v2(request: Request, body: ChatCompletionRequest):

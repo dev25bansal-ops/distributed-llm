@@ -502,6 +502,48 @@ class TestPrefixCacheConcurrent:
         s = c.stats()
         assert s["prefix_cache_entries"] >= 0
 
+    def test_lookup_survives_concurrent_eviction(self):
+        """A lookup that compared an entry must not KeyError if store evicts it."""
+        c = PrefixCache(max_entries=1, min_prefix_len=1)
+        c.store([1, 2], {"v": 1})
+        compared = threading.Event()
+        evicted = threading.Event()
+
+        class _BlockingTTLPolicy:
+            def get_expired_keys(self, keys):
+                return []
+
+            def is_expired(self, key):
+                compared.set()
+                assert evicted.wait(timeout=5)
+                return False
+
+            def record_access(self, key):
+                pass
+
+            def remove(self, key):
+                pass
+
+        # is_expired runs after the unlocked cache read but before the hit
+        # update, giving the competing store a deterministic eviction window.
+        c._ttl_policy = _BlockingTTLPolicy()
+        errors: list[Exception] = []
+
+        def reader():
+            try:
+                c.lookup([1, 2, 0])
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+        assert compared.wait(timeout=5)
+        c.store([2, 3], {"v": 2})
+        evicted.set()
+        thread.join(timeout=5)
+
+        assert not errors, errors
+
     def test_stats_consistent_under_concurrent_load(self):
         c = PrefixCache(max_entries=500, min_prefix_len=1)
         n_threads = 6

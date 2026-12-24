@@ -648,8 +648,16 @@ class TestAsyncConnectionPoolIsValid:
         )
         assert pool._is_valid(conn, now=30.0) is False
 
-    def test_valid_exactly_at_age_boundary(self) -> None:
-        """A connection created exactly max_age_s ago should be valid (non-strict)."""
+    def test_invalid_exactly_at_age_boundary(self) -> None:
+        """A connection created max_age_s ago is expired (inclusive boundary).
+
+        The boundary is inclusive (``now - created_at >= max_age_s``) so a
+        zero max_age expires immediately even on a coarse Windows clock tick
+        (see test_get_evicts_stale_connection_by_age). The old non-strict
+        boundary treated age == max_age_s as still valid, which let a
+        stale connection survive one extra get() when the clock ticked
+        unevenly between put() and get().
+        """
         pool = AsyncConnectionPool(max_age_s=10)
         writer = StubStreamWriter()
         conn = AsyncPooledConnection(
@@ -659,8 +667,8 @@ class TestAsyncConnectionPoolIsValid:
             last_used=0.0,
             use_count=1,
         )
-        # now - created_at == max_age_s, not > max_age_s => valid
-        assert pool._is_valid(conn, now=10.0) is True
+        # now - created_at == max_age_s => expired
+        assert pool._is_valid(conn, now=10.0) is False
 
 
 # ===================================================================

@@ -28,13 +28,16 @@ before calling ``await request.json()`` or ``await request.body()``::
 
 Registration
 ------------
-Register this middleware **last** (after every other ``add_middleware`` call)
-so it becomes the outermost middleware and reads the body before anything
-else touches the ASGI receive stream::
+In ``distllm.api.server`` this middleware is a row in the ordered
+``MIDDLEWARE_ORDER`` table (do not call ``app.add_middleware`` directly):
+it sits OUTSIDE the auth/rate-limit/CSRF/injection/dedup layers, so it reads
+and caches the body before any of them touch the ASGI receive stream, while
+the security-header/CORS/tracing layers stay outside it.  If you mount it on
+a custom app, register it after the layers that must run inside it (Starlette
+``add_middleware`` prepends — last registered = outermost)::
 
-    app.add_middleware(...)   # all existing middleware
-    app.add_middleware(...)
-    app.add_middleware(BodyCacheMiddleware)  # outermost — reads body first
+    app.add_middleware(...)   # inner middleware (auth, rate limit, ...)
+    app.add_middleware(BodyCacheMiddleware)  # outer — reads body first
 """
 
 from __future__ import annotations

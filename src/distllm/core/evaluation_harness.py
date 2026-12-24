@@ -33,7 +33,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +71,7 @@ _MTBENCH_SYSTEM_PROMPT = (
 # ---------------------------------------------------------------------------
 
 
-class EvalBenchmark(str, Enum):
+class EvalBenchmark(StrEnum):
     """Supported evaluation benchmarks."""
     MMLU = "mmlu"
     GSM8K = "gsm8k"
@@ -80,7 +80,7 @@ class EvalBenchmark(str, Enum):
     ARENA = "arena"
 
 
-class EvalStatus(str, Enum):
+class EvalStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"

@@ -28,7 +28,7 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -95,7 +95,7 @@ class IpfsBackend(PluginDistributionBackend):
 
     def fetch(self, identifier: str) -> str:
         url = self.gateway.rstrip("/") + "/" + identifier.lstrip("/")
-        with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310 - operator-configured gateway
+        with urllib.request.urlopen(url, timeout=30) as resp:  # nosec B310 - gateway is operator-configured (DISTLLM_IPFS_GATEWAY or constructor arg), HTTPS by default; CID is a content hash, not a URL
             data = resp.read()
         if self.cache_dir is None:
             import tempfile
@@ -126,7 +126,7 @@ def get_distribution_backend(name: str | None = None) -> PluginDistributionBacke
     raise ValueError(f"unknown plugin distribution backend: {name!r}")
 
 
-class PluginCategory(str, Enum):
+class PluginCategory(StrEnum):
     """Plugin category types."""
     BACKEND = "backend"           # Inference backend (vLLM, TRT-LLM, etc.)
     ROUTING = "routing"           # Model routing strategy

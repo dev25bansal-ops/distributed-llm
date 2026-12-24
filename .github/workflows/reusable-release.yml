@@ -81,7 +81,11 @@ jobs:
       - name: Build npm package
         if: ${{ inputs.npm-publish }}
         working-directory: ${{ inputs.npm-package-path }}
-        run: npm ci && npm run build 2>/dev/null || npm pack
+        # `npm pack` writes the tarball into the working directory (sdk/js),
+        # not into a dist/ folder, so --pack-destination puts it where the
+        # upload and publish steps read it from. The old `build || pack`
+        # skipped `npm pack` entirely whenever the build succeeded.
+        run: npm ci && npm run build && mkdir -p dist && npm pack --pack-destination dist
         env:
           NODE_AUTH_TOKEN: ${{ secrets.npm-token }}
       - name: Build Rust crate
@@ -98,7 +102,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: npm-dist
-          path: dist/
+          path: ${{ inputs.npm-package-path }}/dist/*.tgz
       - name: Upload crate artifacts
         if: ${{ inputs.crate-publish }}
         uses: actions/upload-artifact@v4

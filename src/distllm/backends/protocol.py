@@ -74,6 +74,14 @@ class BackendAdapter(ABC):
         to return ``False``.
     """
 
+    # ── Lifecycle state ───────────────────────────────────────────────
+    # Class-level default so every adapter instance reports the documented
+    # initial state (BackendState docstring: "Adapters start UNINITIALIZED")
+    # without each subclass having to set it in __init__.  Adapters that
+    # track transitions assign ``self.state`` (see vllm/llamacpp, or the
+    # load_model()/shutdown() transitions in the others).
+    state: BackendState = BackendState.UNINITIALIZED
+
     # ── Capability ───────────────────────────────────────────────────
     # ``supports_forward`` is deliberately *not* abstract: third-party
     # adapters written before this split must keep working (they do

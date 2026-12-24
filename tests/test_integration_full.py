@@ -62,9 +62,9 @@ class TestConfigCLIIntegration:
         try:
             try:
                 ModelSettings(name="")
-            except ValidationError:
-                def _raise(*a, **kw):
-                    raise e
+            except ValidationError as e:
+                def _raise(*a, _exc=e, **kw):
+                    raise _exc
                 DistLLMSettings.validate_startup = _raise
             result = runner.invoke(app, ["config", "validate"])
             assert result.exit_code == 1

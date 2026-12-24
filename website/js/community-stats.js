@@ -141,7 +141,7 @@ export function initCommunityStats() {
     // Docker pulls
     const dockerEl = document.getElementById('dockerPulls');
     if (dockerEl) {
-        cachedFetch('docker', 'https://hub.docker.com/v2/repositories/distributed-llm/coordinator/',
+        cachedFetch('docker', 'https://hub.docker.com/v2/repositories/dev25bansal-ops/distributed-llm/',
             d => d?.pull_count || 0
         ).then(v => {
             dockerEl.textContent = v !== null ? formatCount(v) : 'Docker Hub';

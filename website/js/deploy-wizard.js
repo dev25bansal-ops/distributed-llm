@@ -71,31 +71,35 @@ function generateOutput() {
     const network = getVal('wizardStep2');
     const backend = getVal('wizardStep3');
 
-    const pipExtra = ['vllm', 'llamacpp', 'exllama'].includes(backend) ? '[backends]' : '';
-    const wanEnv = network === 'wan' ? 'export DISTLLM_WAN_ENABLED=true\nexport DISTLLM_WAN_TRANSPORT=quic\n\n' : '';
+    const pipExtra = ['vllm', 'llamacpp', 'exllama'].includes(backend) ? ',backends' : '';
+    const wanEnv = network === 'wan' ? 'export DISTLLM_WIDE_AREA__ENABLED=true\n\n' : '';
     const gpuCount = gpus === '1' ? 1 : gpus === '2' ? 2 : gpus === '3' ? 4 : 8;
 
     let dockerCompose = `# docker-compose.yml
 services:
   coordinator:
-    image: ghcr.io/distributed-llm/coordinator:latest
+    image: ghcr.io/dev25bansal-ops/distributed-llm:latest
+    environment:
+      - DISTLLM_ROLE=api
+      - API_KEY=\${API_KEY:?set API_KEY}
     ports:
       - "8000:8000"
       - "50050:50050"
-    command: distllm cluster start --model meta-llama/Llama-3.2-7B --port 50050 --api-port 8000`;
+    command: distllm-api --host 0.0.0.0 --port 8000 --model meta-llama/Llama-3.2-1B --local`;
 
     for (let i = 1; i < Math.min(gpuCount, 4); i++) {
         dockerCompose += `
   worker${i}:
-    image: ghcr.io/distributed-llm/worker:latest
+    image: ghcr.io/dev25bansal-ops/distributed-llm:latest
+    environment:
+      - DISTLLM_ROLE=worker
+      - DISTLLM_CLUSTER_KEY=\${DISTLLM_CLUSTER_KEY:-}
     deploy:
       resources:
         reservations:
           devices:
             - capabilities: [gpu]
-              # GPU index auto-detected by container runtime
-              # Override with: device_ids: ["0"] for specific GPU
-    command: distllm cluster join --coordinator coordinator --port 50050 --node-id worker${i}`;
+    command: distllm-node --model meta-llama/Llama-3.2-1B --coordinator-host coordinator --coordinator-port 50050 --node-id worker${i} --start-layer 0 --end-layer 1 --total-layers 2 --port 50051 --insecure`;
     }
 
     // Generate K8s manifest
@@ -106,8 +110,8 @@ metadata:
   name: distllm-config
   namespace: distllm
 data:
-  MODEL_NAME: "meta-llama/Llama-3.2-7B"
-  LOG_LEVEL: "INFO"
+  DISTLLM_MODEL__NAME: "meta-llama/Llama-3.2-1B"
+  DISTLLM_COORDINATOR__HOST: "0.0.0.0"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -126,7 +130,7 @@ spec:
     spec:
       containers:
       - name: coordinator
-        image: ghcr.io/distributed-llm/coordinator:latest
+        image: ghcr.io/dev25bansal-ops/distributed-llm:latest
         ports:
         - containerPort: 8000
         - containerPort: 50050
@@ -168,20 +172,23 @@ spec:
     spec:
       containers:
       - name: worker
-        image: ghcr.io/distributed-llm/worker:latest
+        image: ghcr.io/dev25bansal-ops/distributed-llm:latest
         resources:
           limits:
             nvidia.com/gpu: 1
-        envFrom:
-        - configMapRef:
-            name: distllm-config
-        command: ["distllm", "cluster", "join", "--coordinator", "distllm-coordinator", "--port", "50050"]`;
+        env:
+        - name: DISTLLM_ROLE
+          value: worker
+        command: ["distllm-node", "--model", "meta-llama/Llama-3.2-1B", "--coordinator-host", "distllm-coordinator", "--coordinator-port", "50050", "--start-layer", "0", "--end-layer", "1", "--total-layers", "2"]`;
 
     const cliCmd = `# Install
-pip install "distributed-llm${pipExtra}"
+pip install "distributed-llm[cli,self-hosted${pipExtra}]"
+
+# Set an API key (auth is always required)
+export API_KEY="choose-a-secret-value"
 
 # Start coordinator
-${wanEnv}distllm cluster start --model meta-llama/Llama-3.2-7B --qr
+${wanEnv}distllm cluster start --model meta-llama/Llama-3.2-1B --qr
 
 # Join from other machines
 distllm cluster join --discover`;

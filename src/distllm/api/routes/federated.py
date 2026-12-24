@@ -22,17 +22,43 @@ router = APIRouter(tags=["federated"], prefix="/v1/federated")
 # ── Request/Response Models ─────────────────────────────────────────────────
 
 class RegisterNodeRequest(BaseModel):
-    node_id: str = Field(..., description="Node identifier")
+    node_id: str = Field(..., min_length=1, description="Node identifier")
     dataset_size: int = Field(default=0, ge=0, description="Local dataset size")
     local_epochs: int = Field(default=3, ge=1, description="Training epochs per round")
     learning_rate: float = Field(default=2e-4, gt=0, description="Learning rate")
 
 
 class SubmitAdapterRequest(BaseModel):
-    node_id: str = Field(..., description="Submitting node ID")
-    adapter_path: str = Field(..., description="Path to trained adapter weights")
-    loss: float = Field(..., description="Final training loss")
+    node_id: str = Field(..., min_length=1, description="Submitting node ID")
+    adapter_path: str = Field(
+        ..., min_length=1, description="Path to trained adapter weights"
+    )
+    loss: float = Field(
+        ...,
+        gt=0,
+        allow_inf_nan=False,
+        description="Final training loss (finite positive number)",
+    )
     dataset_size: int = Field(default=0, ge=0, description="Dataset size used")
+    signature: str = Field(
+        default="",
+        description=(
+            "Base64 Ed25519 signature over "
+            "`node_id|round_id|adapter_path|loss|dataset_size`. Required "
+            "once the node's public key is registered (or when the "
+            "coordinator runs with require_signed_submissions=True)."
+        ),
+    )
+
+
+class RegisterPublicKeyRequest(BaseModel):
+    public_key: str = Field(
+        ...,
+        description=(
+            "Base64 Ed25519 public key (32 raw bytes, e.g. from "
+            "distllm.dist.byzantine._encode_public_key)"
+        ),
+    )
 
 
 class FederatedStatsResponse(BaseModel):
@@ -42,6 +68,7 @@ class FederatedStatsResponse(BaseModel):
     total_versions: int
     merge_strategy: str
     current_round: int | None = None
+    current_round_id: str | None = None
     current_round_status: str | None = None
     avg_loss_last_round: float | None = None
 
@@ -150,10 +177,70 @@ async def submit_adapter(req: SubmitAdapterRequest):
         adapter_path=req.adapter_path,
         loss=req.loss,
         dataset_size=req.dataset_size,
+        signature=req.signature,
     )
     if not accepted:
         raise HTTPException(status_code=400, detail="Adapter not accepted")
     return {"status": "submitted", "node_id": req.node_id}
+
+
+@router.post(
+    "/nodes/{node_id}/public-key",
+    dependencies=[Depends(require_role("admin"))],
+    summary="Register a node's Ed25519 public key for signed adapter submissions",
+    responses={
+        400: ERR_ENTRY("Public key is not a valid base64 Ed25519 key", type_="invalid_request_error", code="invalid_request"),
+        401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Authenticated but not permitted (requires the admin role)", type_="auth_error", code="forbidden"),
+        404: ERR_ENTRY("Node not registered for federated training", type_="invalid_request_error", code="not_found"),
+        422: ERR_ENTRY("Invalid payload (public_key missing)", type_="invalid_request_error", code="invalid_request"),
+        503: ERR_ENTRY("Federated training not available", type_="service_unavailable", code="503"),
+    },
+)
+async def register_node_public_key(node_id: str, req: RegisterPublicKeyRequest):
+    """Register the Ed25519 public key a node will sign submissions with.
+
+    Once a key is registered for ``node_id``, ``/rounds/submit`` requires a
+    valid base64 signature from that node (fail closed).
+
+    Re-registering replaces the stored key cleanly (key rotation): the old
+    key stops verifying immediately and the response reports
+    ``"replaced": true``.  Overwrite is an admin-only operation by the route
+    dependency above.
+    """
+    coordinator = g.get("federated_merge")
+    if not coordinator:
+        raise FeatureDisabledError("federated-training", "Federated training not available")
+
+    # Existence check: a key for a node that was never registered (or was
+    # unregistered) would be an orphaned credential.  Unregistering a node
+    # also drops its key, so this is the single place a key can be pinned.
+    try:
+        node_states = coordinator.get_node_states()
+    except AttributeError:
+        node_states = None
+    if node_states is not None and node_id not in node_states:
+        raise HTTPException(
+            status_code=404, detail=f"Node '{node_id}' not registered"
+        )
+
+    if not req.public_key.strip():
+        raise HTTPException(status_code=400, detail="Public key must not be empty")
+    try:
+        replaced = coordinator.register_node_public_key(
+            node_id, req.public_key.strip()
+        )
+    except (ValueError, TypeError) as exc:
+        # _decode_public_key raises ValueError/binascii.Error (subclass of
+        # ValueError) on malformed base64 or wrong-length keys.
+        raise HTTPException(
+            status_code=400, detail=f"Invalid Ed25519 public key: {exc}"
+        ) from exc
+    return {
+        "status": "registered",
+        "node_id": node_id,
+        "replaced": bool(replaced),
+    }
 
 
 @router.post(
@@ -182,9 +269,11 @@ async def merge_adapters():
 @router.get(
     "/stats",
     response_model=FederatedStatsResponse,
+    dependencies=[Depends(require_role("read-only"))],
     summary="Get federated training statistics",
     responses={
         401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Authenticated but not permitted (requires the read-only role)", type_="auth_error", code="forbidden"),
         503: ERR_ENTRY("Federated training not available", type_="service_unavailable", code="503"),
     },
 )
@@ -200,9 +289,11 @@ async def get_federated_stats():
 
 @router.get(
     "/versions",
+    dependencies=[Depends(require_role("read-only"))],
     summary="List adapter versions from federated training",
     responses={
         401: ERR_ENTRY("Missing or invalid API key (`Authorization: Bearer <key>`)", type_="auth_error", code="authentication_error"),
+        403: ERR_ENTRY("Authenticated but not permitted (requires the read-only role)", type_="auth_error", code="forbidden"),
         503: ERR_ENTRY("Federated training not available", type_="service_unavailable", code="503"),
     },
 )

@@ -16,7 +16,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, PrivateAttr
 
 from distllm.sdk import DistLLMClient, DistLLMClientSync
 from distllm.sdk.types import ChatCompletionResponse
@@ -139,20 +139,6 @@ class DistLLMChat(BaseChatModel):
     max_tokens: Optional[int] = None
     timeout: float = 120.0
     cache: Optional[bool] = None
-
-    # 4.1 — Federation-aware routing
-    federation_strategy: Optional[str] = Field(
-        default=None,
-        description="Federation routing strategy: 'latency', 'cost', or 'gpu_utilization'",
-    )
-    preferred_regions: list[str] = Field(
-        default_factory=list,
-        description="Preferred regions for federation routing",
-    )
-    spillover_enabled: bool = Field(
-        default=True,
-        description="Allow request spillover to federated peers when local cluster is busy",
-    )
 
     _client: DistLLMClientSync = PrivateAttr(default=None)
     _async_client: DistLLMClient = PrivateAttr(default=None)
@@ -433,13 +419,6 @@ class DistLLMChat(BaseChatModel):
         bound_tools = kwargs.pop("tools", None)
         if bound_tools:
             payload["tools"] = bound_tools
-        # 4.1 — Federation routing hints
-        if self.federation_strategy:
-            payload["federation_strategy"] = self.federation_strategy
-        if self.preferred_regions:
-            payload["preferred_regions"] = self.preferred_regions
-        if not self.spillover_enabled:
-            payload["spillover_enabled"] = False
         payload.update(kwargs)
         return payload
 

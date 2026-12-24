@@ -215,12 +215,42 @@ def _friendly_error(exc: BaseException) -> None:
     console.print("[dim]Run again with --verbose for the full traceback.[/dim]")
 
 
+def _warn_on_version_mismatch() -> None:
+    """Warn when the installed distribution does not match this source tree.
+
+    Compares importlib.metadata against ``distllm._SOURCE_VERSION`` (the
+    literal pyproject copy), not ``distllm.__version__`` — __version__ is
+    itself read from the same metadata call, so the two could never differ
+    when both reads succeeded and the warning could never fire.
+    """
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        from distllm import _SOURCE_VERSION
+
+        installed_version = _pkg_version("distributed-llm")
+    except Exception:
+        # Source checkouts and unusual environments may have no usable metadata.
+        # A diagnostic guard must never prevent the CLI from starting.
+        return
+    if installed_version == _SOURCE_VERSION:
+        return
+    sys.stderr.write(
+        "distllm: WARNING: this entry point resolves to a different installed version.\n"
+        f'  importlib.metadata.version("distributed-llm") = {installed_version}\n'
+        f"  this source tree = {_SOURCE_VERSION}\n"
+        "You may be running a stale or shadowing CLI. Use distllm.cli.main:main,\n"
+        "or reinstall this source tree with `pip install -e .`.\n"
+    )
+
+
 def main() -> None:
     """Entry point for the distllm CLI.
 
     Wraps ``app()`` so an unexpected exception prints a short message instead of
     a traceback. Ctrl-C exits quietly.
     """
+    _warn_on_version_mismatch()
     try:
         app()
     except KeyboardInterrupt:

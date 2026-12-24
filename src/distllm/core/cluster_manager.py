@@ -3,15 +3,44 @@
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
-from transformers import AutoTokenizer
+
+if TYPE_CHECKING:
+    from transformers import AutoTokenizer
 
 from distllm.config.settings import NodeRole
 from distllm.dist.node_registrar import NodeRegistrar
 from distllm.dist.pipeline import PipelineOrchestrator
 from distllm.models.partitioner import get_model_info
+
+
+# transformers is an [self-hosted]-extra dependency; this module is imported by
+# core/coordinator.py on the coordinator startup path, so a module-scope
+# ``from transformers import AutoTokenizer`` made every coordinator import pay
+# the full torch + transformers import cost. AutoTokenizer is used only in
+# methods, so resolution is deferred to first use via ``_get_auto_tokenizer()``.
+def _get_auto_tokenizer():
+    """Resolve transformers.AutoTokenizer on first use."""
+    cached = globals().get("AutoTokenizer")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _tok = optional_import("transformers")
+    try:
+        _tok = _tok.AutoTokenizer
+    except Exception:
+        return _tok  # MissingOptionalDependency proxy raises with the install hint
+    globals()["AutoTokenizer"] = _tok
+    return _tok
+
+
+def __getattr__(name: str):
+    if name == "AutoTokenizer":
+        return _get_auto_tokenizer()
+    raise AttributeError(f"module 'distllm.core.cluster_manager' has no attribute {name!r}")
 
 
 class ClusterManager:
@@ -70,7 +99,7 @@ class ClusterManager:
         self.model_info = model_info
         self.total_layers = total_layers
         self._pipeline.total_layers = total_layers
-        self.tokenizer = AutoTokenizer.from_pretrained(
+        self.tokenizer = _get_auto_tokenizer().from_pretrained(
             self._model_name,
             trust_remote_code=self._trust_remote_code,
             revision=self.model_revision,
@@ -108,7 +137,7 @@ class ClusterManager:
             self._pipeline.total_layers = total_layers
         if self.tokenizer is None:
             try:
-                self.tokenizer = AutoTokenizer.from_pretrained(
+                self.tokenizer = _get_auto_tokenizer().from_pretrained(
                     self._model_name,
                     trust_remote_code=self._trust_remote_code,
                     revision=self.model_revision,

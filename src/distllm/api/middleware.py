@@ -652,6 +652,12 @@ class RequestRateLimitMiddleware(BaseHTTPMiddleware):
       direct peers), so header rotation cannot mint fresh buckets, and the
       API-key half means an exhausted ``ip|old_key`` bucket stays limited
       even as new keys appear.
+
+    Placement: mounted from ``MIDDLEWARE_ORDER`` INSIDE both
+    ``RequestIDMiddleware`` and ``AuthMiddleware`` (order: request_id -> auth
+    -> request_rate_limit), so the key above sees the authenticated
+    ``api_key_id`` and the 429 body embeds ``request.state.request_id``.
+    Unauthenticated requests never reach this layer — Auth answers 401 first.
     """
 
     # M-09: Cache env var at class level instead of reading on every request
@@ -692,13 +698,13 @@ class RequestRateLimitMiddleware(BaseHTTPMiddleware):
 
 # ── ContentModerationMiddleware ──────────────────────────────────────────
 
-import enum as _enum
+from enum import StrEnum
 
 from distllm.security.content_moderation.base import ModerationResult
 from distllm.security.content_moderation.pipeline import ContentModerationPipeline
 
 
-class ModerationAction(str, _enum.Enum):
+class ModerationAction(StrEnum):
     """Action to take when moderation is triggered."""
 
     BLOCK = "block"
@@ -706,7 +712,7 @@ class ModerationAction(str, _enum.Enum):
     FLAG = "flag"
 
 
-class ModerationScope(str, _enum.Enum):
+class ModerationScope(StrEnum):
     """Scope of moderation checking."""
 
     INPUTS = "inputs"

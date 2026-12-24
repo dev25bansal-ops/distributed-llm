@@ -26,6 +26,7 @@ export to a collector is wired but not exercised against a live Tempo/Loki here.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import pytest
 

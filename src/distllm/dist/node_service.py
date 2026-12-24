@@ -202,13 +202,19 @@ class NodeServicer(_NodeServiceServicerBase):
         req_key = getattr(request, 'cluster_key', None)
         if not req_key:
             return False
+        # hmac.compare_digest raises TypeError on non-str / non-ASCII args
+        # (hostile protobuf values); treat those as authentication failure.
+        if not isinstance(req_key, str) or not req_key.isascii():
+            return False
+        if not isinstance(self._cluster_key, str) or not self._cluster_key.isascii():
+            return False
         return hmac.compare_digest(req_key, self._cluster_key)
 
     def ForwardPass(self, request, context):
         if not self._check_auth(request):
             return node_pb2.ForwardPassResponse(
                 success=False, error_message="authentication failed")
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         try:
             # Validate input sizes before processing
             if request.input_ids and len(request.input_ids) > self.MAX_BATCH_SIZE * 131072:
@@ -279,14 +285,18 @@ class NodeServicer(_NodeServiceServicerBase):
             output_pb = tensor_to_proto(output)
             output_pb.raw_data = encrypt_tensor_payload(output_pb.raw_data, self._e2e)
             kv_pb = kv_cache_to_proto(new_kv)
-            elapsed = max((time.monotonic() - t0) * 1000, 0.001)
+            # perf_counter (ns) instead of monotonic: a fast forward on a
+            # coarse-clock platform measured 0.0 ms, the 0.001 ms floor then
+            # rounded to 0.0 at 2 decimals and `processing_time_ms > 0` broke.
+            # Keep 3 decimals so the positive floor survives rounding.
+            elapsed = max((time.perf_counter() - t0) * 1000, 0.001)
 
             return node_pb2.ForwardPassResponse(
                 request_id=request.request_id,
                 output=output_pb,
                 kv_cache=kv_pb,
                 success=True,
-                processing_time_ms=round(elapsed, 2),
+                processing_time_ms=max(round(elapsed, 3), 0.001),
             )
 
         except Exception as e:
@@ -702,6 +712,12 @@ class ClusterKeyInterceptor(_ServerInterceptorBase):
             # No key provided — reject
             return self._unauthenticated_handler
 
+        # hmac.compare_digest raises TypeError on non-str / non-ASCII args
+        # (hostile metadata values); treat those as invalid credentials.
+        if not isinstance(req_key, str) or not req_key.isascii():
+            return self._unauthenticated_handler
+        if not isinstance(self._cluster_key, str) or not self._cluster_key.isascii():
+            return self._unauthenticated_handler
         if not hmac.compare_digest(req_key, self._cluster_key):
             # Invalid key — reject
             return self._unauthenticated_handler

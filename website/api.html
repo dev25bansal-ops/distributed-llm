@@ -52,7 +52,7 @@
             <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="integrations.html">Integrations</a><a href="api.html" class="active">API</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#getting-started" class="nav-cta">Get Started</a>
+                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
@@ -73,7 +73,7 @@
             <section id="explorer" class="api-section">
                 <div class="api-section-header">
                     <h2>API Explorer</h2>
-                    <p>Interactive OpenAPI/Swagger documentation. Try endpoints directly from the browser.</p>
+                    <p>Endpoint reference for the OpenAI-compatible API. Your server also serves OpenAPI docs at <code>/docs</code> (admin role required).</p>
                 </div>
 
                 <div class="api-explorer-container">
@@ -144,7 +144,7 @@
                                             <td><code>model</code></td>
                                             <td>string</td>
                                             <td>Yes</td>
-                                            <td>Model ID or "auto" for automatic selection</td>
+                                            <td>Model ID. Default: <code>"distributed-llm"</code> (routes to the loaded model). Unknown IDs are rejected with 400.</td>
                                         </tr>
                                         <tr>
                                             <td><code>messages</code></td>
@@ -156,13 +156,13 @@
                                             <td><code>temperature</code></td>
                                             <td>number</td>
                                             <td>No</td>
-                                            <td>Sampling temperature (0-2). Default: 1</td>
+                                            <td>Sampling temperature (0-2). Default: 0.7</td>
                                         </tr>
                                         <tr>
                                             <td><code>max_tokens</code></td>
                                             <td>integer</td>
                                             <td>No</td>
-                                            <td>Maximum tokens to generate</td>
+                                            <td>Maximum tokens to generate (0-8192). Default: 256</td>
                                         </tr>
                                         <tr>
                                             <td><code>stream</code></td>
@@ -254,7 +254,7 @@
             <section id="sdks" class="api-section">
                 <div class="api-section-header">
                     <h2>SDK Downloads</h2>
-                    <p>Official client libraries for every language.</p>
+                    <p>Client SDKs live in <code>sdk/</code> in the repository. Python is published on PyPI; the JS, Go and Rust SDKs are in-repo (not yet published to npm/crates.io).</p>
                 </div>
 
                 <div class="sdk-grid">
@@ -270,6 +270,7 @@
                             <code>pip install distributed-llm</code>
                             <button class="copy-btn" data-copy="pip install distributed-llm">Copy</button>
                         </div>
+                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">SDK ships inside the package as <code>distllm.sdk</code>.</p>
                         <div class="sdk-links">
                             <a href="https://pypi.org/project/distributed-llm/" target="_blank" rel="noopener noreferrer">PyPI</a>
                             <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -282,13 +283,14 @@
                             <div class="sdk-logo">📦</div>
                             <div>
                                 <h3>Node.js</h3>
-                                <span class="sdk-version">v1.0.0</span>
+                                <span class="sdk-version">v1.0.0 (in-repo)</span>
                             </div>
                         </div>
                         <div class="sdk-install">
-                            <code>npm install distllm</code>
-                            <button class="copy-btn" data-copy="npm install distllm">Copy</button>
+                            <code>cd sdk/js &amp;&amp; npm install &amp;&amp; npm run build</code>
+                            <button class="copy-btn" data-copy="cd sdk/js && npm install && npm run build">Copy</button>
                         </div>
+                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">Package name <code>distllm-sdk</code> — not published to npm.</p>
                         <div class="sdk-links">
                             <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/sdk/js" target="_blank" rel="noopener noreferrer">sdk/js (in-repo)</a>
                             <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -301,13 +303,14 @@
                             <div class="sdk-logo">🐹</div>
                             <div>
                                 <h3>Go</h3>
-                                <span class="sdk-version">v1.0.0</span>
+                                <span class="sdk-version">v1.0.0 (in-repo)</span>
                             </div>
                         </div>
                         <div class="sdk-install">
-                            <code>go get github.com/dev25bansal-ops/distributed-llm/sdk/go</code>
-                            <button class="copy-btn" data-copy="go get github.com/dev25bansal-ops/distributed-llm/sdk/go">Copy</button>
+                            <code>cd sdk/go &amp;&amp; go build ./...</code>
+                            <button class="copy-btn" data-copy="cd sdk/go && go build ./...">Copy</button>
                         </div>
+                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">Module <code>github.com/distributed-llm/distllm-sdk-go</code> — not published.</p>
                         <div class="sdk-links">
                             <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/sdk/go" target="_blank" rel="noopener noreferrer">sdk/go (in-repo)</a>
                             <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -320,13 +323,14 @@
                             <div class="sdk-logo">🦀</div>
                             <div>
                                 <h3>Rust</h3>
-                                <span class="sdk-version">v1.0.0</span>
+                                <span class="sdk-version">v1.0.0 (in-repo)</span>
                             </div>
                         </div>
                         <div class="sdk-install">
-                            <code>cargo add distllm</code>
-                            <button class="copy-btn" data-copy="cargo add distllm">Copy</button>
+                            <code>cd sdk/rust &amp;&amp; cargo build</code>
+                            <button class="copy-btn" data-copy="cd sdk/rust && cargo build">Copy</button>
                         </div>
+                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">Crate <code>distllm-sdk</code> — not published. Do not <code>cargo add distllm</code>: that crates.io name is an unrelated project.</p>
                         <div class="sdk-links">
                             <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/sdk/rust" target="_blank" rel="noopener noreferrer">sdk/rust (in-repo)</a>
                             <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -343,8 +347,7 @@
                             </div>
                         </div>
                         <div class="sdk-install">
-                            <code>implementation 'dev.distllm:client:0.6.2.2'</code>
-                            <button class="copy-btn" data-copy="implementation 'dev.distllm:client:0.6.2.2'">Copy</button>
+                            <code>Not available — no Java SDK exists</code>
                         </div>
                         <div class="sdk-links">
                             <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -361,8 +364,7 @@
                             </div>
                         </div>
                         <div class="sdk-install">
-                            <code>gem install distllm</code>
-                            <button class="copy-btn" data-copy="gem install distllm">Copy</button>
+                            <code>Not available — no Ruby SDK exists</code>
                         </div>
                         <div class="sdk-links">
                             <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -376,7 +378,7 @@
             <section id="playground" class="api-section">
                 <div class="api-section-header">
                     <h2>API Playground</h2>
-                    <p>Try the API directly in your browser. Configurations are saved in the URL for easy sharing.</p>
+                    <p>Sends a request from your browser to <code>http://localhost:8000</code>. The server always requires an <code>Authorization: Bearer</code> key, and this page does not send one, so the request returns 401 unless you proxy localhost:8000 and inject the header (or allow this origin via <code>DISTLLM_CORS_ALLOWED_ORIGINS</code>).</p>
                 </div>
 
                 <div class="playground-container">
@@ -392,9 +394,9 @@
                         <div class="playground-field">
                             <label for="playgroundModel">Model</label>
                             <select id="playgroundModel">
-                                <option value="auto">Auto (recommended)</option>
+                                <option value="distributed-llm">distributed-llm (default route)</option>
                                 <option value="meta-llama/Llama-3.1-8B">Llama 3.1 8B</option>
-                                <option value="mistralai/Mistral-7B">Mistral 7B</option>
+                                <option value="mistralai/Mistral-7B-v0.3">Mistral 7B</option>
                             </select>
                         </div>
                         <div class="playground-field">

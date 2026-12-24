@@ -17,6 +17,7 @@ what to install.
 from __future__ import annotations
 
 import importlib
+import sys
 from typing import Any
 
 # package name -> extra that carries it, for the error message.
@@ -67,19 +68,80 @@ class MissingOptionalDependency:
         return f"<missing optional dependency {object.__getattribute__(self, '_package')!r}>"
 
 
+class LazyModule:
+    """Deferred proxy for an optional dependency (e.g. torch).
+
+    ``optional_import`` used to call ``importlib.import_module`` immediately
+    (catching ImportError), so *importing* any module that does
+    ``torch = optional_import("torch")`` at module scope still loaded the
+    full torch/transformers stack eagerly.  ``LazyModule`` resolves the real
+    module on first attribute access instead; every other use behaves like
+    the real module.
+
+    ``is None``-style presence checks are not supported through a proxy —
+    callers that need "is it installed?" use ``is_missing(module)`` or a
+    ``find_spec`` check.
+    """
+
+    __slots__ = ("_module_name", "_module")
+
+    def __init__(self, module_name: str) -> None:
+        object.__setattr__(self, "_module_name", module_name)
+        object.__setattr__(self, "_module", None)
+
+    def _resolve(self) -> Any:
+        module = object.__getattribute__(self, "_module")
+        if module is None:
+            name = object.__getattribute__(self, "_module_name")
+            try:
+                module = importlib.import_module(name)
+            except ImportError:
+                module = MissingOptionalDependency(name)
+            except Exception:
+                module = MissingOptionalDependency(name)
+            object.__setattr__(self, "_module", module)
+        return module
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
+
+    def __repr__(self) -> str:
+        module = object.__getattribute__(self, "_module")
+        name = object.__getattribute__(self, "_module_name")
+        if module is None:
+            return f"<lazy optional dependency {name!r} (not yet imported)>"
+        return repr(module)
+
+    def __bool__(self) -> bool:
+        # The proxy object itself is always truthy; callers use
+        # ``is_missing()`` to test presence.
+        return True
+
+
+def is_missing(module: Any) -> bool:
+    """True when *module* is a MissingOptionalDependency (or LazyModule that resolved to one)."""
+    if isinstance(module, MissingOptionalDependency):
+        return True
+    if isinstance(module, LazyModule):
+        return isinstance(object.__getattribute__(module, "_resolve")(), MissingOptionalDependency)
+    return False
+
+
 def optional_import(module_name: str) -> Any:
-    """Return ``module_name`` if importable, else a MissingOptionalDependency."""
-    try:
-        return importlib.import_module(module_name)
-    except ImportError:
-        return MissingOptionalDependency(module_name)
-    except Exception:
-        # A submodule whose import raises something else (e.g. a CUDA
-        # assertion during torch install probing) is treated as absent for
-        # import purposes; callers that reach real code will surface the
-        # original failure through the proxy's message being less
-        # specific than ideal, but module import must not die.
-        return MissingOptionalDependency(module_name)
+    """Return ``module_name`` if already imported, else a lazy proxy.
+
+    If the module is already in ``sys.modules``, return it directly: this is
+    free and preserves identity checks such as ``protocols.torch is torch``
+    (callers that import torch first expect the real module). Otherwise return
+    a :class:`LazyModule` so the caller's import stays torch-free until first
+    attribute access; resolution failures surface as
+    :class:`MissingOptionalDependency` whose attribute access raises a
+    ``RuntimeError`` naming the install command.
+    """
+    loaded = sys.modules.get(module_name)
+    if loaded is not None:
+        return loaded
+    return LazyModule(module_name)
 
 
 def resolve_class(module_name: str, qualname: str) -> Any:
@@ -92,13 +154,6 @@ def resolve_class(module_name: str, qualname: str) -> Any:
     that can be subclassed freely — the error surfaces when the class is
     instantiated, with the same install hint.
     """
-    module = optional_import(module_name)
-    if not isinstance(module, MissingOptionalDependency):
-        try:
-            return getattr(module, qualname)
-        except AttributeError:
-            pass
-
     class _MissingDependencyBase:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             raise RuntimeError(
@@ -110,7 +165,15 @@ def resolve_class(module_name: str, qualname: str) -> Any:
 
     _MissingDependencyBase.__name__ = f"_Missing{qualname}Base"
     _MissingDependencyBase.__qualname__ = _MissingDependencyBase.__name__
-    return _MissingDependencyBase
+
+    try:
+        module = importlib.import_module(module_name)
+    except Exception:
+        return _MissingDependencyBase
+    try:
+        return getattr(module, qualname)
+    except AttributeError:
+        return _MissingDependencyBase
 
 
 def no_grad():
@@ -123,7 +186,7 @@ def no_grad():
     fallback — the same shape as the no-op tracer in observability/spans.py.
     """
     module = optional_import("torch")
-    if isinstance(module, MissingOptionalDependency):
+    if is_missing(module):
         return _NullContext()
     return module.no_grad()
 

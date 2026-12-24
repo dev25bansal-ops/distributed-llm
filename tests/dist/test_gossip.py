@@ -352,6 +352,18 @@ class TestGossipProtocolStoreAndAdvertise:
         ad = gp.advertise(delta_only=True)
         assert "hash-new" in ad["cache_prefixes"]
 
+    def test_page_advertisement_does_not_advance_delta_cursor(self, gp: GossipProtocol) -> None:
+        """build_page_advertisement carries no cache entries and must not move
+        the cache delta cursor: otherwise an entry written since the last
+        advertise() is silently dropped from every later delta."""
+        gp.store_local("hash-abc", "ref-xyz")
+        gp.advertise(delta_only=True)  # initial exchange baseline
+
+        gp.store_local("hash-new", "ref-new")
+        gp.build_page_advertisement()  # unrelated page (block-hash) ad
+        ad = gp.advertise(delta_only=True)
+        assert "hash-new" in ad["cache_prefixes"]
+
     def test_advertise_full_state(self, gp: GossipProtocol) -> None:
         gp.store_local("hash-a", "ref-a")
         gp.store_local("hash-b", "ref-b")

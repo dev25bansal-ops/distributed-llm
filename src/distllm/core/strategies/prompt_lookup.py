@@ -13,14 +13,36 @@ import inspect
 import uuid
 from typing import TYPE_CHECKING, Protocol
 
-from distllm._optional_deps import optional_import
-
-torch = optional_import("torch")
-
 if TYPE_CHECKING:
+    import torch
+
     from distllm.core.inference_engine import InferenceEngine
 
 from distllm.core.spec_verify import accept_token
+
+
+# torch is an [self-hosted]-extra dependency. This strategy module is imported
+# by core/inference_engine.py (and therefore by core/coordinator.py) on the
+# coordinator startup path, so calling ``optional_import("torch")`` at module
+# scope made every such import pay torch's ~500 MB import cost. torch is used
+# inside methods only, so resolution is deferred via ``_get_torch()``.
+def _get_torch():
+    """Resolve torch on first use so module import stays torch-free."""
+    cached = globals().get("torch")
+    if cached is not None:
+        return cached
+    from distllm._optional_deps import optional_import
+
+    _t = optional_import("torch")
+    if type(_t).__name__ != "MissingOptionalDependency":
+        globals()["torch"] = _t
+    return _t
+
+
+def __getattr__(name: str):
+    if name == "torch":
+        return _get_torch()
+    raise AttributeError(f"module '{__name__}' has no attribute {name!r}")
 
 
 def _crop_past_cache(past, keep: int) -> None:
@@ -210,6 +232,7 @@ class PromptLookupStrategy:
         sampled mode keeps a per-position draw order of one ``torch.rand`` +
         ``multinomial``-free comparison per position.
         """
+        torch = _get_torch()
         k = draft_ids.shape[1]
         # Candidate predictions for positions prefix_len .. prefix_len+k-1:
         # the pending row followed by verify rows 0..k-2.  Only the first k
@@ -245,6 +268,7 @@ class PromptLookupStrategy:
         return accepted
 
     def _generate_tokens(self, prompt, max_new_tokens, temperature, top_p, top_k, **kwargs):
+        torch = _get_torch()
         engine = self._engine
         model = engine.local_partitioner.full_model
         input_ids = engine.tokenizer.encode(prompt, return_tensors="pt")

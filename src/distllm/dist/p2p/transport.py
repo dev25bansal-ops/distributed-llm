@@ -10,6 +10,16 @@ and data between peer nodes. Supports:
 - HMAC-SHA256 message authentication
 - Safe serializer selection (torch_safe only; pickle mode removed for security)
 
+Transport security
+------------------
+``GossipTransport`` speaks **plain HTTP by default** to peers at
+``http://<peer_host>:<peer_port>/api/v1/gossip/...``.  Requests carry an
+``Authorization: Bearer`` header and HMAC-signed JSON bodies, but the body
+and headers are *not encrypted* on the wire unless TLS is enabled: set
+``DISTLLM_GOSSIP_SCHEME=https`` (or pass ``scheme="https"``) and the peer
+must serve HTTPS with a cert the client trusts.  Otherwise gossip traffic
+must sit behind a trusted network / tunnel (WireGuard, SSH, private VPC).
+
 Transport auto-selection
 ------------------------
 When ``aioquic`` is installed, the module-level :func:`get_optimal_transport`
@@ -209,6 +219,7 @@ class GossipTransport:
         peer_resolver=None,
         max_bandwidth: int = KVCacheTransfer.DEFAULT_MAX_BANDWIDTH,
         hmac_key: str | None = None,
+        scheme: str | None = None,
     ):
         self.node_id = node_id
         self.host = host
@@ -217,11 +228,42 @@ class GossipTransport:
         self._transfer = KVCacheTransfer(max_bandwidth=max_bandwidth)
         self._session = None
         self._hmac_key: str | None = hmac_key
+        # Previous key accepted during a rotation overlap window (mirrors
+        # GossipProtocol._overlap_hmac_key); None outside an overlap.
+        self._overlap_hmac_key: str | None = None
+        # Wire scheme for peer calls.  Explicit arg wins; otherwise the
+        # DISTLLM_GOSSIP_SCHEME env var; default plain "http" (legacy).
+        # "https" uses the same peer host:port but TLS (httpx verifies certs).
+        resolved_scheme = (scheme or os.environ.get("DISTLLM_GOSSIP_SCHEME") or "http").strip().lower()
+        if resolved_scheme not in ("http", "https"):
+            raise ValueError(
+                f"GossipTransport: unsupported scheme {resolved_scheme!r} "
+                "(expected 'http' or 'https')"
+            )
+        self._scheme = resolved_scheme
+        if self._scheme == "http" and (self._hmac_key is not None or self._has_api_key()):
+            logger.warning(
+                "GossipTransport: sending gossip traffic with credentials over "
+                "plain HTTP; set DISTLLM_GOSSIP_SCHEME=https (or pass "
+                "scheme='https') for TLS, or keep gossip on a trusted network"
+            )
+
+    def _has_api_key(self) -> bool:
+        return bool(os.environ.get("DISTLLM_GOSSIP_API_KEY") or os.environ.get("API_KEY"))
+
+    def _peer_url(self, peer_host: str, peer_port: int, path: str) -> str:
+        """Build the peer URL using the configured scheme (http/https)."""
+        return f"{self._scheme}://{peer_host}:{peer_port}{path}"
 
     def _sign_message(self, data: dict) -> dict:
         if self._hmac_key is None:
             return data
-        msg = dict(data)
+        # Sign everything except any pre-existing _hmac: a message that was
+        # already signed (e.g. by GossipProtocol.sign_message) must not have
+        # the old signature folded into the signed bytes, otherwise the
+        # re-signed message fails verify_message() on the receiver (which
+        # drops _hmac before hashing).
+        msg = {k: v for k, v in dict(data).items() if k != "_hmac"}
         serialized = json.dumps(msg, separators=(",", ":"), sort_keys=True).encode("utf-8")
         signature = hmac.new(
             self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
@@ -235,20 +277,35 @@ class GossipTransport:
         Returns ``True`` when no key is configured (legacy unauthenticated
         mode — callers log their own loud warning at construction time).
         With a configured key, missing/malformed/invalid signatures all
-        fail closed in constant time.
+        fail closed in constant time, and hostile input types return False
+        rather than raising.
         """
         if self._hmac_key is None:
             return True
+        if not isinstance(data, dict):
+            return False
         signature = data.get("_hmac")
-        if not isinstance(signature, str):
+        # hmac.compare_digest raises TypeError for non-str and non-ASCII str
+        # arguments — reject both instead of raising.
+        if not isinstance(signature, str) or not signature.isascii():
             return False
         unsigned = dict(data)
         unsigned.pop("_hmac", None)
-        serialized = json.dumps(unsigned, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        expected = hmac.new(
-            self._hmac_key.encode(), msg=serialized, digestmod=hashlib.sha256
-        ).hexdigest()
-        return hmac.compare_digest(signature, expected)
+        try:
+            serialized = json.dumps(unsigned, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            # Unserializable / huge-int / deeply nested hostile bodies are
+            # simply invalid signatures, never a verifier crash.
+            return False
+        for key in (self._hmac_key, self._overlap_hmac_key):
+            if not key:
+                continue
+            expected = hmac.new(
+                key.encode(), msg=serialized, digestmod=hashlib.sha256
+            ).hexdigest()
+            if hmac.compare_digest(signature, expected):
+                return True
+        return False
 
     def _get_session(self):
         if self._session is None:
@@ -267,7 +324,7 @@ class GossipTransport:
         if peer_host is None:
             return None
 
-        url = f"http://{peer_host}:{peer_port}/api/v1/gossip/exchange"
+        url = self._peer_url(peer_host, peer_port, "/api/v1/gossip/exchange")
 
         try:
             import json
@@ -281,6 +338,22 @@ class GossipTransport:
 
             if response.status_code == 200:
                 peer_ad = json.loads(response.text)
+                # SECURITY: the exchange response is consumed as a signed
+                # advertisement by GossipReplicator.sync_once.  When this node
+                # holds a shared HMAC key, reject a response that is missing
+                # or fails verification rather than passing unsigned /
+                # tampered data up the stack (mirrors request_kv_cache).
+                if self._hmac_key is not None:
+                    if not isinstance(peer_ad, dict) or "_hmac" not in peer_ad:
+                        logger.warning(
+                            f"Gossip exchange with {peer_id}: response missing HMAC signature — rejecting"
+                        )
+                        return None
+                    if not self._verify_message(peer_ad):
+                        logger.warning(
+                            f"Gossip exchange with {peer_id}: response failed HMAC verification — rejecting"
+                        )
+                        return None
                 logger.debug(
                     f"Gossip exchange with {peer_id}: "
                     f"{peer_ad.get('total_cache_entries', 0)} entries"
@@ -326,7 +399,7 @@ class GossipTransport:
         if not beneficial_hashes:
             return {"success": True, "cache_entries": {}, "entries_returned": 0}
 
-        url = f"http://{peer_host}:{peer_port}/api/v1/gossip/fetch"
+        url = self._peer_url(peer_host, peer_port, "/api/v1/gossip/fetch")
 
         try:
             import json
@@ -428,7 +501,9 @@ def get_optimal_transport():
 
         TransportCls = get_optimal_transport()
         if quic_available():
-            transport = TransportCls(node_id="node-1")
+            # QuicTransport verifies peers by default: pass ca_file=... (or
+            # set DISTLLM_QUIC_CA), or allow_insecure=True to opt out.
+            transport = TransportCls(node_id="node-1", ca_file="/etc/distllm/quic-ca.pem")
             await transport.connect("peer", 50053)
         else:
             transport = TransportCls(

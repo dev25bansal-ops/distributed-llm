@@ -12,7 +12,7 @@ logged or persisted by this module.
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from loguru import logger
@@ -64,7 +64,7 @@ def _iso(ts: float | None) -> str:
     """Format a unix timestamp as an ISO-8601 UTC string."""
     if ts is None:
         ts = 0.0
-    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+    return datetime.fromtimestamp(ts, tz=UTC).isoformat()
 
 
 def _created_at_for(store, key_id: str) -> float | None:

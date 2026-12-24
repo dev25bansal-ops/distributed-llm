@@ -24,9 +24,9 @@ classifiers = [
 ]
 
 dependencies = [
+    # JSON-over-gRPC: grpcio carries the transport; no protobuf stubs are
+    # shipped or generated (see distllm_grpc.client module docstring).
     "grpcio>=1.50.0",
-    "grpcio-tools>=1.50.0",
-    "protobuf>=4.21.0",
 ]
 
 [project.optional-dependencies]

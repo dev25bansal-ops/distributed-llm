@@ -154,6 +154,23 @@ class CoordinatorConfig(BaseModel):
         default=False,
         description="Enable overlapping communication with compute.",
     )
+    preferred_backend: str = Field(
+        default="auto",
+        description=(
+            "Backend selected from ``settings.hardware.preferred_backend``. "
+            "``ollama`` routes single-node serving through the generate-only "
+            "remote-HTTP adapter (RemoteHttpStrategy) instead of "
+            "load_local_model()/pipeline workers. ``auto`` keeps the "
+            "in-process / distributed paths."
+        ),
+    )
+    ollama: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Ollama backend settings copied from the ``ollama:`` settings "
+            "section (base_url, timeout_s, keep_alive). Empty when unset."
+        ),
+    )
 
     @field_validator("dtype")
     @classmethod
@@ -242,6 +259,28 @@ class CoordinatorConfig(BaseModel):
                 values["chunked_prefill_enabled"] = _cp.enabled
             if isinstance(getattr(_cp, "chunk_size", None), int):
                 values["chunked_prefill_chunk_size"] = _cp.chunk_size
+
+        # Backend selection (NEW-3).  Defensive reads, as above: a
+        # duck-typed settings stub or MagicMock without hardware/ollama
+        # sections keeps the defaults ("auto", empty dict) instead of
+        # receiving mock values.
+        _hw = getattr(settings, "hardware", None)
+        if _hw is not None:
+            _preferred = getattr(_hw, "preferred_backend", None)
+            if isinstance(_preferred, str) and _preferred:
+                values["preferred_backend"] = _preferred
+        _ol = getattr(settings, "ollama", None)
+        if _ol is not None:
+            ollama_values: dict[str, Any] = {}
+            for _field in ("base_url", "timeout_s", "keep_alive"):
+                _val = getattr(_ol, _field, None)
+                # bool is an int subclass; exclude it for numeric fields.
+                if isinstance(_val, str) or (
+                    isinstance(_val, (int, float)) and not isinstance(_val, bool)
+                ):
+                    ollama_values[_field] = _val
+            if ollama_values:
+                values["ollama"] = ollama_values
 
         # Overrides go through the constructor so pydantic validates them —
         # setattr after construction bypassed every Field constraint and

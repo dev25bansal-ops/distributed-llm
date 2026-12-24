@@ -7,8 +7,10 @@ and cloud GPUs.
 Features:
 - Automatic device type detection (phone, tablet, laptop, desktop, cloud)
 - Capability-aware layer assignment (assigns fewer layers to weaker devices)
-- Transport auto-selection (NCCL for local GPUs, gRPC for LAN, QUIC for WAN,
-  WebRTC for browsers/mobile)
+- Transport auto-selection — **advisory only**: the selected ``TransportType``
+  (NCCL for local GPUs, gRPC for LAN, QUIC for WAN, WebRTC for
+  browsers/mobile) is recorded on each node profile and reported in stats;
+  this module does not open connections or dispatch traffic
 - Unified discovery combining mDNS (LAN), federation (WAN), and cloud registry
 - Adaptive quality scaling (reduces precision/activations on weaker devices)
 """
@@ -310,6 +312,14 @@ def select_transport(
     remote_caps: DeviceCapabilities,
 ) -> TransportType:
     """Select the optimal transport protocol between two devices.
+
+    **Advisory metadata only.**  ``EdgeCloudContinuum`` records the returned
+    ``TransportType`` on the node profile (``ContinuumNode.transport``) and
+    reports it in :meth:`EdgeCloudContinuum.get_stats`; this module has no
+    send/dispatch path and never actually opens a transport.  Callers that
+    need to move data must use their own transport layer (for example the
+    gRPC node client).  Do not assume a selected label means a connection was
+    established.
 
     Decision matrix:
     - Same machine + CUDA → NCCL (GPU direct)

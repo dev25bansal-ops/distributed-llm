@@ -11,11 +11,115 @@ from distllm.api.server_state import state
 from distllm.config.settings import DistLLMSettings
 from distllm.core.coordinator import Coordinator
 from distllm.core.monitor import SystemMonitor
+from distllm.errors import ConfigError
 
 __all__ = [
     "create_coordinator",
     "_CoordinatorNode",
+    "_build_remote_backend",
 ]
+
+
+def _configured_preferred_backend(settings: Any) -> str:
+    """Read ``settings.hardware.preferred_backend`` with stub tolerance.
+
+    Duck-typed settings stand-ins without a ``hardware`` section keep the
+    default ``"auto"``; non-string values (e.g. a test MagicMock) are ignored
+    the same way.  This is the single runtime reader of the setting.
+    """
+    try:
+        preferred = settings.hardware.preferred_backend
+    except AttributeError:
+        return "auto"
+    if isinstance(preferred, str):
+        return preferred
+    return "auto"
+
+
+def _build_remote_backend(settings: DistLLMSettings) -> Any | None:
+    """Build the generate-only remote backend adapter named by *settings*.
+
+    NEW-3: when ``settings.hardware.preferred_backend`` names a generate-only
+    backend (``ollama`` today), the coordinator serves through that adapter
+    (``RemoteHttpStrategy``) instead of a local model/pipeline workers.  The
+    backend is resolved through the registry with ``require_forward=False``
+    — ``select_backend()``'s default ``require_forward=True`` filters
+    generate-only adapters out (see ``backends/registry.py``).
+
+    Returns ``None`` when no remote backend is selected:
+      * ``preferred_backend == "auto"`` (the default), or
+      * the preferred backend is a forward-capable local engine
+        (``vllm``/``pytorch``/``llamacpp``) — those keep the existing
+        in-process ``ModelPartitioner`` / worker-pipeline paths.
+
+    Raises :class:`ConfigError` when the operator explicitly asked for a
+    generate-only backend (e.g. ``ollama``) but it cannot be selected
+    (e.g. its client dependency is missing): silently falling back to a
+    different engine would hide the misconfiguration.
+    """
+    preferred = _configured_preferred_backend(settings)
+    if preferred in ("", "auto"):
+        return None
+
+    # Imported lazily so the default (``auto``) startup path never pays the
+    # registry's built-in probing cost (~15 s on a cold import).
+    import distllm.backends as backends_pkg
+    from distllm.backends import get_backend, select_backend
+    from distllm.backends.ollama_backend import (
+        OllamaBackendAdapter,
+        OllamaBackendConfig,
+    )
+
+    preferred_cls = get_backend(preferred)
+    if preferred_cls is None:
+        # A test (or embedder) may have called BackendRegistry.reset(); the
+        # built-in registration is idempotent, so restore it and re-check.
+        backends_pkg._register_builtins()
+        preferred_cls = get_backend(preferred)
+    if preferred_cls is None:
+        logger.warning(
+            f"preferred_backend '{preferred}' is not a registered backend; "
+            "keeping the default serving path"
+        )
+        return None
+    if preferred_cls.supports_forward() is not False:
+        # Forward-capable local engines are not routed through this seam.
+        return None
+
+    adapter_cls = select_backend(preferred_backend=preferred, require_forward=False)
+    if adapter_cls is not preferred_cls:
+        # select_backend() falls back to auto-selection when the preferred
+        # backend is unavailable; for an explicit generate-only request that
+        # would silently serve from a different engine.
+        raise ConfigError(
+            f"preferred_backend '{preferred}' is not available",
+            context={"preferred_backend": preferred},
+            user_message=(
+                f"The configured backend '{preferred}' is not available "
+                f"({preferred_cls.display_name()} requires its client "
+                "dependency, e.g. httpx for Ollama)."
+            ),
+            remediation_hint=(
+                "Install the backend's dependency or set "
+                "hardware.preferred_backend: auto."
+            ),
+        )
+
+    if preferred == "ollama":
+        return OllamaBackendAdapter(OllamaBackendConfig.from_settings(settings))
+
+    # Other generate-only adapters (TGI/...) have their own config classes;
+    # only Ollama is wired from settings today.
+    raise ConfigError(
+        f"preferred_backend '{preferred}' is generate-only and has no "
+        "settings-to-adapter wiring yet",
+        context={"preferred_backend": preferred},
+        remediation_hint=(
+            "Use hardware.preferred_backend: ollama, or construct the "
+            "adapter directly and pass remote_backend= to Coordinator()."
+        ),
+    )
+
 
 
 def _resolve_cluster_key() -> str | None:
@@ -71,6 +175,11 @@ def create_coordinator(
             backoff_base_seconds=wa.backoff_base_seconds,
         )
 
+    # NEW-3: a generate-only remote backend (hardware.preferred_backend:
+    # ollama) turns the coordinator into a single-node HTTP client of that
+    # server via RemoteHttpStrategy.  None keeps the existing paths.
+    remote_backend = _build_remote_backend(settings) if settings else None
+
     coord = Coordinator(
         model_name=model_name,
         dtype=dtype,
@@ -83,9 +192,19 @@ def create_coordinator(
             getattr(settings.coordinator, "cluster_key", None) if settings else None
         ) or _resolve_cluster_key(),
         model_cache_dir=download_dir,
+        remote_backend=remote_backend,
     )
 
-    if local:
+    if remote_backend is not None:
+        # Readiness probe: load_model() hits the server's /api/tags.  A False
+        # result is not fatal at startup (the server may come up later); the
+        # /ready endpoint re-probes and reports not-ready until it is.
+        ready = remote_backend.load_model()
+        logger.info(
+            f"Coordinator using remote backend '{type(remote_backend).__name__}' "
+            f"for model: {model_name} (reachable={ready})"
+        )
+    elif local:
         coord.load_local_model()
         logger.info(f"Coordinator loaded model locally: {model_name}")
     else:

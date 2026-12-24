@@ -177,6 +177,9 @@ class TestF02FederateTrainDoesNotLie:
             def post(self, *a, **k):
                 return FakeResp()
 
+            def get(self, *a, **k):
+                return FakeResp()
+
         monkeypatch.setattr("distllm.models.adapter.AdapterManager", FakeMgr)
         monkeypatch.setattr("distllm.models.partitioner.ModelPartitioner", FakePartitioner)
         monkeypatch.setattr(httpx, "Client", FakeClient)

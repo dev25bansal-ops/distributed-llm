@@ -682,7 +682,13 @@ class _StunProtocol:
         Returns:
             ``True`` if MESSAGE-INTEGRITY is present and valid.
         """
-        parsed = _StunProtocol.parse_message(request)
+        # Hostile input is simply "not authentic", never a verifier crash.
+        if not isinstance(request, (bytes, bytearray)) or not isinstance(key, (bytes, bytearray)):
+            return False
+        try:
+            parsed = _StunProtocol.parse_message(request)
+        except (ICEError, struct.error, IndexError, ValueError):
+            return False
         attrs = parsed["attributes"]
         if ATTR_MESSAGE_INTEGRITY not in attrs:
             return False
@@ -692,18 +698,36 @@ class _StunProtocol:
         msg_len = len(request)
         pos = 20
         mi_pos = -1
+        after_mi = 0
         while pos < msg_len:
             if pos + 4 > msg_len:
                 break
             a_type, a_len = struct.unpack_from(">HH", request, pos)
             if a_type == ATTR_MESSAGE_INTEGRITY:
                 mi_pos = pos
+                after_mi = pos + 4 + a_len + ((4 - (a_len % 4)) % 4)
                 break
             pos += 4 + a_len
             pos += (4 - (a_len % 4)) % 4
 
         if mi_pos < 0:
             return False
+
+        # RFC 5389 §15.4: MESSAGE-INTEGRITY must be the last attribute except
+        # for FINGERPRINT.  The HMAC only covers bytes up to MI, yet
+        # parse_message() and the TURN handlers consume every attribute in the
+        # message.  Without this check an attacker could append attributes
+        # after a valid MI (e.g. a duplicate USERNAME, XOR-PEER-ADDRESS, DATA)
+        # which pass authentication while being acted upon by the server.
+        tail = bytes(request[after_mi:])
+        if tail:
+            if len(tail) < 4:
+                return False
+            tail_type, tail_len = struct.unpack_from(">HH", tail, 0)
+            if tail_type != ATTR_FINGERPRINT or tail_len != 4:
+                return False
+            if len(tail) != 8:
+                return False
 
         # Message up to MI attribute (header lengths already correct)
         msg_up_to_mi = request[:mi_pos]
@@ -712,7 +736,10 @@ class _StunProtocol:
         msg_up_to_mi = msg_up_to_mi[:2] + struct.pack(">H", body_len) + msg_up_to_mi[4:]
 
         expected_mi = _StunProtocol._compute_integrity(msg_up_to_mi, key)
-        return hmac.compare_digest(attrs[ATTR_MESSAGE_INTEGRITY], expected_mi)
+        try:
+            return hmac.compare_digest(attrs[ATTR_MESSAGE_INTEGRITY], expected_mi)
+        except TypeError:
+            return False
 
 
 # ── Candidate utility functions ──────────────────────────────────────────────
@@ -2027,32 +2054,21 @@ class TURNServer:
         attrs = parsed["attributes"]
 
         # Check for authentication
-        has_auth = ATTR_MESSAGE_INTEGRITY in attrs
-        if not has_auth:
-            # 401 Unauthorized — challenge with REALM and NONCE
-            nonce = self._generate_nonce(addr)
-            resp = _StunProtocol.build_stun_header(TURN_ALLOCATE_ERROR, 0, trans_id)
-            body = bytearray()
-
-            # ERROR-CODE: 401 Unauthorized
-            _StunProtocol._add_attr(body, ATTR_ERROR_CODE,
-                                     b"\x00\x04\x01\x19" + b"Unauthorized")
-
-            _StunProtocol._add_attr(body, ATTR_REALM, self._realm.encode("utf-8"))
-            _StunProtocol._add_attr(body, ATTR_NONCE, nonce.encode("utf-8"))
-
-            resp = _StunProtocol.build_stun_header(TURN_ALLOCATE_ERROR, len(body), trans_id)
-            resp = resp + bytes(body)
+        if ATTR_MESSAGE_INTEGRITY not in attrs:
+            # 401 Unauthorized — challenge with REALM and NONCE (RFC 5389 §10.2.2)
+            resp = self._build_auth_challenge(trans_id, addr, TURN_ALLOCATE_REQUEST)
             self._sock.sendto(resp, addr)
             return
 
         # Verify authentication
-        user = attrs.get(ATTR_USERNAME, b"").decode("utf-8", errors="replace")
-        realm = attrs.get(ATTR_REALM, b"").decode("utf-8", errors="replace")
-        nonce = attrs.get(ATTR_NONCE, b"").decode("utf-8", errors="replace")
+        user, realm, nonce = self._auth_attrs(attrs)
 
+        if not user or not realm or not nonce:
+            resp = self._build_error_response(trans_id, 400, "Bad Request")
+            self._sock.sendto(resp, addr)
+            return
         if not self._verify_auth(user, realm, nonce, data):
-            resp = self._build_error_response(trans_id, 401, "Unauthorized")
+            resp = self._build_auth_challenge(trans_id, addr, TURN_ALLOCATE_REQUEST)
             self._sock.sendto(resp, addr)
             return
 
@@ -2135,18 +2151,32 @@ class TURNServer:
     def _handle_refresh(
         self, data: bytes, addr: tuple[str, int], parsed: dict[str, Any]
     ) -> None:
-        """Handle a Refresh request."""
+        """Handle a Refresh request (RFC 5766 §7.2).
+
+        §4: "the server MUST demand that all requests from the client be
+        authenticated".  The 5-tuple (source addr) identifies the allocation;
+        the request must carry a valid MESSAGE-INTEGRITY under the
+        allocation's long-term key, and the username must match the one that
+        created the allocation (441 Wrong Credentials otherwise).
+        """
         trans_id = parsed["trans_id"]
+        attrs = parsed["attributes"]
+        err = self._request_auth_error(data, addr, parsed)
+        if err is not None:
+            self._sock.sendto(err, addr)
+            return
         with self._lock:
             alloc = self._allocations.get(addr)
             if alloc is None:
-                resp = self._build_error_response(trans_id, 437, "Allocation Mismatch")
+                resp = self._build_error_response(
+                    trans_id, 437, "Allocation Mismatch",
+                    request_type=TURN_REFRESH_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
             # Extract lifetime
             lifetime = self.DEFAULT_LIFETIME
-            attrs = parsed["attributes"]
             if ATTR_LIFETIME in attrs and len(attrs[ATTR_LIFETIME]) >= 4:
                 requested = struct.unpack(">I", attrs[ATTR_LIFETIME])[0]
                 if requested == 0:
@@ -2177,18 +2207,32 @@ class TURNServer:
     def _handle_create_permission(
         self, data: bytes, addr: tuple[str, int], parsed: dict[str, Any]
     ) -> None:
-        """Handle a CreatePermission request."""
+        """Handle a CreatePermission request (RFC 5766 §9.2).
+
+        §4: requests MUST be authenticated; the username must match the
+        allocation's owner (441 Wrong Credentials otherwise).
+        """
         trans_id = parsed["trans_id"]
         attrs = parsed["attributes"]
+        err = self._request_auth_error(data, addr, parsed)
+        if err is not None:
+            self._sock.sendto(err, addr)
+            return
         with self._lock:
             alloc = self._allocations.get(addr)
             if alloc is None:
-                resp = self._build_error_response(trans_id, 437, "Allocation Mismatch")
+                resp = self._build_error_response(
+                    trans_id, 437, "Allocation Mismatch",
+                    request_type=TURN_CREATE_PERMISSION_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
             if ATTR_XOR_PEER_ADDRESS not in attrs:
-                resp = self._build_error_response(trans_id, 400, "Bad Request")
+                resp = self._build_error_response(
+                    trans_id, 400, "Bad Request",
+                    request_type=TURN_CREATE_PERMISSION_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
@@ -2197,12 +2241,18 @@ class TURNServer:
                     attrs[ATTR_XOR_PEER_ADDRESS], parsed["trans_id"]
                 )
             except ICEError:
-                resp = self._build_error_response(trans_id, 400, "Bad Request")
+                resp = self._build_error_response(
+                    trans_id, 400, "Bad Request",
+                    request_type=TURN_CREATE_PERMISSION_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
             if len(alloc.permissions) >= self.MAX_PERMISSIONS_PER_ALLOC:
-                resp = self._build_error_response(trans_id, 486, "Allocation Quota Reached")
+                resp = self._build_error_response(
+                    trans_id, 486, "Allocation Quota Reached",
+                    request_type=TURN_CREATE_PERMISSION_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
@@ -2221,24 +2271,41 @@ class TURNServer:
     def _handle_channel_bind(
         self, data: bytes, addr: tuple[str, int], parsed: dict[str, Any]
     ) -> None:
-        """Handle a ChannelBind request."""
+        """Handle a ChannelBind request (RFC 5766 §11.2).
+
+        §4: requests MUST be authenticated; the username must match the
+        allocation's owner (441 Wrong Credentials otherwise).
+        """
         trans_id = parsed["trans_id"]
         attrs = parsed["attributes"]
+        err = self._request_auth_error(data, addr, parsed)
+        if err is not None:
+            self._sock.sendto(err, addr)
+            return
         with self._lock:
             alloc = self._allocations.get(addr)
             if alloc is None:
-                resp = self._build_error_response(trans_id, 437, "Allocation Mismatch")
+                resp = self._build_error_response(
+                    trans_id, 437, "Allocation Mismatch",
+                    request_type=TURN_CHANNEL_BIND_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
             if ATTR_CHANNEL_NUMBER not in attrs or ATTR_XOR_PEER_ADDRESS not in attrs:
-                resp = self._build_error_response(trans_id, 400, "Bad Request")
+                resp = self._build_error_response(
+                    trans_id, 400, "Bad Request",
+                    request_type=TURN_CHANNEL_BIND_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
             channel = struct.unpack(">H", attrs[ATTR_CHANNEL_NUMBER][:2])[0]
             if channel < CHANNEL_DATA_MIN or channel > CHANNEL_DATA_MAX:
-                resp = self._build_error_response(trans_id, 400, "Bad Request")
+                resp = self._build_error_response(
+                    trans_id, 400, "Bad Request",
+                    request_type=TURN_CHANNEL_BIND_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
@@ -2247,7 +2314,10 @@ class TURNServer:
                     attrs[ATTR_XOR_PEER_ADDRESS], parsed["trans_id"]
                 )
             except ICEError:
-                resp = self._build_error_response(trans_id, 400, "Bad Request")
+                resp = self._build_error_response(
+                    trans_id, 400, "Bad Request",
+                    request_type=TURN_CHANNEL_BIND_REQUEST,
+                )
                 self._sock.sendto(resp, addr)
                 return
 
@@ -2272,7 +2342,15 @@ class TURNServer:
     def _handle_send_indication(
         self, data: bytes, addr: tuple[str, int], parsed: dict[str, Any]
     ) -> None:
-        """Handle a Send indication and relay the data to the peer."""
+        """Handle a Send indication and relay the data to the peer.
+
+        RFC 5766 §4: "indications in TURN are never authenticated", so no
+        MESSAGE-INTEGRITY check applies here.  §10.2 still requires the
+        server to check that a permission is installed for the XOR-PEER-ADDRESS
+        and to *discard* the indication if none exists — previously this
+        handler auto-created a permission, letting anyone who owns an
+        allocation relay to arbitrary destinations.
+        """
         attrs = parsed["attributes"]
         with self._lock:
             alloc = self._allocations.get(addr)
@@ -2289,14 +2367,11 @@ class TURNServer:
             except ICEError:
                 return
 
-            payload = attrs[ATTR_DATA]
+            # §10.2: "If no such permission exists, the message is discarded."
+            if peer[0] not in {p[0] for p in alloc.permissions}:
+                return
 
-            # Check permission
-            if peer not in alloc.permissions:
-                # Permission not explicitly created; auto-create for this peer
-                # May be rejected depending on policy; we'll create it silently
-                if len(alloc.permissions) < self.MAX_PERMISSIONS_PER_ALLOC:
-                    alloc.permissions.add(peer)
+            payload = attrs[ATTR_DATA]
 
         # Relay the data directly to the peer
         try:
@@ -2380,6 +2455,10 @@ class TURNServer:
 
     def _verify_auth(self, username: str, realm: str, nonce: str, data: bytes) -> bool:
         """Verify MESSAGE-INTEGRITY on a request."""
+        # Hostile / malformed credential types fail closed instead of raising
+        # (unhashable username/nonce would TypeError in the membership tests).
+        if not isinstance(username, str) or not isinstance(realm, str) or not isinstance(nonce, str):
+            return False
         if username not in self._users:
             return False
         if realm != self._realm:
@@ -2404,8 +2483,14 @@ class TURNServer:
         code: int,
         reason: str,
         extra_attrs: dict[int, bytes] | None = None,
+        request_type: int = TURN_ALLOCATE_REQUEST,
     ) -> bytes:
-        """Build a TURN error response."""
+        """Build a TURN error response.
+
+        ``request_type`` is the request's STUN message type; the error
+        response type is the same method with class bits set
+        (``request_type | 0x0110``), e.g. Refresh -> 0x0114.
+        """
         body = bytearray()
         _class = code // 100
         _num = code % 100
@@ -2416,8 +2501,77 @@ class TURNServer:
             for attr_type, attr_value in extra_attrs.items():
                 _StunProtocol._add_attr(body, attr_type, attr_value)
 
-        header = _StunProtocol.build_stun_header(TURN_ALLOCATE_ERROR, len(body), trans_id)
+        header = _StunProtocol.build_stun_header(
+            request_type | 0x0110, len(body), trans_id
+        )
         return header + bytes(body)
+
+    def _auth_attrs(self, attrs: dict[int, bytes]) -> tuple[str, str, str]:
+        """Decode USERNAME / REALM / NONCE attributes from a request."""
+        return (
+            attrs.get(ATTR_USERNAME, b"").decode("utf-8", errors="replace"),
+            attrs.get(ATTR_REALM, b"").decode("utf-8", errors="replace"),
+            attrs.get(ATTR_NONCE, b"").decode("utf-8", errors="replace"),
+        )
+
+    def _build_auth_challenge(
+        self, trans_id: bytes, addr: tuple[str, int], request_type: int
+    ) -> bytes:
+        """401 Unauthorized challenge with REALM and NONCE (RFC 5389 §10.2.2)."""
+        nonce = self._generate_nonce(addr)
+        body = bytearray()
+        _StunProtocol._add_attr(
+            body, ATTR_ERROR_CODE, b"\x00\x04\x01\x19" + b"Unauthorized"
+        )
+        _StunProtocol._add_attr(body, ATTR_REALM, self._realm.encode("utf-8"))
+        _StunProtocol._add_attr(body, ATTR_NONCE, nonce.encode("utf-8"))
+        header = _StunProtocol.build_stun_header(
+            request_type | 0x0110, len(body), trans_id
+        )
+        return header + bytes(body)
+
+    def _request_auth_error(
+        self, data: bytes, addr: tuple[str, int], parsed: dict[str, Any]
+    ) -> bytes | None:
+        """Check RFC 5766 §4 request authentication for a non-Allocate request.
+
+        Returns wire bytes for an error response if the request must be
+        rejected, or ``None`` if it authenticates as the allocation's owner.
+
+        Order (RFC 5766 §4, RFC 5389 §10.2.2):
+          1. No allocation for the 5-tuple -> 437 Allocation Mismatch.
+          2. Missing MESSAGE-INTEGRITY -> 401 challenge (REALM + NONCE).
+          3. MESSAGE-INTEGRITY present but USERNAME/REALM/NONCE missing -> 400.
+          4. MESSAGE-INTEGRITY invalid (bad key/nonce/user/realm) -> 401 challenge.
+          5. Username/realm differs from the allocation's -> 441 Wrong Credentials.
+        """
+        trans_id = parsed["trans_id"]
+        attrs = parsed["attributes"]
+        request_type = parsed["msg_type"]
+
+        with self._lock:
+            alloc = self._allocations.get(addr)
+        if alloc is None:
+            # RFC 5766 §4: non-Allocate requests whose 5-tuple has no
+            # allocation are rejected with 437 (indications are ignored).
+            return self._build_error_response(
+                trans_id, 437, "Allocation Mismatch", request_type=request_type
+            )
+
+        if ATTR_MESSAGE_INTEGRITY not in attrs:
+            return self._build_auth_challenge(trans_id, addr, request_type)
+        username, realm, nonce = self._auth_attrs(attrs)
+        if not username or not realm or not nonce:
+            return self._build_error_response(
+                trans_id, 400, "Bad Request", request_type=request_type
+            )
+        if not self._verify_auth(username, realm, nonce, data):
+            return self._build_auth_challenge(trans_id, addr, request_type)
+        if username != alloc.username or realm != alloc.realm:
+            return self._build_error_response(
+                trans_id, 441, "Wrong Credentials", request_type=request_type
+            )
+        return None
 
 
 def turn_connect(

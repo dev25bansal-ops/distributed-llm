@@ -38,10 +38,12 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-try:
-    import torch
-except ImportError:
-    torch = None  # type: ignore[assignment]
+from distllm._optional_deps import optional_import
+
+# Lazy proxy: resolving torch happens on first attribute access (in
+# _detect_device), so importing distllm.backends does not load torch.
+# ``patch("distllm.backends.registry.torch")`` keeps working.
+torch = optional_import("torch")
 
 if TYPE_CHECKING:
     from distllm.backends.protocol import BackendAdapter
@@ -77,6 +79,8 @@ _BUILTIN_BACKEND_NAMES = frozenset(
         "nim",
         "mlx",
         "webgpu",
+        "ollama",
+        "tgi",
     }
 )
 """Names of backends shipped with distllm itself; never overwritable."""
@@ -680,6 +684,9 @@ def _detect_device() -> str:
     """
     if torch is not None:
         try:
+            # ``torch`` is a lazy optional-deps proxy: accessing an attribute
+            # triggers the actual import, and a missing install raises
+            # RuntimeError (caught below -> device_registry fallback).
             if hasattr(torch, "cuda") and hasattr(torch.cuda, "is_available") and torch.cuda.is_available():
                 tv = getattr(torch, "version", None)
                 if tv is not None and isinstance(getattr(tv, "hip", None), str):

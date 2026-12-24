@@ -121,7 +121,7 @@ class HealthChecker:
                     self._resource_mgr.record_success(node_id)
                 else:
                     self._resource_mgr.record_failure(node_id)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.warning(f"Health check timed out for {node_id} ({self._timeout_s}s)")
                 results[node_id] = {"healthy": False, "reason": "timeout", "timeout_s": self._timeout_s}
                 self._resource_mgr.record_failure(node_id)

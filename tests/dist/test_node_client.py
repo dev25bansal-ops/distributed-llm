@@ -127,6 +127,66 @@ class TestNodeClient:
         assert channel_pool.ref_count(target) == 1
         channel.close()
 
+    def test_close_keeps_shared_pooled_channel_open_for_other_holders(self) -> None:
+        """Closing one holder of a shared channel must not close the channel.
+
+        Regression: close() called channel.close() unconditionally after
+        decrement_ref, so the first of N concurrent pipeline hops sharing a
+        pooled channel tore down the channel under the other N-1 in-flight
+        RPCs (docker-compose burst test: all 20 requests failed, circuit
+        breaker opened, every later request 503 "No healthy nodes").
+        """
+        from unittest.mock import MagicMock, patch
+
+        shared = MagicMock()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
+        with patch(
+            "distllm.dist.node_client.grpc.insecure_channel",
+            return_value=shared,
+        ), patch(
+            "distllm.dist.node_client.grpc.channel_ready_future",
+            return_value=mock_future,
+        ):
+            c1 = create_node_client("localhost", 50051, use_tls=False)
+            c2 = create_node_client("localhost", 50051, use_tls=False)
+
+        assert c1.channel is c2.channel is shared
+        c1.close()
+        # The channel is still held by c2 and the pool; it must stay open.
+        shared.close.assert_not_called()
+        assert channel_pool.ref_count("localhost:50051") == 1
+
+        c2.close()
+        # Last holder released → the pool closes it exactly once.
+        shared.close.assert_called_once()
+        assert "localhost:50051" not in channel_pool
+
+    def test_double_close_of_pooled_client_does_not_decrement_twice(self) -> None:
+        """Calling close() twice on one pooled client must not steal a
+        reference belonging to another holder."""
+        from unittest.mock import MagicMock, patch
+
+        shared = MagicMock()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
+        with patch(
+            "distllm.dist.node_client.grpc.insecure_channel",
+            return_value=shared,
+        ), patch(
+            "distllm.dist.node_client.grpc.channel_ready_future",
+            return_value=mock_future,
+        ):
+            c1 = create_node_client("localhost", 50051, use_tls=False)
+            c2 = create_node_client("localhost", 50051, use_tls=False)
+
+        c1.close()
+        c1.close()  # second close is a no-op, must not release c2's ref
+        assert channel_pool.ref_count("localhost:50051") == 1
+        assert not shared.close.called
+        c2.close()
+        shared.close.assert_called_once()
+
 
 # ---------------------------------------------------------------------------
 # AsyncNodeClient -- async client dataclass
