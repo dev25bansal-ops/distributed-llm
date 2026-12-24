@@ -76,6 +76,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           THRESHOLD_PCT: "10"
+          # Microsecond pytest-benchmark timings on shared runners are noisy:
+          # the master baseline for test_broadcast_bandwidth[1024] has a
+          # stddev 22x its mean, and 37us -> 74us (a 100% "regression")
+          # fired on two dependabot PRs right after the 2026-12-24 merge.
+          # Only flag a regression when it also exceeds N * stddev.
+          NOISE_GUARD_STDDEV: "2"
         run: |
           python - <<'PY'
           import glob
@@ -218,7 +224,10 @@ jobs:
               lines.append(f"- {mark} **{name}**: {cv:.4g} vs {bv:.4g} ({delta:+.1f}%)")
 
           regressions = check_regression(
-              base_doc, cur_doc, default_tolerance_pct=threshold
+              base_doc,
+              cur_doc,
+              noise_guard_stddev=float(os.environ.get("NOISE_GUARD_STDDEV", "2")),
+              default_tolerance_pct=threshold,
           )
 
           lines.append("")
