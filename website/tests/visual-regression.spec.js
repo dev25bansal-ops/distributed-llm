@@ -17,6 +17,13 @@ const BREAKPOINTS = [
     { name: 'wide', width: 1440, height: 900 },
 ];
 
+// Snapshots are committed for the chromium and mobile-chrome projects only
+// (both browserName 'chromium'). Firefox and WebKit render fonts and
+// scrollbars differently, so there is no baseline to compare against; skip
+// the pixel comparison there instead of failing on a missing snapshot.
+test.skip(({ browserName }) => browserName !== 'chromium',
+    'visual baselines exist for chromium/mobile-chrome only');
+
 test.describe('Visual Regression', () => {
     for (const bp of BREAKPOINTS) {
         test(`homepage at ${bp.name} (${bp.width}px)`, async ({ page }) => {
