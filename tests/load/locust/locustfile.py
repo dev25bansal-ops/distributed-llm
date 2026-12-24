@@ -331,7 +331,11 @@ class StressUser(HttpUser):
                 {"role": "system", "content": "You are a helpful AI assistant."},
                 {"role": "user", "content": random_prompt()},
             ],
-            "max_tokens": 256,
+            # Honor the MAX_TOKENS cap: CI sets MAX_TOKENS=16 on the CPU
+            # runner, but a hardcoded 256 here kept generating long
+            # completions in the same Aggregated bucket as the 16-token
+            # bursts (shared default name), defeating the cap.
+            "max_tokens": min(256, MAX_TOKENS),
             "temperature": TEMPERATURE,
             "stream": False,
         }

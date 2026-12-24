@@ -65,6 +65,11 @@ jobs:
           python -m pytest tests/dist/integration/ -v -k "not chaos" --timeout=600
 
       - name: Soak test (sustained traffic to surface leaks, §6.6.3/M16)
+        env:
+          # Belongs to the compose stack (API_KEY=integration-test-api-key),
+          # not the host env: without it locust sends no Authorization
+          # header and every non-exempt request 401s -> 100% failure rate.
+          API_KEY: integration-test-api-key
         run: |
           pip install locust
           locust -f tests/load/locust/locustfile.py \

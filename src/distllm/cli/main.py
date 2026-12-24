@@ -226,19 +226,19 @@ def _warn_on_version_mismatch() -> None:
     try:
         from importlib.metadata import version as _pkg_version
 
-        from distllm import _SOURCE_VERSION as source_version
+        from distllm import _SOURCE_VERSION
 
         installed_version = _pkg_version("distributed-llm")
     except Exception:
         # Source checkouts and unusual environments may have no usable metadata.
         # A diagnostic guard must never prevent the CLI from starting.
         return
-    if installed_version == source_version:
+    if installed_version == _SOURCE_VERSION:
         return
     sys.stderr.write(
         "distllm: WARNING: this entry point resolves to a different installed version.\n"
         f'  importlib.metadata.version("distributed-llm") = {installed_version}\n'
-        f"  this source tree = {source_version}\n"
+        f"  this source tree = {_SOURCE_VERSION}\n"
         "You may be running a stale or shadowing CLI. Use distllm.cli.main:main,\n"
         "or reinstall this source tree with `pip install -e .`.\n"
     )

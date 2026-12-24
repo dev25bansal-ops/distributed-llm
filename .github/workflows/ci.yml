@@ -863,7 +863,11 @@ jobs:
             --headless -u 50 -r 5 --run-time 3m \
             --host http://localhost:8000 \
             --csv tests/load/results/load_test --csv-full-history \
-            --stop-timeout 10
+            --stop-timeout 10 \
+            --exit-code-on-error 0
+          # --exit-code-on-error 0: locust exits 1 on ANY failed request,
+          # which would skip slo_check (the documented error-rate < 1%
+          # gate) on a single transient error. slo_check owns the gate.
       - name: Check SLO thresholds (p95 < 30s on CPU runner, error rate < 1%)
         # 50 concurrent users on a CPU-only runner is a saturation probe, not
         # a latency benchmark: Load Testing (load-testing.yml) already gates
