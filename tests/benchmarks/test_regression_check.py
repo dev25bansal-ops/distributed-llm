@@ -475,6 +475,27 @@ def test_pr_comment_script_imports_shared_adapter():
     assert 'json.load(open(base_path)).get("metrics", {})' not in src
 
 
+def test_pr_comment_script_enables_noise_guard():
+    """Microsecond pytest-benchmark timings on shared runners are noisy
+    (test_broadcast_bandwidth[1024] baseline stddev was 22x its mean), so the
+    gate must pass noise_guard_stddev rather than flagging a 100% 'regression'
+    that is within timer noise."""
+    step = _pr_comment_step()
+    assert "NOISE_GUARD_STDDEV" in step["env"]
+    src = _pr_comment_script()
+    assert "noise_guard_stddev" in src
+
+
+def test_pr_comment_script_ignores_noise_within_stddev_guard(tmp_path, monkeypatch):
+    # baseline mean 0.01 with huge stddev 0.5: current 0.02 is +100% but well
+    # within 2 * stddev -> not a regression.
+    base = _pytest_bench_doc([("noisy_metric", 0.01, 0.5)])
+    cur = _pytest_bench_doc([("noisy_metric", 0.02, 0.5)])
+    out = _exec_pr_comment_script(tmp_path, monkeypatch, cur=cur, base=base)
+    assert out["exit"] == 0
+    assert "REGRESSION" not in out["stdout"]
+
+
 def test_pr_comment_inline_script_compiles():
     compile(_pr_comment_script(), "benchmark-pr-comment", "exec")
 
