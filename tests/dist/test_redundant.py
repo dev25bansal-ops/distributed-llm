@@ -157,8 +157,10 @@ class TestRedundantExecutor:
         monkeypatch.setattr("distllm.dist.node_client.forward_request", fake_forward)
         out = executor.run_pipeline(input_ids, {}, "req-1")
         assert out is not None
-        # Each stage fanned out to both redundant peers.
-        assert len(calls) >= 2
+        # Each stage fanned out to both redundant peers. Losing replicas are
+        # not joined, so their calls can land just after the winner returns
+        # (see _wait_for): poll instead of asserting the count immediately.
+        assert _wait_for(lambda: len(calls) >= 2)
         assert {c[0] for c in calls} == {"10.0.0.1", "10.0.0.2"}
 
     # ── Same-range replicas are one logical stage ───────────────
