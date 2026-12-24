@@ -131,7 +131,15 @@ def _tokenize_text(text: str, model: str, host: str, port: int, no_server: bool)
                 resp = client.post("/v1/tokenize", json={"model": model, "input": text})
                 if resp.status_code == 200:
                     n = int(resp.json()["input_tokens"])
-                    console.print(f"{n} tokens [dim](server: {model})[/dim]", highlight=False)
+                    # --model is user input and may contain Rich markup
+                    # characters (e.g. "[/dim]"), which would raise
+                    # MarkupError or be silently swallowed as a tag.
+                    from rich.markup import escape
+
+                    console.print(
+                        f"{n} tokens [dim](server: {escape(model)})[/dim]",
+                        highlight=False,
+                    )
                     return n
                 if resp.status_code == 503:
                     pass  # server without tiktoken -> try local below

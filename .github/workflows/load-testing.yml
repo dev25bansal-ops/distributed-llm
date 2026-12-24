@@ -78,6 +78,10 @@ jobs:
           # reads API_KEY and sets Authorization: Bearer). Previously unset,
           # so every request got 401 Unauthorized.
           API_KEY: loadtest-key-${{ github.run_id }}
+          # Load generation exceeds the default per-IP limit (1000 req/min)
+          # at higher user counts; this pipeline measures latency/errors, not
+          # the rate limiter.
+          DISTLLM_RATE_LIMIT_REQUESTS: "0"
         run: |
           export API_KEY="${API_KEY}"
           distllm-api --model ${{ env.MODEL_NAME }} --local --port 8000 &
@@ -150,7 +154,7 @@ jobs:
           import os
           import sys
 
-          from slo_check import CI_CPU_P95_THRESHOLDS_MS
+          from slo_check import CI_CPU_P95_THRESHOLDS_MS, _col
 
           results_dir = 'tests/load/results'
           scenarios = ['chat', 'streaming', 'mixed']
@@ -179,9 +183,28 @@ jobs:
                   all_passed = False
                   continue
 
-              p95 = float(aggregated.get('95%', 0))
-              failures = int(aggregated.get('Failure Count', 0))
-              requests = int(aggregated.get('Request Count', 0))
+              # _col tolerates Locust 1.x and 2.x header names; an absent
+              # column yields "" so the gate fails instead of reading 0 and
+              # passing vacuously (header drift, e.g. '95%' renamed).
+              p95_raw = _col(aggregated, '95%', 'Average 95% Response Time')
+              requests_raw = _col(aggregated, 'Request Count', 'Num Requests')
+              failures_raw = _col(aggregated, 'Failure Count', 'Num Failures')
+              try:
+                  p95 = float(p95_raw)
+                  requests = int(requests_raw)
+                  failures = int(failures_raw)
+              except ValueError:
+                  lines.append(f'## {scenario.title()} — Malformed CSV row')
+                  print(f'Malformed Aggregated row for {scenario} (p95={p95_raw!r}, '
+                        f'requests={requests_raw!r}, failures={failures_raw!r}); '
+                        'failing the load-test gate')
+                  all_passed = False
+                  continue
+              if requests == 0:
+                  lines.append(f'## {scenario.title()} — No requests recorded')
+                  print(f'Zero requests recorded for {scenario}; failing the load-test gate')
+                  all_passed = False
+                  continue
               error_rate = (failures / max(requests, 1)) * 100
               p95_ok = p95 < p95_threshold
               error_ok = error_rate < 1.0

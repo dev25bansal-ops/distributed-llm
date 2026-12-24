@@ -541,19 +541,13 @@ jobs:
           python-version: "3.11"
       - run: pip install -e ".[dev,testing]"
       - uses: ./.github/actions/generate-protobuf
-      - name: Run GPU benchmarks with regression check
-        if: ${{ runner.environment == 'gpu' }}
-        run: |
-          python benchmarks/run.py --model roneneldan/TinyStories-1M --output benchmarks/results.json
-          if [ -f benchmarks/baseline.json ]; then
-            python benchmarks/regression_check.py \
-              --baseline benchmarks/baseline.json \
-              --current benchmarks/results.json \
-              --threshold 0.10 \
-              --flamegraph
-          fi
+      # Removed: a "Run GPU benchmarks with regression check" step was gated on
+      # `runner.environment == 'gpu'` — runner.environment is not a real runner
+      # context property, so the condition was always false and the step was
+      # dead code (the CPU step below ran unconditionally in practice). The
+      # job targets ubuntu-latest with no GPU; GPU benchmarks belong to the
+      # self-hosted gpu-tests.yml workflow.
       - name: Run CPU-compatible benchmarks (prefix cache, speculative decoding, network util)
-        if: ${{ runner.environment != 'gpu' }}
         run: |
           echo "No GPU runner available — running CPU-compatible regression benchmarks"
           # benchmarks/run_cpu_benchmarks.py never existed; benchmarks/run.py
@@ -701,8 +695,9 @@ jobs:
     # Fail fast instead of hanging for 6h: the CUDA 12.1 image hit tzdata's
     # interactive "geographic area" prompt on stdin and sat in "Build image"
     # for 3h+ (now fixed by DEBIAN_FRONTEND=noninteractive in the Dockerfile).
-    # A 45-minute cap is comfortably above the 10–16 minute normal build.
-    timeout-minutes: 45
+    # A 60-minute cap is comfortably above the 10–16 minute normal build plus
+    # two Trivy passes (each with --timeout 20m worst case): 16+20+20=56m.
+    timeout-minutes: 60
     needs: [test, security-sast, security-deps]
     strategy:
       matrix:
@@ -837,6 +832,11 @@ jobs:
           # The server needs an API key (it otherwise auto-generates one into
           # .distllm/api_key that locust never sees -> every request 401s).
           API_KEY: loadtest-key-${{ github.run_id }}
+          # 50 users from one IP generate ~50 req/s, far above the server's
+          # default per-IP limit (1000 req/min) — run 51519472054 got a 429
+          # storm (60% failures) with a healthy 770ms p95. This job probes
+          # capacity, not the rate limiter (which has its own unit tests).
+          DISTLLM_RATE_LIMIT_REQUESTS: "0"
         run: |
           nohup distllm-api --local --model roneneldan/TinyStories-1M \
             --dtype float32 --port 8000 > /tmp/server.log 2>&1 &
@@ -930,7 +930,10 @@ jobs:
 
   performance-report:
     runs-on: ubuntu-latest
-    if: always()
+    # benchmark and load-test only run on pull_request; on a push both are
+    # skipped and the report would be generated from empty directories.
+    # Run the report only when a producer actually succeeded.
+    if: ${{ always() && (needs.benchmark.result == 'success' || needs.load-test.result == 'success') }}
     needs: [benchmark, load-test, fuzz-test]
     steps:
       - uses: actions/checkout@v4

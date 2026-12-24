@@ -4,12 +4,19 @@ Heavy modules are imported on first attribute access via ``__getattr__``.
 This breaks circular import chains and speeds up ``import distllm``.
 """
 
+# Literal copy of pyproject.toml's [project].version. Kept separate from
+# __version__ because the CLI startup guard must compare the *installed*
+# distribution metadata against *this source tree*: reading __version__ (which
+# itself comes from that metadata) compared a value with itself and could
+# never warn. tests/cli/test_version_guard.py pins this to pyproject.toml.
+_SOURCE_VERSION = "0.7.0"
+
 try:  # Read the installed metadata so this cannot drift from pyproject.toml.
     from importlib.metadata import version as _pkg_version
 
     __version__ = _pkg_version("distributed-llm")
 except Exception:  # not installed (source checkout): fall back to the source value
-    __version__ = "0.7.0"
+    __version__ = _SOURCE_VERSION
 
 # Map public names to their module paths for lazy loading.
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {

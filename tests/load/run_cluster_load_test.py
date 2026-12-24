@@ -28,6 +28,20 @@ def log(msg: str) -> None:
     print(f"[load-test] {msg}", flush=True)
 
 
+def _col(row: dict, *names: str) -> str:
+    """First present column among *names* ("" when none is present).
+
+    Locust 2.x writes ``95%``/``99%``/``Request Count``/``Failure Count``;
+    Locust 1.x-style headers used ``Average 95% Response Time``/``Num
+    Requests``/``Num Failures``. Reading only a nonexistent
+    ``95% Response Time`` header against a 2.x CSV gave p95=0 every time,
+    so the SLO gate passed vacuously."""
+    for name in names:
+        if name in row and row[name] not in (None, "", "N/A"):
+            return row[name]
+    return ""
+
+
 def check_slo(csv_path: str, p95_ms: float, error_rate: float) -> bool:
     """Returns True if all SLOs are met."""
     if not os.path.exists(csv_path):
@@ -38,9 +52,15 @@ def check_slo(csv_path: str, p95_ms: float, error_rate: float) -> bool:
         reader = csv.DictReader(f)
         for row in reader:
             if row.get("Name") == "Aggregated":
-                p95_actual = float(row.get("95% Response Time", 0))
-                total = int(row.get("Request Count", 0))
-                failures = int(row.get("Failure Count", 0))
+                total = int(_col(row, "Request Count", "Num Requests") or 0)
+                failures = int(_col(row, "Failure Count", "Num Failures") or 0)
+                try:
+                    p95_actual = float(_col(row, "95%", "Average 95% Response Time"))
+                except ValueError:
+                    p95_actual = None
+                if total == 0 or p95_actual is None:
+                    log("  ✗ no usable latency data — cannot judge SLOs")
+                    return False
                 actual_error_rate = failures / max(total, 1)
 
                 log(f"  p95 latency: {p95_actual:.0f}ms (threshold: {p95_ms:.0f}ms)")
@@ -146,8 +166,12 @@ def run_load_test(args: argparse.Namespace) -> int:
             sys.executable, "-m", "distllm.api.server",
             "--port", "8000",
         ]
+        # Load generation exceeds the server's default per-IP rate limit
+        # (1000 req/min); disable the limiter so the run measures capacity.
+        api_env = dict(os.environ, DISTLLM_RATE_LIMIT_REQUESTS="0")
         proc_api = subprocess.Popen(
             api_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            env=api_env,
         )
         procs.append(proc_api)
 

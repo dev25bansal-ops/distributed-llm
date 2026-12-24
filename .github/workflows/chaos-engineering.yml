@@ -1,7 +1,7 @@
 # Chaos engineering workflow — runs on demand and on schedule
 # Tests system resilience under various failure conditions
 
-name: Chaos Engineering
+name: Chaos Scenarios
 
 on:
   schedule:
@@ -34,7 +34,7 @@ on:
 jobs:
   node-failure:
     name: Node Failure
-    if: ${{ github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'node_failure' }}
+    if: ${{ github.event.inputs.scenario == '' || github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'node_failure' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +56,7 @@ jobs:
 
   network-latency:
     name: Network Latency
-    if: ${{ github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'network_latency' }}
+    if: ${{ github.event.inputs.scenario == '' || github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'network_latency' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
 
   data-corruption:
     name: Data Corruption
-    if: ${{ github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'data_corruption' }}
+    if: ${{ github.event.inputs.scenario == '' || github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'data_corruption' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
 
   cluster-chaos:
     name: Cluster Chaos (node loss + split brain)
-    if: ${{ github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'cluster' }}
+    if: ${{ github.event.inputs.scenario == '' || github.event.inputs.scenario == 'all' || github.event.inputs.scenario == 'cluster' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,7 +130,7 @@ jobs:
 
   all-scenarios:
     name: All Chaos Scenarios
-    if: ${{ github.event.inputs.scenario == 'all' }}
+    if: ${{ github.event.inputs.scenario == '' || github.event.inputs.scenario == 'all' }}
     runs-on: ubuntu-latest
     needs: [node-failure, network-latency, data-corruption, cluster-chaos]
     steps:

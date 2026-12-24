@@ -14,7 +14,11 @@ FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime-base
 # confirmed in the cancelled job log: "Setting up tzdata ... falling back to
 # frontend: Readline ... geographic area"). DEBIAN_FRONTEND=noninteractive
 # makes debconf skip the prompt and use the default timezone.
-ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
+# ARG (not ENV): this stage is the base of the published runtime image, and an
+# ENV would ship DEBIAN_FRONTEND=noninteractive to operators running apt in
+# the container (silently auto-answering debconf prompts). ARG is build-only.
+ARG DEBIAN_FRONTEND=noninteractive
+ENV TZ=Etc/UTC
 
 ARG CUDA_VERSION
 ARG PYTHON_VERSION=3.12
@@ -40,7 +44,9 @@ FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu22.04 AS builder
 ARG PYTHON_VERSION=3.12
 # See runtime-base: tzdata (pulled in by python3.12-dev/venv) prompts for a
 # geographic area on stdin, and with no TTY the build hangs forever. Skip it.
-ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
+# ARG so it does not persist into the builder layer's env metadata.
+ARG DEBIAN_FRONTEND=noninteractive
+ENV TZ=Etc/UTC
 ENV CUDA_HOME=/usr/local/cuda
 ENV PATH=${CUDA_HOME}/bin:${PATH}
 ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}

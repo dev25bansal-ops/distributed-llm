@@ -60,6 +60,50 @@ class TestCheckSloColumns:
         csv_path = _write_csv(tmp_path, MODERN_HEADER, "POST,/x,1,0,1,2,3")
         assert check_slo(str(csv_path), 5000, 10000, 0.01) is False
 
+    def test_zero_requests_na_percentiles_fails_closed(self, tmp_path):
+        # Locust writes "N/A" for every percentile cell when a run logged no
+        # requests; the gate must fail closed instead of raising ValueError.
+        csv_path = _write_csv(
+            tmp_path, MODERN_HEADER, ",Aggregated,0,0,N/A,N/A,N/A"
+        )
+        assert check_slo(str(csv_path), 5000, 10000, 0.01) is False
+
+    def test_zero_requests_numeric_zero_percentiles_fails_closed(self, tmp_path):
+        csv_path = _write_csv(tmp_path, MODERN_HEADER, ",Aggregated,0,0,0,0,0")
+        assert check_slo(str(csv_path), 5000, 10000, 0.01) is False
+
+
+class TestClusterLoadTestCheckSlo:
+    """tests/load/run_cluster_load_test.py had its own check_slo reading a
+    nonexistent ``95% Response Time`` column (Locust 2 writes ``95%``), so p95
+    was always 0 and the gate passed vacuously."""
+
+    @staticmethod
+    def _check(csv_path: Path, p95_ms: float, error_rate: float) -> bool:
+        import importlib.util
+
+        script = Path(__file__).resolve().parent / "run_cluster_load_test.py"
+        spec = importlib.util.spec_from_file_location("run_cluster_load_test", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.check_slo(str(csv_path), p95_ms, error_rate)
+
+    def test_modern_csv_high_p95_is_rejected(self, tmp_path):
+        csv_path = _write_csv(
+            tmp_path,
+            "Type,Name,Request Count,Failure Count,50%,95%,99%",
+            ",Aggregated,100,0,100,20000,25000",
+        )
+        assert self._check(csv_path, 5000, 0.01) is False
+
+    def test_modern_csv_passing_is_accepted(self, tmp_path):
+        csv_path = _write_csv(
+            tmp_path,
+            "Type,Name,Request Count,Failure Count,50%,95%,99%",
+            ",Aggregated,100,0,100,200,300",
+        )
+        assert self._check(csv_path, 5000, 0.01) is True
+
 
 class TestCliStarts:
     def test_help_does_not_crash_on_percent_in_help_text(self):

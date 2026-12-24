@@ -25,11 +25,26 @@ CI_CPU_P95_THRESHOLDS_MS = {
 def _col(row: dict, *names: str) -> str:
     """First present column among *names* (Locust 1.x and 2.x use different
     header names for the same numbers: '95%' vs 'Average 95% Response Time',
-    'Request Count' vs 'Num Requests', 'Failure Count' vs 'Num Failures')."""
+    'Request Count' vs 'Num Requests', 'Failure Count' vs 'Num Failures').
+    Locust writes 'N/A' for percentile cells when a run logged zero requests;
+    those are treated as absent so the caller reports instead of crashing."""
     for name in names:
-        if name in row and row[name] not in (None, ""):
+        if name in row and row[name] not in (None, "", "N/A"):
             return row[name]
     return "0"
+
+
+def _percentile(row: dict, *names: str) -> float | None:
+    """Numeric percentile value, or None when absent/'N/A'/non-numeric."""
+    for name in names:
+        raw = row.get(name)
+        if raw in (None, "", "N/A"):
+            continue
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 def check_slo(csv_path: str, p95_ms: float, p99_ms: float, error_rate: float) -> bool:
@@ -38,10 +53,15 @@ def check_slo(csv_path: str, p95_ms: float, p99_ms: float, error_rate: float) ->
         reader = csv.DictReader(f)
         for row in reader:
             if row.get("Name") == "Aggregated":
-                p95_actual = float(_col(row, "95%", "Average 95% Response Time"))
-                p99_actual = float(_col(row, "99%", "Average 99% Response Time"))
                 total = int(_col(row, "Request Count", "Num Requests"))
                 failures = int(_col(row, "Failure Count", "Num Failures"))
+                p95_actual = _percentile(row, "95%", "Average 95% Response Time")
+                p99_actual = _percentile(row, "99%", "Average 99% Response Time")
+                if total == 0 or p95_actual is None or p99_actual is None:
+                    # Zero requests or 'N/A' percentiles: the gate cannot judge
+                    # the run, so it fails closed instead of passing vacuously.
+                    print(f"SLO Check Results: FAIL — no usable latency data in {csv_path}")
+                    return False
                 actual_error_rate = failures / max(total, 1)
 
                 print(f"SLO Check Results:")

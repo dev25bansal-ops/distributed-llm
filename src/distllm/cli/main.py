@@ -216,23 +216,29 @@ def _friendly_error(exc: BaseException) -> None:
 
 
 def _warn_on_version_mismatch() -> None:
-    """Warn when the installed distribution does not match the running CLI."""
+    """Warn when the installed distribution does not match this source tree.
+
+    Compares importlib.metadata against ``distllm._SOURCE_VERSION`` (the
+    literal pyproject copy), not ``distllm.__version__`` — __version__ is
+    itself read from the same metadata call, so the two could never differ
+    when both reads succeeded and the warning could never fire.
+    """
     try:
         from importlib.metadata import version as _pkg_version
 
-        from distllm import __version__
+        from distllm import _SOURCE_VERSION as source_version
 
         installed_version = _pkg_version("distributed-llm")
     except Exception:
         # Source checkouts and unusual environments may have no usable metadata.
         # A diagnostic guard must never prevent the CLI from starting.
         return
-    if installed_version == __version__:
+    if installed_version == source_version:
         return
     sys.stderr.write(
         "distllm: WARNING: this entry point resolves to a different installed version.\n"
         f'  importlib.metadata.version("distributed-llm") = {installed_version}\n'
-        f"  distllm.__version__ = {__version__}\n"
+        f"  this source tree = {source_version}\n"
         "You may be running a stale or shadowing CLI. Use distllm.cli.main:main,\n"
         "or reinstall this source tree with `pip install -e .`.\n"
     )

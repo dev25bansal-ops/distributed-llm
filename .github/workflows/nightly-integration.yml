@@ -8,8 +8,11 @@
 name: Nightly Integration + Soak
 
 on:
-  schedule:
-    - cron: "17 3 * * *"  # 03:17 UTC daily
+  # Automatic schedule removed: every job below is `runs-on: [self-hosted, gpu]`
+  # and no self-hosted GPU runner is registered, so the nightly cron only
+  # queued forever and was cancelled after 24h (same reason gpu-tests.yml
+  # is manual-only). Re-add the schedule once a GPU runner is registered.
+  # Run manually: gh workflow run nightly-integration.yml
   workflow_dispatch:
     inputs:
       soak_minutes:
