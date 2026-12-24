@@ -59,7 +59,7 @@ def random_prompt():
 # --- Event Hooks ---
 
 
-@events.test_start.add_context
+@events.test_start.add_listener
 def on_test_start(environment, **kwargs):
     """Log test configuration at start."""
     print(f"\n{'='*60}")
@@ -71,7 +71,7 @@ def on_test_start(environment, **kwargs):
     print(f"{'='*60}\n")
 
 
-@events.test_stop.add_context
+@events.test_stop.add_listener
 def on_test_stop(environment, **kwargs):
     """Print summary statistics at end."""
     stats = environment.runner.stats
