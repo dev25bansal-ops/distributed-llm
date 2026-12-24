@@ -67,7 +67,7 @@ jobs:
           locust -f tests/load/locust/locustfile.py \
             --headless -u 20 -r 2 --run-time ${{ env.SOAK_MINUTES }}m \
             --host http://localhost:8000 \
-            --csv tests/load/results/soak --csv-full-body \
+            --csv tests/load/results/soak --csv-full-history \
             --stop-timeout 10
         continue-on-error: false
 

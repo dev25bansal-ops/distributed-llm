@@ -862,7 +862,7 @@ jobs:
           locust -f tests/load/locust/locustfile.py \
             --headless -u 50 -r 5 --run-time 3m \
             --host http://localhost:8000 \
-            --csv tests/load/results/load_test --csv-full-body \
+            --csv tests/load/results/load_test --csv-full-history \
             --stop-timeout 10
       - name: Check SLO thresholds (p95 < 30s on CPU runner, error rate < 1%)
         # 50 concurrent users on a CPU-only runner is a saturation probe, not

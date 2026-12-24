@@ -172,7 +172,7 @@ def run_load_test(args: argparse.Namespace) -> int:
             "--run-time", args.run_time,
             "--host", f"http://localhost:{args.api_port}",
             "--csv", csv_prefix,
-            "--csv-full-body",
+            "--csv-full-history",
             "--stop-timeout", "10",
         ]
         result = subprocess.run(locust_cmd, capture_output=True, text=True)

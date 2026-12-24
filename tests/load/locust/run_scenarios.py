@@ -43,7 +43,7 @@ def run_scenario(name, file, users, spawn_rate, run_time, host):
         "--run-time", run_time,
         "--host", host,
         "--csv", csv_prefix,
-        "--csv-full-body",
+        "--csv-full-history",
         "--stop-timeout", "10",
     ]
 
