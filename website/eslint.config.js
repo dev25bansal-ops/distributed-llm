@@ -41,6 +41,7 @@ export default [
         getComputedStyle: 'readonly',
         queueMicrotask: 'readonly',
         caches: 'readonly',
+        alert: 'readonly',
         CanvasRenderingContext2D: 'readonly',
       },
     },
