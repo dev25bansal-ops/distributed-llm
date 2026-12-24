@@ -89,6 +89,14 @@ jobs:
 
   build-docker:
     runs-on: ubuntu-latest
+    # Keyless cosign signing requests an OIDC token from GitHub Actions
+    # (Fulcio), which requires id-token: write. Without it cosign falls back
+    # to the interactive device flow and times out after 300s with
+    # "error obtaining token: expired_token" (release run 51593847900).
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     needs: [build-test]
     strategy:
       matrix:
@@ -174,6 +182,10 @@ jobs:
   publish-integrations:
     runs-on: ubuntu-latest
     needs: [build-test]
+    # GitHub Actions forbids secrets.* directly in `if:`; expose via env and
+    # test env.* instead. Empty when the secret is not configured.
+    env:
+      PYPI_INTEGRATIONS_TOKEN: ${{ secrets.PYPI_INTEGRATIONS_TOKEN }}
     strategy:
       fail-fast: false
       matrix:
@@ -209,10 +221,16 @@ jobs:
         run: python -m build
       - name: Publish ${{ matrix.package.name }}
         working-directory: ${{ matrix.package.path }}
+        # These packages are separate PyPI projects that do not exist yet, and
+        # PYPI_API_TOKEN is scoped to distributed-llm only (PyPI answers 403
+        # Forbidden for every one of them). Publish only when a dedicated
+        # account-scoped token is configured; skip the upload otherwise so the
+        # Release run stays green.
+        if: env.PYPI_INTEGRATIONS_TOKEN != ''
         run: twine upload dist/* --non-interactive --skip-existing
         env:
           TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+          TWINE_PASSWORD: ${{ env.PYPI_INTEGRATIONS_TOKEN }}
 
   publish-helm:
     runs-on: ubuntu-latest
@@ -251,6 +269,8 @@ jobs:
   publish-vscode:
     runs-on: ubuntu-latest
     needs: [build-test]
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -266,7 +286,11 @@ jobs:
           name: distllm-vsix
           path: extensions/vscode/*.vsix
       - name: Publish to Marketplace
-        run: npx vsce publish -p ${{ secrets.VSCE_PAT }}
+        # VSCE_PAT is not configured on the repo yet; without this gate vsce
+        # fails with "<token>' argument missing" and turns the whole Release
+        # run red. The VSIX is still packaged and uploaded above.
+        if: env.VSCE_PAT != ''
+        run: npx vsce publish -p "$VSCE_PAT"
         working-directory: extensions/vscode
 
   create-release:
