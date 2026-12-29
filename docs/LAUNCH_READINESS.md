@@ -101,11 +101,13 @@ on Windows and Linux. This workflow has been added locally; passing hosted
 results are still required. The interactive commands and presentation scope
 are documented in [the demo runbook](LAUNCH_DEMO.md).
 
-The first hosted Windows installed-wheel run passed. Its Linux counterpart
-failed at second-worker registration and led to the circuit-breaker fix above;
-fresh hosted results must confirm the correction. The installed-wheel CI
-selection passes 214 tests, including the 76-test readiness, circuit-breaker
-and drain group. Counts overlap.
+The follow-up hosted Windows run passed installed-wheel inference, 214 serving
+regressions and the real browser check. Linux passed installed inference and
+the same 214 tests, confirming recovery after the circuit-breaker fix. Its
+browser setup failed because Playwright 1.60 does not support the Ubuntu 26.04
+image selected by ubuntu-latest. The workflow now pins Ubuntu 24.04; a new
+hosted result must confirm that complete Linux flow. The 214-test selection
+includes the 76-test readiness, circuit-breaker and drain group. Counts overlap.
 The browser UI production build and real streaming were checked on the same
 Windows host with Chrome, including exact agreement with HTTP output.
 The repeatable UI runner below is included in the installed-wheel CI workflow.
