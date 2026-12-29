@@ -205,21 +205,10 @@ class WorkerNode:
             logger.warning(f"P2P weight transfer from {weight_source} failed, "
                            f"falling back to HuggingFace")
 
-        # Priority 3: HuggingFace download (layer-aware)
-        from distllm.models.model_hub import ModelHub
-
-        hub = ModelHub()
-
-        # Pre-download only the shards needed for our layer range.
-        # This ensures the HuggingFace cache has exactly the required
-        # shards before the partitioner tries to load them.
-        layer_path = hub.download_layer_subset(
-            self.model_name,
-            self.start_layer,
-            self.end_layer,
-        )
-        logger.info(f"[{self.node_id}] Layer-scoped cache at {layer_path}")
-
+        # Priority 3: the partitioner owns selective Hugging Face loading and
+        # the pinned revision. A separate ModelHub prefetch used a different
+        # cache and defaulted to main, so an offline worker failed even when
+        # its exact checkpoint was already in the Transformers cache.
         self.partitioner = ModelPartitioner(
             model_name=self.model_name,
             device=self.device,

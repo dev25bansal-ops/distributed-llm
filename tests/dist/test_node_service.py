@@ -365,13 +365,17 @@ class TestNodeServicer:
     def test_forward_pass_input_ids_too_large(self) -> None:
         node = _make_worker()
         servicer = NodeServicer(node, cluster_key="secret")
-        # Exceed MAX_BATCH_SIZE * 131072 tokens
+        # Exercise the size guard with a small per-test batch limit. The
+        # production limit would allocate 134 million Python ints (>5 GB)
+        # before reaching the RPC, and can OOM the test runner itself.
+        servicer.MAX_BATCH_SIZE = 1
         req = node_pb2.ForwardPassRequest(
-            input_ids=list(range(1024 * 131072 + 1)),
+            input_ids=[0] * (131072 + 1),
             cluster_key="secret",
         )
         resp = servicer.ForwardPass(req, _FakeContext())
         assert resp.success is False
+        assert "input_ids too large" in resp.error_message
 
     def test_forward_pass_no_model_loaded(self) -> None:
         """WorkerNode with no model returns an error gracefully."""

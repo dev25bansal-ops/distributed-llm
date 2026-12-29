@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from distllm.core.inference_engine import InferenceEngine
 
 from distllm.core.spec_verify import accept_token
+from distllm.dist.pipeline.decode import pipeline_decode_input
 from distllm.errors import ConfigError
 
 
@@ -189,8 +190,8 @@ class DistributedStrategy:
                 # Submit NEXT pipeline execution *before* yielding —
                 # overlaps pipeline latency with the caller decoding
                 # the current token.
-                if not eos:
-                    step_input = generated_ids[:, -1:]
+                if not eos and step + 1 < max_new_tokens:
+                    step_input = pipeline_decode_input(generated_ids, node_kv_caches)
                     future = pool.submit(
                         engine._pipeline.run_pipeline, step_input, node_kv_caches, gen_id,
                     )

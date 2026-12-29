@@ -100,6 +100,41 @@ async def _collect(request) -> list[dict]:
     return _parse_chunks(chunks)
 
 
+@pytest.mark.parametrize("temperature,top_p", [(0.0, 0.0), (0.0, 1.0), (0.4, 0.9)])
+async def test_stream_preserves_requested_sampling_parameters(fake_stream, monkeypatch, temperature, top_p):
+    """Greedy decoding must stay greedy when the client switches to SSE."""
+    observed = []
+    from distllm.core.param_update_channel import ParamUpdateChannel
+    channel = ParamUpdateChannel()
+    monkeypatch.setattr(g.coordinator, "_param_update_channel", channel, raising=False)
+
+    async def capture(prompt, request_id, max_tokens, temperature, top_p, top_k, **kwargs):
+        observed.append((temperature, top_p))
+        params = channel.get(request_id)
+        observed.append((params.temperature, params.top_p))
+        yield "token", None, None
+
+    monkeypatch.setattr(streaming, "_generate_tokens", capture)
+    request = _FakeRequest()
+    request.temperature, request.top_p = temperature, top_p
+    parsed = await _collect(request)
+    assert parsed[-1] == {"__done__": True}
+    assert observed == [(temperature, top_p), (temperature, top_p)]
+    assert channel.list_requests() == []
+
+
+async def test_cancelled_stream_releases_parameter_registration(fake_stream, monkeypatch):
+    from distllm.core.param_update_channel import ParamUpdateChannel
+    channel = ParamUpdateChannel()
+    monkeypatch.setattr(g.coordinator, "_param_update_channel", channel, raising=False)
+    response = _stream_response("hello", _FakeRequest(), "chat.completion.chunk", "chatcmpl-")
+    first = await anext(response)
+    assert "assistant" in first
+    assert len(channel) == 1
+    await response.aclose()
+    assert channel.list_requests() == []
+
+
 # ---------------------------------------------------------------------------
 # The defect
 # ---------------------------------------------------------------------------

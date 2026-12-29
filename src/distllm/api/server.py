@@ -2084,16 +2084,30 @@ def main() -> None:
             if in_flight > 0:
                 logger.info(f"Waiting for {in_flight} in-flight request(s) to complete...")
                 await asyncio.sleep(min(in_flight * 0.5, 10.0))
+        try:
+            await asyncio.to_thread(coord.stop)
+        finally:
+            node_server = getattr(coord, "_node_server", None)
+            if node_server is not None:
+                await asyncio.to_thread(node_server.stop)
         logger.info("Shutdown complete")
 
     # Register graceful shutdown handler via FastAPI lifespan (the legacy
     # `app.add_event_handler` was removed in Starlette >=0.40).
     import contextlib
 
+    # Keep the application's observability, plugins and metrics broadcaster.
+    # Replacing this context with only a yield silently skipped all startup
+    # hooks for every console-script/cluster launcher.
+    application_lifespan = app.router.lifespan_context
+
     @contextlib.asynccontextmanager
     async def _lifespan(_app):
-        yield
-        await _shutdown()
+        async with application_lifespan(_app) as lifespan_state:
+            try:
+                yield lifespan_state
+            finally:
+                await _shutdown()
 
     _app_obj = app
     _app_obj.router.lifespan_context = _lifespan

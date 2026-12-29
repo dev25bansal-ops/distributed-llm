@@ -443,11 +443,18 @@ class NodeServicer(_NodeServiceServicerBase):
             mem_total = 0
             gpu_util = 0.0
             gpu_name = "cpu"
-            if torch.cuda.is_available():
-                mem_used = torch.cuda.memory_allocated()
-                mem_total = torch.cuda.get_device_properties(0).total_memory
-                gpu_util = torch.cuda.utilization()
-                gpu_name = torch.cuda.get_device_name(0)
+            device = str(getattr(node, "device", "auto"))
+            if (device == "auto" or device.startswith("cuda")) and torch.cuda.is_available():
+                gpu_device = None if device == "auto" else torch.device(device)
+                mem_used = torch.cuda.memory_allocated(gpu_device)
+                mem_total = torch.cuda.get_device_properties(gpu_device).total_memory
+                gpu_name = torch.cuda.get_device_name(gpu_device)
+                # Utilization requires NVML and is optional telemetry. A
+                # missing driver library must not evict a serving worker.
+                try:
+                    gpu_util = torch.cuda.utilization(gpu_device)
+                except Exception as exc:
+                    logger.debug("GPU utilization unavailable: {}", exc)
             return node_pb2.HealthCheckResponse(
                 healthy=True,
                 node_id=node.node_id,
@@ -462,8 +469,8 @@ class NodeServicer(_NodeServiceServicerBase):
                 num_layers_loaded=len(node.partitioner.layers) if node.partitioner and node.partitioner.layers else 0,
             )
         except Exception as e:
-            # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
-            return node_pb2.HealthCheckResponse(healthy=False, error_message=str(e))
+            logger.warning("Worker health check failed: {}", e)
+            return node_pb2.HealthCheckResponse(healthy=False)
 
     def Profile(self, request, context):
         if not self._check_auth(request):
@@ -493,10 +500,12 @@ class NodeServicer(_NodeServiceServicerBase):
             sm_count = 0
             compute_tflops = 0.0
             mem_bw = 0.0
-            if torch.cuda.is_available():
-                props = torch.cuda.get_device_properties(0)
+            device = str(getattr(node, "device", "auto"))
+            if (device == "auto" or device.startswith("cuda")) and torch.cuda.is_available():
+                gpu_device = None if device == "auto" else torch.device(device)
+                props = torch.cuda.get_device_properties(gpu_device)
                 mem_total = props.total_memory
-                mem_free = mem_total - torch.cuda.memory_allocated()
+                mem_free = mem_total - torch.cuda.memory_allocated(gpu_device)
                 gpu_name = props.name
                 sm_count = props.multi_processor_count
                 compute_tflops = round(

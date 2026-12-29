@@ -308,9 +308,12 @@ async def chat_completions(
     request.state.model = body.model
     request.state.tenant = body.user or "default"
 
+    from distllm.core.serving_readiness import serving_unavailable_reason
+
     coord = g.coordinator
-    if coord is None:
-        raise HTTPException(status_code=503, detail="No model loaded")
+    reason = serving_unavailable_reason(coord)
+    if reason:
+        raise HTTPException(status_code=503, detail=reason)
 
     # 5.1  Request-level model override via headers
     router_override = request.headers.get("x-model-router", "").lower()

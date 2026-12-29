@@ -12,7 +12,7 @@ import hashlib
 import os
 import threading
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 
 from fastapi import FastAPI
 from loguru import logger
@@ -222,11 +222,18 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("API keys loaded from config file. Use 'distllm config keys' to manage.")
 
     _start_ws_broadcaster()
-    yield
-    if state.plugin_system:
-        state.plugin_system.stop_all()
-    if state.ws_broadcast_task:
-        state.ws_broadcast_task.cancel()
+    try:
+        yield
+    finally:
+        try:
+            if state.ws_broadcast_task:
+                state.ws_broadcast_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await state.ws_broadcast_task
+                state.ws_broadcast_task = None
+        finally:
+            if state.plugin_system:
+                state.plugin_system.stop_all()
 
 
 def create_lifespan():

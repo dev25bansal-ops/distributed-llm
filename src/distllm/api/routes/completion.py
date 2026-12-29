@@ -113,9 +113,12 @@ async def completions(request: Request, body: CompletionRequest):
     request.state.model = body.model
     request.state.tenant = body.user or "default"
 
+    from distllm.core.serving_readiness import serving_unavailable_reason
+
     coord = g.coordinator
-    if coord is None:
-        raise HTTPException(status_code=503, detail="No model loaded")
+    reason = serving_unavailable_reason(coord)
+    if reason:
+        raise HTTPException(status_code=503, detail=reason)
 
     # Build schema constraint for structured output
     schema = None

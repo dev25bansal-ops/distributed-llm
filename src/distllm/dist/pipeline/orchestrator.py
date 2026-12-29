@@ -318,8 +318,11 @@ class PipelineOrchestrator:
                 start_layer=start_layer,
                 end_layer=end_layer,
                 total_layers=total_layers,
-                cluster_key=kwargs.get("cluster_key"),
+                cluster_key=kwargs.get("cluster_key") or self._cluster_key,
             )
+            # Retain the expected extent after a worker is unregistered.
+            # Otherwise losing the tail silently shrinks the model.
+            self._total_layers = max(self._total_layers, total_layers, end_layer + 1)
             # Maintain sorted order by start_layer
             self._node_order = sorted(
                 self._nodes.keys(),
@@ -466,6 +469,7 @@ class PipelineOrchestrator:
         # pipeline run measured 0.0 ms of latency.
         start_time = time.perf_counter()
         self._stats["pipeline_runs"] += 1
+        ordered_nodes = self.validate_serving_topology()
 
         # Redundancy engages here: with redundancy > 1 the same stage is
         # fanned out to the peers covering its layer range and the first
@@ -487,33 +491,7 @@ class PipelineOrchestrator:
             self._stats["total_latency_ms"] += (time.perf_counter() - start_time) * 1000
             return result
 
-        # A draining node keeps finishing in-flight requests but must not
-        # receive NEW work. The serving path used to filter on is_healthy
-        # only, so `admin drain` marked the node in the ResourceManager and
-        # nothing consulted it — drained nodes kept taking fresh requests
-        # and drain could never actually quiesce a node for removal.
-        ordered_nodes = [
-            node for node in (
-                self._nodes.get(nid) for nid in self.serving_node_ids()
-            ) if node is not None
-        ]
-
-        if not ordered_nodes:
-            raise RuntimeError("No healthy nodes in pipeline")
-
-        # The entry node owns the embedding layer.  Its hop carries token
-        # IDs in the `input_ids` field; every later hop carries float
-        # hidden states.  Packing IDs into `hidden_states` (the old
-        # behaviour) made the entry worker skip embedding and feed raw IDs
-        # into layer 0 — RMSNorm weight (hidden,) vs IDs (1, seq_len).
-        if ordered_nodes[0].start_layer != 0:
-            raise RuntimeError(
-                f"Pipeline entry node (layers starting at 0) is not serving; "
-                f"first serving node {ordered_nodes[0].node_id} starts at "
-                f"layer {ordered_nodes[0].start_layer} and cannot embed "
-                f"input_ids"
-            )
-
+        # The validated entry stage embeds token IDs; later hops carry floats.
         current_tensor = input_ids
         entry_stage = True
 
@@ -633,24 +611,7 @@ class PipelineOrchestrator:
         # request_pipeline actually calls when overlap or 1F1B is enabled,
         # so without this a drained node kept receiving NEW micro-batches
         # even though `admin drain` and the sequential path honoured it.
-        ordered_nodes = [
-            node for node in (
-                self._nodes.get(nid) for nid in self.serving_node_ids()
-            ) if node is not None
-        ]
-
-        if not ordered_nodes:
-            raise RuntimeError("No healthy nodes in pipeline")
-
-        # The entry stage owns the embedding layer: its hop sends token
-        # IDs (see run_pipeline) and every later hop sends hidden states.
-        if ordered_nodes[0].start_layer != 0:
-            raise RuntimeError(
-                f"Pipeline entry node (layers starting at 0) is not serving; "
-                f"first serving node {ordered_nodes[0].node_id} starts at "
-                f"layer {ordered_nodes[0].start_layer} and cannot embed "
-                f"input_ids"
-            )
+        ordered_nodes = self.validate_serving_topology()
 
         num_stages = len(ordered_nodes)
 
@@ -1001,6 +962,33 @@ class PipelineOrchestrator:
                 and self._nodes[nid].is_healthy
                 and nid not in draining
             ]
+
+    def validate_serving_topology(self) -> list[PipelineNode]:
+        """Return a serving snapshot only when every model layer is covered.
+
+        Health and drain state must never turn a missing stage into a shorter
+        model. Validate before dispatch, including redundant and batched work.
+        """
+        from distllm.core.topology_registry import NodeRange, coverage_gaps
+
+        draining = self._draining_node_ids()
+        with self._lock:
+            nodes = [
+                self._nodes[nid] for nid in self._node_order
+                if nid in self._nodes and self._nodes[nid].is_healthy
+                and nid not in draining
+            ]
+            total_layers = self._total_layers
+        if not nodes:
+            raise RuntimeError("No healthy nodes in pipeline")
+        if nodes[0].start_layer != 0:
+            raise RuntimeError("Pipeline entry node (layers starting at 0) is not serving")
+        ranges = [NodeRange(n.node_id, n.start_layer, n.end_layer) for n in nodes]
+        gaps = coverage_gaps(ranges, total_layers)
+        if gaps:
+            missing = ", ".join(f"{start}-{end}" for start, end in gaps)
+            raise RuntimeError(f"Pipeline is unavailable: missing model layers {missing}")
+        return nodes
 
     def mark_node_healthy(self, node_id: str) -> None:
         with self._lock:

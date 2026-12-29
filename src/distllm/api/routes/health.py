@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from distllm.api.auth_deps import require_role
 from distllm.api.errors import error_openapi_entry, error_response_from_request
+from distllm.core.serving_readiness import serving_unavailable_reason
 
 from ..api_state import g
 
@@ -314,11 +315,9 @@ async def readiness_check(request: Request):
     Returns 200 only when the service can accept traffic.
     """
     coord = g.coordinator
-    if coord is None:
-        return error_response_from_request(503, "Service Unavailable", "No model loaded", "health_error", request)
-
-    if getattr(coord, "_shutting_down", False):
-        return error_response_from_request(503, "Service Unavailable", "Service is shutting down", "health_error", request)
+    reason = serving_unavailable_reason(coord)
+    if reason:
+        return error_response_from_request(503, "Service Unavailable", reason, "health_error", request)
 
     # NEW-3: a generate-only remote backend (e.g. Ollama) is ready only when
     # its server answers the adapter's load_model() probe (/api/tags).  A
@@ -417,6 +416,11 @@ async def readyz():
     - System memory is within limits
     - Circuit breaker is not open
     """
+    reason = serving_unavailable_reason(g.coordinator)
+    if reason:
+        return JSONResponse(
+            status_code=503, content={"status": "not_ready", "reasons": [reason]},
+        )
     plugin = _get_health_plugin()
     if plugin is not None:
         # Offload to a thread: HealthPlugin.readiness() may call a remote
