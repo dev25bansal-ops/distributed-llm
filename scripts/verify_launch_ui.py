@@ -38,6 +38,8 @@ def main():
     frontend, output = args.frontend_dir.resolve(), args.output.resolve()
     # Fail before starting anything if another application owns the UI port.
     with socket.socket() as listener:
+        if os.name != "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", 1420))
     output.mkdir(parents=True, exist_ok=True)
     report_path = output / "report.json"
@@ -63,6 +65,7 @@ def main():
         "DISTLLM_UI_DEMO": "1" if args.demo_layout else "0",
         "DISTLLM_UI_EXPECTED_TEXT": args.expected_text or "",
         "DISTLLM_PROXY_TARGET": verification.base,
+        "DISTLLM_COORDINATOR_API_URL": verification.base, "DISTLLM_PIPELINE_TLS": "0",
         "DISTLLM_UI_API_KEY": verification.api_key,
         "DISTLLM_UI_OUTPUT": str(output),
         "DISTLLM_UI_FRONTEND_DIR": str(frontend),
@@ -79,6 +82,7 @@ def main():
         with (output / "build.log").open("w", encoding="utf-8") as build_log:
             subprocess.run(["node", str(vite_script), "build"], cwd=frontend, env=env,
                            stdout=build_log, stderr=subprocess.STDOUT, check=True, timeout=120)
+        env["DISTLLM_UI_BUILD_VERIFIED"] = "1"
         config = Path(workspace.name) / "config.yaml"
         config.write_text("nodes: []\n", encoding="utf-8")
         verification.spawn("server", "distllm.api.server", [
@@ -94,6 +98,7 @@ def main():
                 "--start-layer", str(index * args.layers // 2),
                 "--end-layer", str((index + 1) * args.layers // 2 - 1),
                 "--total-layers", str(args.layers), "--device", "cpu", "--dtype", "float32",
+                "--host", "127.0.0.1",
                 "--port", str(free_port()), "--coordinator-host", "127.0.0.1",
                 "--coordinator-port", str(verification.grpc_port), "--insecure",
             ], env, workspace.name)

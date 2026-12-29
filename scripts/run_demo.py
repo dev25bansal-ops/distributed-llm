@@ -39,9 +39,13 @@ def main():
         if not shutil.which("node") or not vite.is_file():
             parser.error("Install Node.js and run npm ci --prefix tauri before using --ui")
         with socket.socket() as listener:
+            if os.name != "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("127.0.0.1", 1420))
     if args.api_port:
         with socket.socket() as listener:
+            if os.name != "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("127.0.0.1", args.api_port))
     if args.device == "cuda:0":
         os.environ["CUDA_VISIBLE_DEVICES"] = "0"
@@ -69,6 +73,7 @@ def main():
             "DISTLLM_API_PORT": str(verification.api_port),
             "DISTLLM_DATA_DIR": str(Path(workspace.name) / "data"),
             "DISTLLM_MODEL_REVISION": REVISION, "DISTLLM_PROXY_TARGET": verification.base,
+            "DISTLLM_COORDINATOR_API_URL": verification.base, "DISTLLM_PIPELINE_TLS": "0",
             "VITE_DISTLLM_DEMO": "1",
             "CUDA_VISIBLE_DEVICES": "0" if args.device == "cuda:0" else "-1",
             "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
@@ -95,6 +100,7 @@ def main():
                     "--node-id", node_id, "--model", MODEL, "--start-layer", str(index * 15),
                     "--end-layer", str(index * 15 + 14), "--total-layers", "30",
                     "--device", "cuda" if args.device == "cuda:0" else "cpu",
+                    "--host", "127.0.0.1",
                     "--dtype", "float32", "--port", str(free_port()),
                     "--coordinator-host", "127.0.0.1", "--coordinator-port", str(verification.grpc_port),
                     "--insecure",
@@ -104,6 +110,9 @@ def main():
                     for node in verification.get("/admin/v1/nodes")["nodes"]
                 ))
         verification.wait_for("inference readiness", lambda: verification.status("/ready") == 200)
+        if not args.local:
+            verification.result["nodes"] = verification.get("/admin/v1/nodes")["nodes"]
+        verification.check_loopback_listeners()
         if args.ui:
             log = verification.logs.enter_context((output / "vite.log").open("w", encoding="utf-8"))
             verification.processes.append(subprocess.Popen(

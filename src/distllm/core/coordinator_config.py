@@ -70,6 +70,8 @@ class CoordinatorConfig(BaseModel):
         default=None,
         description="Shared secret for cluster authentication.",
     )
+    pipeline_tls: bool = False
+    tls_ca_cert: str | None = None
     model_cache_dir: str | None = Field(
         default=None,
         description="Directory for caching downloaded models.",
@@ -239,6 +241,11 @@ class CoordinatorConfig(BaseModel):
             model_cache_dir=settings.model_hub.cache_dir,
             wide_area_config=wide_area_config,
         )
+        tls = getattr(settings, "tls", None)
+        if tls is not None and isinstance(getattr(tls, "enabled", None), bool):
+            values["pipeline_tls"] = tls.enabled
+            if isinstance(getattr(tls, "ca_cert_file", None), str):
+                values["tls_ca_cert"] = tls.ca_cert_file
 
         # Prefix cache + chunked prefill settings.  Read defensively so
         # duck-typed settings stand-ins without these sections keep their

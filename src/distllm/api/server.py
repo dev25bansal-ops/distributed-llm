@@ -2033,6 +2033,16 @@ def main() -> None:
     state.verify_plugins = getattr(args, "verify_plugins", False)
 
     settings = _load_settings(args)
+    config = _build_uvicorn_config(
+        app,
+        host=settings.coordinator.host,
+        port=settings.coordinator.api_port,
+        workers=args.workers,
+        limit_concurrency=args.limit_concurrency,
+        backlog=args.backlog,
+        timeout_keep_alive=args.timeout_keep_alive,
+        tls=getattr(settings, "tls", None),
+    )
 
     if args.debug:
         set_debug_mode(True)
@@ -2112,15 +2122,6 @@ def main() -> None:
     _app_obj = app
     _app_obj.router.lifespan_context = _lifespan
 
-    config = _build_uvicorn_config(
-        app,
-        host=settings.coordinator.host,
-        port=settings.coordinator.api_port,
-        workers=args.workers,
-        limit_concurrency=args.limit_concurrency,
-        backlog=args.backlog,
-        timeout_keep_alive=args.timeout_keep_alive,
-    )
     server = uvicorn.Server(config)
     server.run()
 

@@ -193,6 +193,8 @@ def create_coordinator(
         ) or _resolve_cluster_key(),
         model_cache_dir=download_dir,
         remote_backend=remote_backend,
+        pipeline_tls=bool(settings and settings.tls.enabled),
+        tls_ca_cert=settings.tls.ca_cert_file if settings else None,
     )
 
     if remote_backend is not None:
@@ -251,7 +253,7 @@ def create_coordinator(
             def __init__(self, coordinator: Coordinator) -> None:
                 self._coord = coordinator
                 self.node_id = "coordinator"
-                self.host = "0.0.0.0"
+                self.host = settings.coordinator.host if settings else "0.0.0.0"
                 self.port = coord_port
                 self.start_layer = 0
                 self.end_layer = 0
@@ -271,12 +273,14 @@ def create_coordinator(
             port=coord_port,
             max_workers=_grpc_max_workers(),
             cluster_key=getattr(coord.config, "cluster_key", None),
+            host=coord._node_wrapper.host,
         )
         coord._node_server.start(
             use_tls=coord_tls,
             cert_file=coord_cert_file,
             key_file=coord_key_file,
             ca_cert=coord_ca_cert,
+            require_client_auth=bool(settings and settings.tls.require_client_cert),
         )
         if coord_tls:
             logger.info(f"Coordinator gRPC server started on port {coord_port} with TLS for worker connections")

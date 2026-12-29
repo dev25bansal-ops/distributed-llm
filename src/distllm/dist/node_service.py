@@ -554,9 +554,10 @@ class NodeServer:
     """Manages the gRPC server lifecycle on a worker node."""
 
     def __init__(self, worker_node, port: int, max_workers: int = 4,
-                 cluster_key: str | None = None):
+                 cluster_key: str | None = None, host: str = "0.0.0.0"):
         self._worker = worker_node
         self._port = port
+        self._host = host
         self._max_workers = max_workers
         self._cluster_key = cluster_key
         self._server: grpc.Server | None = None
@@ -570,7 +571,8 @@ class NodeServer:
     def start(self, use_tls: bool | None = True,
               cert_file: str | None = None,
               key_file: str | None = None,
-              ca_cert: str | None = None) -> None:
+              ca_cert: str | None = None,
+              require_client_auth: bool = False) -> None:
         """Start the gRPC server.
 
         TLS is secure-by-default (C5):
@@ -581,8 +583,9 @@ class NodeServer:
             anything else enables).
 
         When TLS is requested, ``cert_file`` and ``key_file`` must point to
-        PEM-encoded material on disk; ``ca_cert`` is optional and used for
-        mTLS client verification.  Requesting TLS without cert material is
+        PEM-encoded material on disk. ``require_client_auth`` also requires
+        ``ca_cert`` and verifies client certificates against that CA.
+        Requesting TLS without cert material is
         a hard error (fail closed) — the server refuses to start rather
         than downgrade to plaintext.
         """
@@ -601,6 +604,8 @@ class NodeServer:
             # unset or unrecognized values enable TLS (fail closed).
             env_val = os.environ.get("DISTLLM_TLS_ENABLED", "").strip().lower()
             use_tls = env_val not in ("0", "false", "no", "off")
+        if require_client_auth and (not use_tls or not ca_cert):
+            raise ConfigError("Client certificate authentication requires TLS and a CA certificate")
 
         self._server = grpc.server(
             futures.ThreadPoolExecutor(max_workers=self._max_workers),
@@ -636,8 +641,15 @@ class NodeServer:
                 cert = f.read()
             with open(key_file, 'rb') as f:
                 key = f.read()
-            creds = grpc.ssl_server_credentials([(key, cert)])
-            self._server.add_secure_port(f'0.0.0.0:{self._port}', creds)
+            roots = None
+            if require_client_auth:
+                with open(ca_cert, 'rb') as f:
+                    roots = f.read()
+            creds = grpc.ssl_server_credentials(
+                [(key, cert)], root_certificates=roots,
+                require_client_auth=require_client_auth,
+            )
+            bound_port = self._server.add_secure_port(f'{self._host}:{self._port}', creds)
             logger.info(
                 f"Node {self._worker.node_id}: gRPC server started with TLS "
                 f"on port {self._port} (cert={cert_file})"
@@ -655,7 +667,9 @@ class NodeServer:
                     f"INSECURE gRPC on port {self._port}. Provide "
                     f"cert_file/key_file or unset DISTLLM_TLS_ENABLED."
                 )
-            self._server.add_insecure_port(f'0.0.0.0:{self._port}')
+            bound_port = self._server.add_insecure_port(f'{self._host}:{self._port}')
+        if not bound_port:
+            raise ConfigError(f"Could not bind worker RPC listener at {self._host}:{self._port}")
 
         # SECURITY: a keyless node servicer rejects every RPC (fail closed).
         # Warn loudly so operators notice the misconfiguration instead of

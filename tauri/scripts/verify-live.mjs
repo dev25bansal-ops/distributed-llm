@@ -78,7 +78,8 @@ try {
     model, revision, prompt, max_tokens: maxTokens,
     completion: answer, worker_layers: expectedRanges, demo_layout: process.env.DISTLLM_UI_DEMO === "1",
     scope: "Svelte UI in Vite browser mode with two real CPU workers on one host",
-    checks: ["production UI build", "configured API key", "real model resolution",
+    checks: [...(process.env.DISTLLM_UI_BUILD_VERIFIED === "1" ? ["production UI build"] : []),
+      "configured API key", "real model resolution",
       "zero temperature preserved", "empty system prompt omitted", "real SSE completion",
       "greedy UI/HTTP equality", "two workers and their layer ranges displayed", "no unhandled browser errors"],
   }, null, 2) + "\n");

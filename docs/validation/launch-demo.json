@@ -1,6 +1,6 @@
 {
   "passed": true,
-  "created_at": "2026-12-29T19:20:35.355Z",
+  "created_at": "2026-12-29T19:53:21.102Z",
   "errors": [],
   "browser": "159.0.8154.113",
   "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
@@ -15,7 +15,6 @@
   "demo_layout": true,
   "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
   "checks": [
-    "production UI build",
     "configured API key",
     "real model resolution",
     "zero temperature preserved",
@@ -30,21 +29,23 @@
     "launcher waits for real inference readiness",
     "instruction-model browser output equals HTTP output",
     "timed shutdown stops API and UI listeners",
-    "shutdown marks session stopped and removes credential file"
+    "shutdown marks session stopped and removes credential file",
+    "API and RPC listeners verified on loopback"
   ],
   "installed_wheel": true,
   "artifacts": [
     {
       "name": "distributed_llm-0.7.0-py3-none-any.whl",
-      "sha256": "6899e1b1f1eb6688626c3b3d4bbce54d94271b738f4dcad565c8788d8b3977e9"
+      "sha256": "21732ea701acc6fef0e14d6f78717c0c400db64246d8452b3f8cc5fd2ae2f578"
     },
     {
       "name": "distributed_llm-0.7.0.tar.gz",
-      "sha256": "94eee74953413b02d648b57929fb293714f679b442ee54a2d72aec77c866ddaf"
+      "sha256": "1f883050e3478f942571232c81924347985348cd5409e9babe5f2249d37a366d"
     }
   ],
   "limits": [
     "Vite browser development mode on one computer",
-    "Desktop binary and production web deployment unverified"
+    "Desktop binary and production web deployment unverified",
+    "Production UI build is recorded in the separate UI verification evidence"
   ]
 }

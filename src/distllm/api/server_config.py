@@ -155,6 +155,7 @@ def _build_uvicorn_config(
     limit_concurrency: int | None = None,
     backlog: int | None = None,
     timeout_keep_alive: int | None = None,
+    tls: Any = None,
 ) -> Any:
     """Build a :class:`uvicorn.Config` from CLI values, env, and defaults.
 
@@ -164,6 +165,23 @@ def _build_uvicorn_config(
     production-sane upper bounds rather than uvicorn's unbounded values.
     """
     import uvicorn
+    tls_options = {}
+    if tls is not None and tls.enabled:
+        import ssl
+
+        from distllm.errors import ConfigError
+
+        if not tls.cert_file or not tls.key_file:
+            raise ConfigError("HTTPS requires tls.cert_file and tls.key_file")
+        # Validate before the coordinator loads weights or starts threads.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(tls.cert_file, tls.key_file)
+        tls_options = {"ssl_certfile": tls.cert_file, "ssl_keyfile": tls.key_file}
+        if tls.require_client_cert:
+            if not tls.ca_cert_file:
+                raise ConfigError("HTTPS client authentication requires tls.ca_cert_file")
+            context.load_verify_locations(tls.ca_cert_file)
+            tls_options.update(ssl_ca_certs=tls.ca_cert_file, ssl_cert_reqs=ssl.CERT_REQUIRED)
 
     if workers is None:
         workers = _env_int("DISTLLM_UVICORN_WORKERS", DEFAULT_UVICORN_WORKERS)
@@ -187,6 +205,7 @@ def _build_uvicorn_config(
         limit_concurrency=limit_concurrency,
         backlog=backlog,
         timeout_keep_alive=timeout_keep_alive,
+        **tls_options,
     )
 
 

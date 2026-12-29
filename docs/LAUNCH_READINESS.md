@@ -20,7 +20,7 @@ release. Published release tags must remain fixed. Changes go through PRs.
 | Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers; TinyStories also passes with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
 | Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Peak-memory profiling and independent physical devices pending |
 | Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Eight mixed requests with four clients and six early disconnects pass in each mode; sustained load and capacity limits pending |
-| Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix passes for the launch API surface; missing/wrong worker keys rejected. TLS and other API surfaces pending |
+| Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
 | Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Instruction model works locally, through two CPU workers and in the browser; broader UI/error flows and standalone SDK distributions pending |
 | Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Verification runner added; investor recording pending |
 | Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Pending |
@@ -160,6 +160,26 @@ The final rebuilt wheel passes the expanded 269-test serving selection,
 including the role and tokenizer regressions. This selection overlaps the
 earlier test groups. The current changes still require hosted CI at their
 own revision; the older hosted pass does not validate them.
+
+The next installed wheel passes local and two-worker TinyStories inference
+over HTTPS and server-authenticated gRPC TLS, including the role matrix,
+mixed JSON/SSE clients, disconnect cleanup and restart. Trust and hostname
+verification reject untrusted peers, and workers reject plaintext gRPC.
+The runner inspects owned sockets to require loopback bindings for the API,
+coordinator RPC and workers. The interactive launcher uses those same bind
+controls. The installed serving selection passes 281 tests, including real
+TLS transport and worker-registration tests. A separate transport test checks
+gRPC client-certificate acceptance and refusal; full worker/pipeline client
+certificate provisioning remains unverified. See
+[TLS evidence](validation/launch-tls.json) and
+[configuration instructions](TLS_DEPLOYMENT.md). The record identifies this
+wheel separately from the earlier CPU/GPU artifacts.
+
+Hosted run 52595882070 at b83efdd1 passed on Windows. Ubuntu passed the real
+inference, regressions and first browser check, then its immediately repeated
+browser check failed to bind port 1420. The preflight now uses POSIX address
+reuse so closed connections do not prevent a new run; Windows retains its
+exclusive preflight. Hosted confirmation of this follow-up remains required.
 
 ## Reproduce the correctness smoke test
 

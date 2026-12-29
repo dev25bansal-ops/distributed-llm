@@ -18,6 +18,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,8 @@ class Verification:
         self.api_port, self.grpc_port = free_port(), free_port()
         self.base = f"http://127.0.0.1:{self.api_port}"
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.ssl_context = None
+        self.tls_paths = None
         self.result = {"mode": mode, "passed": False, "checks": []}
 
     def request(self, path, payload=None, *, auth=True):
@@ -88,7 +91,27 @@ class Verification:
         from distllm.dist import node_pb2, node_pb2_grpc
 
         for node in nodes:
-            with grpc.insecure_channel(f"{node['host']}:{node['port']}") as channel:
+            target = f"{node['host']}:{node['port']}"
+            if self.tls_paths:
+                channel = grpc.secure_channel(target, grpc.ssl_channel_credentials(self.tls_paths["ca"].read_bytes()))
+                for name, invalid in (
+                    ("plaintext", grpc.insecure_channel(target)),
+                    ("untrusted CA", grpc.secure_channel(target, grpc.ssl_channel_credentials())),
+                    ("wrong hostname", grpc.secure_channel(target,
+                     grpc.ssl_channel_credentials(self.tls_paths["ca"].read_bytes()),
+                     options=[("grpc.ssl_target_name_override", "wrong.invalid")])),
+                ):
+                    with invalid:
+                        try:
+                            node_pb2_grpc.NodeServiceStub(invalid).HealthCheck(
+                                node_pb2.HealthCheckRequest(cluster_key=self.cluster_key), timeout=2)
+                        except grpc.RpcError:
+                            self.check(f"TLS worker rejects {name}", True)
+                        else:
+                            raise AssertionError(f"TLS worker accepted {name}")
+            else:
+                channel = grpc.insecure_channel(target)
+            with channel:
                 stub = node_pb2_grpc.NodeServiceStub(channel)
                 for key in ("", "incorrect-verification-key"):
                     denied = stub.HealthCheck(node_pb2.HealthCheckRequest(cluster_key=key), timeout=10)
@@ -98,6 +121,39 @@ class Verification:
                                not denied_forward.success and denied_forward.error_message == "authentication failed")
                 health = stub.HealthCheck(node_pb2.HealthCheckRequest(cluster_key=self.cluster_key), timeout=10)
                 self.check("worker accepts authenticated health probe", health.healthy)
+
+    def check_http_tls(self):
+        if not self.tls_paths:
+            return
+        untrusted = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                    urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+        try:
+            untrusted.open(f"{self.base}/health", timeout=5)
+        except urllib.error.URLError as exc:
+            self.check("HTTPS rejects an untrusted CA", isinstance(exc.reason, ssl.SSLCertVerificationError))
+        else:
+            raise AssertionError("HTTPS succeeded without trusting the test CA")
+        with socket.create_connection(("127.0.0.1", self.api_port), timeout=5) as sock:
+            try:
+                self.ssl_context.wrap_socket(sock, server_hostname="wrong.invalid")
+            except ssl.SSLCertVerificationError:
+                self.check("HTTPS rejects a wrong hostname", True)
+            else:
+                raise AssertionError("HTTPS accepted a wrong hostname")
+        self.result["transport"] = "HTTPS and server-authenticated worker TLS; generated one-day local test CA"
+
+    def check_loopback_listeners(self):
+        expected = {self.api_port, self.grpc_port}
+        expected.update(node["port"] for node in self.result.get("nodes", []))
+        listeners = []
+        for proc in self.processes:
+            root = psutil.Process(proc.pid)
+            for owner in (root, *root.children(recursive=True)):
+                listeners.extend(conn.laddr for conn in owner.net_connections(kind="tcp")
+                                 if conn.status == psutil.CONN_LISTEN and conn.laddr.port in expected)
+        self.check("API and RPC listeners are bound to loopback",
+                   {addr.port for addr in listeners} == expected and
+                   all(addr.ip in ("127.0.0.1", "::1") for addr in listeners))
 
     def check_access_control(self, payload):
         """Exercise every configured role against the launch API surface."""
@@ -263,11 +319,25 @@ class Verification:
         try:
             workspace = tempfile.TemporaryDirectory(prefix="distllm-verify-")
             temp = workspace.name
+            configuration = {"nodes": []}
+            if getattr(self.args, "tls", False):
+                from launch_tls import create_test_pki
+
+                self.tls_paths = create_test_pki(Path(temp) / "tls")
+                self.ssl_context = ssl.create_default_context(cafile=str(self.tls_paths["ca"]))
+                self.base = f"https://127.0.0.1:{self.api_port}"
+                self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                            urllib.request.HTTPSHandler(context=self.ssl_context))
+                configuration["tls"] = {"enabled": True, "cert_file": str(self.tls_paths["server"]),
+                                        "key_file": str(self.tls_paths["server_key"]),
+                                        "ca_cert_file": str(self.tls_paths["ca"])}
             env = os.environ.copy()
             env.update({
                 "API_KEY": self.api_key, "DISTLLM_API_KEY": self.api_key,
                 "DISTLLM_CLUSTER_KEY": self.cluster_key,
                 "DISTLLM_API_PORT": str(self.api_port),
+                "DISTLLM_COORDINATOR_API_URL": self.base,
+                "DISTLLM_PIPELINE_TLS": "1" if self.tls_paths else "0",
                 "DISTLLM_DATA_DIR": str(Path(temp) / "data"),
                 "CUDA_VISIBLE_DEVICES": "0" if getattr(self.args, "device", "cpu") == "cuda:0" else "-1",
                 "OMP_NUM_THREADS": "2",
@@ -289,7 +359,7 @@ class Verification:
             # topology (or the caller's working directory) leaking into
             # this isolated correctness run.
             config = Path(temp) / "config.yaml"
-            config.write_text("nodes: []\n", encoding="utf-8")
+            config.write_text(json.dumps(configuration), encoding="utf-8")
             arguments = [
                 "--config", str(config), "--model", self.args.model,
                 "--dtype", "float32", "--host", "127.0.0.1",
@@ -300,6 +370,7 @@ class Verification:
             self.spawn("server", "distllm.api.server", arguments, env, temp)
             self.wait_for("HTTP startup", lambda: self.get("/health").get("status") in ("ok", "healthy"))
             self.check("server starts", True)
+            self.check_http_tls()
 
             if self.mode == "distributed":
                 self.check_unavailable("empty cluster")
@@ -316,8 +387,14 @@ class Verification:
                         "--total-layers", str(layers), "--device", worker_device,
                         "--dtype", "float32", "--port", str(free_port()),
                         "--coordinator-host", "127.0.0.1",
-                        "--coordinator-port", str(self.grpc_port), "--insecure",
+                        "--coordinator-port", str(self.grpc_port), "--host", "127.0.0.1",
                     ]
+                    if self.tls_paths:
+                        worker_args += ["--tls-cert", str(self.tls_paths["server"]),
+                                        "--tls-key", str(self.tls_paths["server_key"]),
+                                        "--tls-ca", str(self.tls_paths["ca"])]
+                    else:
+                        worker_args.append("--insecure")
                     worker = self.spawn(node_id, "distllm.dist.worker", worker_args, env, temp)
                     # Load one worker at a time to limit peak startup load.
                     self.wait_for(node_id, lambda: any(
@@ -335,6 +412,7 @@ class Verification:
                 self.check_worker_authentication(nodes["nodes"])
 
             self.check("inference readiness", self.get("/ready")["status"] == "ready")
+            self.check_loopback_listeners()
             models = self.get("/v1/models")["data"]
             self.check("requested model listed", any(m["id"] == self.args.model for m in models))
             try:
@@ -386,7 +464,7 @@ class Verification:
 
             with DistLLMClientSync(
                 base_url=self.base, api_key=self.api_key, timeout=90,
-                transport=httpx.HTTPTransport(trust_env=False),
+                transport=httpx.HTTPTransport(trust_env=False, verify=self.ssl_context or True),
             ) as client:
                 sdk_args = {name: payload[name] for name in ("model", "messages", "temperature", "top_p", "max_tokens") if name in payload}
                 sdk_answer = client.chat_completions(**sdk_args)
@@ -448,6 +526,7 @@ def main():
                         help="CPU by default; cuda:0 uses one physical GPU for every worker")
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--offline", action="store_true", help="Use only the existing Hugging Face cache")
+    parser.add_argument("--tls", action="store_true", help="Verify HTTPS and worker TLS with an ephemeral local test CA")
     parser.add_argument("--reliability", action="store_true", help="Also check mixed concurrency and early client disconnects")
     parser.add_argument("--access-control", action="store_true", help="Also check all six API roles against the launch endpoints")
     parser.add_argument("--output", type=Path, default=Path(".distllm/validation/launch"))

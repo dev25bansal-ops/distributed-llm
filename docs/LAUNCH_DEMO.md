@@ -54,10 +54,10 @@ session.json status record are saved under .distllm/demo/. An existing
 credential file blocks reuse of that output directory; choose a fresh
 --output directory after an interrupted session.
 
-This is a development browser frontend. Worker RPC listeners bind all
-interfaces and use unencrypted gRPC with random cluster keys for this isolated
-demonstration. Keep their ports behind a firewall. Network deployment needs
-separate TLS validation. The model loader can load the full checkpoint before
+This is a development browser frontend. The launcher binds its API and RPC
+listeners to loopback and uses random cluster keys. Its gRPC connections are
+unencrypted. [TLS verification and configuration](TLS_DEPLOYMENT.md) cover a
+separate HTTPS and worker-TLS path. The model loader can load the full checkpoint before
 extracting a worker's layers; this demo does not establish larger-model capacity.
 
 The launcher opens a focused demo navigation with Chat, Cluster and Settings.
