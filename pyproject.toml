@@ -144,7 +144,7 @@ dev = [
     "hypothesis>=6.90",
     "pytest-benchmark>=4.0",
     "black==26.1.0",
-    "ruff==0.16.7",
+    "ruff==0.17.8",
     "mypy>=1.8",
     "opentelemetry-test-utils>=0.42b0",
     "bandit[toml]>=1.7",
@@ -350,7 +350,7 @@ dev = [
     "hypothesis>=6.90",
     "pytest-benchmark>=4.0",
     "black==26.1.0",
-    "ruff==0.16.7",
+    "ruff==0.17.8",
     "mypy>=1.8",
     "opentelemetry-test-utils>=0.42b0",
     "bandit[toml]>=1.7",
@@ -369,7 +369,7 @@ test = [
 ]
 lint = [
     "black==26.1.0",
-    "ruff==0.16.7",
+    "ruff==0.17.8",
     "mypy>=1.8",
     "bandit[toml]>=1.7",
     "detect-secrets>=1.5",
