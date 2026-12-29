@@ -14,6 +14,7 @@ import contextlib
 import datetime
 import importlib.metadata
 import importlib.util
+import ipaddress
 import json
 import os
 import secrets
@@ -151,9 +152,16 @@ class Verification:
             for owner in (root, *root.children(recursive=True)):
                 listeners.extend(conn.laddr for conn in owner.net_connections(kind="tcp")
                                  if conn.status == psutil.CONN_LISTEN and conn.laddr.port in expected)
+        self.result["listener_addresses"] = [{"ip": addr.ip, "port": addr.port} for addr in listeners]
+        self.result["expected_listener_ports"] = sorted(expected)
+
+        def is_loopback(address):
+            parsed = ipaddress.ip_address(address)
+            return (getattr(parsed, "ipv4_mapped", None) or parsed).is_loopback
+
         self.check("API and RPC listeners are bound to loopback",
                    {addr.port for addr in listeners} == expected and
-                   all(addr.ip in ("127.0.0.1", "::1") for addr in listeners))
+                   all(is_loopback(addr.ip) for addr in listeners))
 
     def check_access_control(self, payload):
         """Exercise every configured role against the launch API surface."""

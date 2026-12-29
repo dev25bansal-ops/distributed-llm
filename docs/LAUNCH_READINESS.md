@@ -181,6 +181,19 @@ browser check failed to bind port 1420. The preflight now uses POSIX address
 reuse so closed connections do not prevent a new run; Windows retains its
 exclusive preflight. Hosted confirmation of this follow-up remains required.
 
+The first TLS workflow at c4e27b64 exposed another verifier portability issue:
+Linux reports gRPC's loopback bind as ::ffff:127.0.0.1. The listener check now
+normalizes mapped IPv4 addresses and records observed sockets for diagnosis.
+A live Linux/WSL probe accepts that loopback socket and rejects a wildcard
+gRPC listener. The same regression runs in the installed-package workflow.
+
+The instruction checkpoint also passes on the single RTX 5060 Laptop GPU,
+locally and through two worker processes, using the TLS-capable installed
+wheel. JSON, SSE and SDK output match the recorded CPU answer, and restart
+restores it. The six-role matrix passes over HTTPS. This run did not include
+the browser, sustained load or peak-memory profiling. See
+[the GPU instruction record](validation/launch-gpu-instruction.json).
+
 ## Reproduce the correctness smoke test
 
 From a checkout with Python 3.11 and the CLI/self-hosted extras installed:

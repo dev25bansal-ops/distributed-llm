@@ -78,8 +78,11 @@ python scripts/verify_launch.py --device cuda:0 --reliability --access-control -
 
 Both workers share the first visible physical GPU. The runner uses float32
 and a tiny checkpoint to establish correctness. CPU and CUDA greedy output
-agree in the recorded run. The instruction model has been verified on CPU;
-do not label it GPU-validated based on the TinyStories CUDA check.
+agree in the recorded run. A later installed-wheel check also passes
+SmolLM2-135M-Instruct locally and through two workers sharing that GPU,
+with HTTPS/worker TLS, JSON/SSE/SDK equivalence and restart. Its greedy
+answer matches CPU. See [the instruction GPU record](validation/launch-gpu-instruction.json).
+The browser UI was not part of that GPU check.
 
 ## Verify the complete path
 
