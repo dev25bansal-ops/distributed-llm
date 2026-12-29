@@ -31,13 +31,22 @@ if (testServerCert) {
   browserArgs.push(`--ignore-certificate-errors-spki-list=${spki}`);
 }
 assert(key, "UI test credential is required");
+const phases = [];
+function mark(phase) {
+  const entry = { phase, at: new Date().toISOString() };
+  phases.push(entry);
+  fs.writeSync(1, JSON.stringify(entry) + String.fromCharCode(10));
+}
+mark("launching browser");
 const browser = await chromium.launch({
   headless: true,
   args: browserArgs,
   ...(process.env.DISTLLM_UI_BROWSER_CHANNEL ? { channel: process.env.DISTLLM_UI_BROWSER_CHANNEL } : {}),
 });
 let page;
+let report;
 try {
+  mark("browser started");
   const context = await browser.newContext({
     viewport: { width: 1440, height: 960 },
     ...(recordVideo ? { recordVideo: { dir: path.join(output, "recording"), size: { width: 1440, height: 960 } } } : {}),
@@ -131,13 +140,20 @@ try {
   await page.screenshot({ path: path.join(output, "cluster.png"), fullPage: true });
   if (recordVideo) await page.waitForTimeout(3000);
   assert.deepEqual(errors, [], "Browser must not have unhandled runtime errors");
+  mark("browser assertions passed");
   if (recordVideo) {
     const recording = page.video();
-    await context.close();
+    // Closing the recorded page finalizes its video. Leave the context's
+    // request client for the single browser teardown below.
+    mark("closing recorded page");
+    await page.close();
+    mark("saving recording");
     await recording.saveAs(path.join(output, "demo.webm"));
+    mark("deleting temporary recording");
     await recording.delete();
+    mark("recording finalized");
   }
-  fs.writeFileSync(path.join(output, "report.json"), JSON.stringify({
+  report = {
     passed: true, created_at: new Date().toISOString(), errors, browser: browser.version(),
     model, revision, prompt, max_tokens: maxTokens,
     completion: answer, worker_layers: expectedRanges, demo_layout: process.env.DISTLLM_UI_DEMO === "1",
@@ -145,6 +161,7 @@ try {
       ? "Built Svelte UI served by the Python API with two real CPU workers on one host"
       : "Svelte UI in Vite browser mode with two real CPU workers on one host",
     ui_serving: builtUi ? "api" : "vite",
+    verification_phases: phases,
     ...(testServerCert ? { browser_tls: "Ephemeral server SPKI exception scoped to this browser; strict CA and hostname verification checked separately by the Python runner" } : {}),
     ...(recordVideo ? { recording: "demo.webm" } : {}),
     checks: [...(process.env.DISTLLM_UI_BUILD_VERIFIED === "1" ? ["production UI build"] : []),
@@ -154,12 +171,16 @@ try {
       "saved credential survives page reload", "real model resolution",
       "zero temperature preserved", "empty system prompt omitted", "real SSE completion",
       "greedy UI/HTTP equality", "two workers and their layer ranges displayed", "no unhandled browser errors"],
-  }, null, 2) + "\n");
-  console.log("Real-model UI streaming verification passed");
+  };
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(output, "failure.png"), fullPage: true }).catch(() => {});
   // Playwright can include fill arguments in its errors; never emit the key.
   throw new Error(String(error.stack || error).replaceAll(key, "[redacted]"));
 } finally {
+  mark("closing browser");
   await browser.close();
+  mark("browser closed");
 }
+// A success report must include successful browser shutdown.
+fs.writeFileSync(path.join(output, "report.json"), JSON.stringify(report, null, 2) + String.fromCharCode(10));
+console.log("Real-model UI streaming verification passed");

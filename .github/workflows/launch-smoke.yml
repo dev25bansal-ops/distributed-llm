@@ -11,6 +11,7 @@ concurrency:
 
 jobs:
   wheel-inference:
+    name: Installed wheel (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +69,7 @@ jobs:
           python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/core/test_serving_readiness.py tests/core/test_registration_tokenizer.py tests/api/test_circuit_breaker.py tests/api/test_circuit_breaker_feature_503.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/api/test_completion_roles.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/dist/pipeline/test_drain_filter.py tests/regression_high/test_packaging_artifacts.py tests/security/test_serving_tls.py tests/regression_high/test_launch_listeners.py tests/api/test_web_ui.py tests/api/test_telemetry_headers.py tests/security/test_proxy_client_identity.py tests/api/test_streaming.py tests/regression_high/test_m2_xff_trust.py tests/regression_high/test_c15_ratelimit_keying.py
           # Integration conftest installs synthetic packages; isolate its process.
           python -m pytest -q --timeout=90 tests/integration/test_rate_limiter_backpressure.py
+          python -m pytest --noconftest -q --timeout=45 tests/regression_high/test_verifier_process_cleanup.py
       - name: Exercise a pinned instruction model
         run: >-
           python scripts/verify_launch.py
@@ -87,7 +89,7 @@ jobs:
           npm audit --prefix tauri --audit-level=high
           npm exec --prefix tauri -- playwright install --with-deps chromium
       - name: Exercise real browser streaming
-        run: python scripts/verify_launch_ui.py --output .distllm/validation/ci/ui
+        run: python scripts/verify_launch_ui.py --record-video --output .distllm/validation/ci/ui
       - name: Exercise instruction model in the built browser client
         run: >-
           python scripts/verify_launch_ui.py --offline
@@ -133,6 +135,18 @@ jobs:
           --offline --access-control
           --revision 77f1b168e219585646439073245fe87e56b3023e
           --output .distllm/validation/ci/proxy
+      - name: Exercise instruction-model HTTPS proxy and recording
+        run: >-
+          python scripts/verify_launch_proxy.py
+          --caddy .distllm/tools/${{ matrix.caddy_executable }}
+          --ui-dir .distllm/validation/ci/ui-instruction/web
+          --frontend-dir tauri
+          --offline --access-control --record-video
+          --model HuggingFaceTB/SmolLM2-135M-Instruct
+          --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+          --layers 30 --max-tokens 32
+          --prompt "What is the capital of France? Answer in one sentence."
+          --output .distllm/validation/ci/proxy-instruction
       - uses: actions/upload-artifact@v4
         if: always()
         with:

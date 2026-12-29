@@ -119,8 +119,17 @@ class ProxyVerification(verify_launch.Verification):
                "NODE_EXTRA_CA_CERTS": str(self.tls_paths["ca"])}
         script = Path(__file__).resolve().parents[1] / "tauri/scripts/verify-live.mjs"
         with (output / "browser.log").open("w", encoding="utf-8") as log:
-            subprocess.run(["node", str(script)], env=env, stdout=log, stderr=subprocess.STDOUT,
-                           check=True, timeout=150)
+            proc = subprocess.Popen(["node", str(script)], env=env, stdout=log, stderr=subprocess.STDOUT)
+            self.processes.append(proc)
+            try:
+                if proc.wait(timeout=150):
+                    raise subprocess.CalledProcessError(proc.returncode, proc.args)
+            finally:
+                # Keep the parent alive until we capture/stop its descendants.
+                # subprocess.run kills only Node on timeout, which can orphan
+                # the browser and video encoder.
+                self.stop(proc)
+                self.processes.remove(proc)
         report = json.loads(report_path.read_text(encoding="utf-8"))
         self.check("reverse proxy browser streams real inference and displays both workers", report["passed"])
         return report

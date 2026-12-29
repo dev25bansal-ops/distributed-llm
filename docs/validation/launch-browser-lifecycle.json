@@ -1,0 +1,133 @@
+{
+  "status": "passed",
+  "tested_base_commit": "dc289d0934449ce7487dbe4d626777726aaf1e76",
+  "changes_tested": "Working-tree browser lifecycle and owned-process cleanup follow-up",
+  "normalized_source_sha256": {
+    "scripts/verify_launch.py": "6175fb02602cc17b24647300ff5068492ca9a927bbbd940f75651d627b88ab28",
+    "scripts/verify_launch_ui.py": "112eba645714d09d7069a145de84456ddcf552c54bb768fedfd4d90b841c7525",
+    "scripts/verify_launch_proxy.py": "c4df5ca4bbe0a502cfb6c0e5801ce1423088052e9903f97e345539d999ee3dc2",
+    "tauri/scripts/verify-live.mjs": "55f24d8014f432bdd5dcd2f0b71ace3ae22c0b314fed2e9ca5475beb62bbe0fb",
+    "tests/regression_high/test_verifier_process_cleanup.py": "26a566bb593e7d9441a8dc129f4b32ed8cf13047629e76bf7f98b39c351b4621",
+    ".github/workflows/launch-smoke.yml": "f7c27aabb496f99b6e6f5dd749f540eefef57d55518e62c23c65858fe17da522"
+  },
+  "built_browser": {
+    "passed": true,
+    "created_at": "2026-12-29T23:32:17.289Z",
+    "errors": [],
+    "browser": "159.0.8154.113",
+    "model": "roneneldan/TinyStories-1M",
+    "revision": "77f1b168e219585646439073245fe87e56b3023e",
+    "prompt": "Once upon a time",
+    "max_tokens": 16,
+    "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+    "worker_layers": [
+      "0-3",
+      "4-7"
+    ],
+    "demo_layout": true,
+    "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+    "ui_serving": "api",
+    "verification_phases": [
+      {
+        "phase": "launching browser",
+        "at": "2026-12-29T23:31:56.685Z"
+      },
+      {
+        "phase": "browser started",
+        "at": "2026-12-29T23:31:57.739Z"
+      },
+      {
+        "phase": "browser assertions passed",
+        "at": "2026-12-29T23:32:16.114Z"
+      },
+      {
+        "phase": "closing recorded page",
+        "at": "2026-12-29T23:32:16.114Z"
+      },
+      {
+        "phase": "saving recording",
+        "at": "2026-12-29T23:32:16.924Z"
+      },
+      {
+        "phase": "deleting temporary recording",
+        "at": "2026-12-29T23:32:17.156Z"
+      },
+      {
+        "phase": "recording finalized",
+        "at": "2026-12-29T23:32:17.289Z"
+      },
+      {
+        "phase": "closing browser",
+        "at": "2026-12-29T23:32:17.289Z"
+      },
+      {
+        "phase": "browser closed",
+        "at": "2026-12-29T23:32:17.516Z"
+      }
+    ],
+    "recording": "demo.webm",
+    "checks": [
+      "production UI build",
+      "built assets served from the API without Vite",
+      "same-origin browser POST accepted with Origin header",
+      "fresh browser requires API key",
+      "invalid key rejected without displaying a running cluster",
+      "API key entered through Settings",
+      "credential correction reconnects immediately",
+      "saved credential survives page reload",
+      "real model resolution",
+      "zero temperature preserved",
+      "empty system prompt omitted",
+      "real SSE completion",
+      "greedy UI/HTTP equality",
+      "two workers and their layer ranges displayed",
+      "no unhandled browser errors"
+    ]
+  },
+  "owned_process_cleanup_regression": {
+    "passed": true,
+    "cases": 1,
+    "checks": [
+      "Owned parent and child stop",
+      "Unrelated sentinel remains alive",
+      "Repeated stop is safe"
+    ]
+  },
+  "additional_probe": "Page-based video finalization with a real Chromium recording and a context API request passed",
+  "negative_observations": [
+    {
+      "scenario": "Instruction model through proxy with recording",
+      "status": "failed",
+      "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "observation": "Browser answer and worker assertions completed, but the 150-second browser process deadline expired",
+      "artifact_directory": ".distllm/validation/proxy-instruction"
+    },
+    {
+      "scenario": "Instrumented instruction-model recording",
+      "status": "failed",
+      "observation": "Phase log reached closing recording context, then the process deadline expired",
+      "artifact_directory": ".distllm/validation/proxy-instruction-lifecycle"
+    },
+    {
+      "scenario": "Instruction-model rerun after page-close change",
+      "status": "failed",
+      "observation": "HTTP read timed out after disconnect probes, before browser startup; scratch cleanup also failed",
+      "artifact_directory": ".distllm/validation/proxy-instruction-page-close"
+    }
+  ],
+  "resource_observation": {
+    "physical_memory_mib": 16092,
+    "free_memory_mib": 506,
+    "memory_compression_mib": 3243,
+    "cpu_percent": 7,
+    "scope": "One sample after test processes exited; unrelated workloads preserved",
+    "causal_limit": "This sample does not prove why each timeout occurred"
+  },
+  "limits": [
+    "The successful recording follow-up uses TinyStories-1M on one Windows computer",
+    "The complete instruction-model proxy stress/recording scenario has not passed",
+    "The 150-second browser deadline remains unchanged; earlier timeouts are retained as failures",
+    "Hosted confirmation of the new lifecycle changes remains required",
+    "This is not capacity, public-hosting or independent pilot validation"
+  ]
+}

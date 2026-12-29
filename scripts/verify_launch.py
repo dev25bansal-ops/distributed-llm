@@ -271,6 +271,8 @@ class Verification:
 
     def stop(self, proc):
         """Stop only this runner's child and its descendants."""
+        if proc.poll() is not None:
+            return
         try:
             root = psutil.Process(proc.pid)
             owned = [root, *root.children(recursive=True)]
@@ -281,6 +283,9 @@ class Verification:
                 subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             else:
+                for child in reversed(owned[1:]):
+                    with contextlib.suppress(psutil.NoSuchProcess):
+                        child.terminate()
                 proc.terminate()
         try:
             proc.wait(timeout=15)
@@ -288,6 +293,10 @@ class Verification:
             proc.kill()
             proc.wait(timeout=10)
         _, alive = psutil.wait_procs(owned, timeout=10)
+        for process in alive:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                process.kill()
+        _, alive = psutil.wait_procs(alive, timeout=10)
         if alive:
             raise RuntimeError("An owned process did not exit during cleanup")
 
@@ -503,7 +512,9 @@ class Verification:
                 try:
                     self.stop(proc)
                 except Exception as exc:
-                    self.result.update(passed=False, error=str(exc))
+                    self.result["passed"] = False
+                    self.result.setdefault("error", str(exc))
+                    self.result.setdefault("cleanup_errors", []).append(str(exc))
             self.logs.close()
             if workspace is not None:
                 for attempt in range(10):
@@ -514,7 +525,10 @@ class Verification:
                         # Windows can release SQLite/AV handles just after
                         # process exit. Bound the retry and report failures.
                         if attempt == 9:
-                            self.result.update(passed=False, error=f"Scratch state is still locked: {workspace.name}")
+                            error = f"Scratch state is still locked: {workspace.name}"
+                            self.result["passed"] = False
+                            self.result.setdefault("error", error)
+                            self.result.setdefault("cleanup_errors", []).append(error)
                         else:
                             time.sleep(0.2)
             self.result["elapsed_seconds"] = round(time.monotonic() - started, 3)

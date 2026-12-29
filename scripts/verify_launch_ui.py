@@ -129,8 +129,10 @@ def main():
                                     cwd=frontend, env=env, stdout=vite_log, stderr=subprocess.STDOUT)
             verification.processes.append(vite)
         verification.wait_for("UI", lambda: verification.http.open(env["DISTLLM_UI_URL"]).status == 200)
-        subprocess.run(["node", str(browser_script)],
-                       env=env, check=True, timeout=150)
+        browser = subprocess.Popen(["node", str(browser_script)], env=env)
+        verification.processes.append(browser)
+        if browser.wait(timeout=150):
+            raise subprocess.CalledProcessError(browser.returncode, browser.args)
         report = json.loads(report_path.read_text(encoding="utf-8"))
         if not report["passed"]:
             raise RuntimeError("Browser verification failed; inspect report.json")

@@ -356,3 +356,31 @@ now applies step, job and workflow precedence, with four regression cases.
 All 42 workflow-audit checks pass locally. Glob existence checks stop at the
 first match so local caches do not force a full recursive traversal. Hosted
 confirmation remains a delivery gate.
+
+Installed-package run 52632205494 at dc289d09 now passes on Windows and
+Ubuntu: 353 serving tests plus 25 isolated rate-limit integration cases on
+each platform, both pinned checkpoints, browser flows and the real HTTPS
+proxy scenario. [Hosted proxy evidence](validation/launch-hosted-proxy.json)
+records the platform-specific reports. The general CI result is separate.
+
+An instruction-model proxy recording attempt reached the expected answer
+and worker table but failed the browser deadline. Phase diagnostics localized
+the stall to recording-context teardown. Recording now closes its page and
+writes success only after the browser closes. Both runners retain ownership
+of Node until teardown, and process cleanup covers descendants on Linux as
+well as Windows. A real parent/child/sentinel regression checks that cleanup
+preserves an unrelated process and is safe to repeat. Cleanup failures no
+longer overwrite the primary verification error.
+
+The revised built-client recording passes with TinyStories on Windows,
+including actual inference and browser exit. The deadline remains 150
+seconds. The full instruction-model proxy stress/recording scenario remains
+unverified: a further attempt hit an HTTP read timeout after disconnect
+probes, before the browser opened. A later resource sample showed 506 MiB
+free out of 16,092 MiB with substantial memory compression; that observation
+does not prove the cause of every timeout. Unrelated workloads were preserved.
+[Lifecycle evidence](validation/launch-browser-lifecycle.json) retains the
+failed cases and exact successful scope. CI now includes a recording and
+the process-ownership regression. It also exercises the full instruction-model
+HTTPS proxy scenario with recording, using the same deadlines. Hosted
+confirmation of this follow-up is still required.
