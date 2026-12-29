@@ -2,6 +2,7 @@
 
 No inference is mocked. Local and distributed modes run sequentially. The
 distributed mode starts two independent CPU worker processes by default.
+The optional CUDA check places both workers on this host's first GPU.
 Use a small, ungated checkpoint; this is a correctness smoke test, not a
 claim about chat quality, pooled GPU capacity, or multi-machine performance.
 """
@@ -23,6 +24,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psutil
@@ -42,13 +44,17 @@ class Verification:
         self.processes = []
         self.logs = contextlib.ExitStack()
         self.api_key, self.cluster_key = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self.role_keys = {role: secrets.token_urlsafe(32) for role in
+                          ("admin", "user-admin", "model-admin", "auditor", "inference-only", "read-only")}
+        self.role_keys["admin"] = self.api_key
         self.api_port, self.grpc_port = free_port(), free_port()
         self.base = f"http://127.0.0.1:{self.api_port}"
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.result = {"mode": mode, "passed": False, "checks": []}
 
     def request(self, path, payload=None, *, auth=True):
-        headers = {"Authorization": f"Bearer {self.api_key}"} if auth else {}
+        token = self.api_key if auth is True else auth
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
         data = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
@@ -59,9 +65,9 @@ class Verification:
         with self.request(path) as response:
             return json.load(response)
 
-    def status(self, path, payload=None):
+    def status(self, path, payload=None, *, auth=True):
         try:
-            with self.request(path, payload) as response:
+            with self.request(path, payload, auth=auth) as response:
                 return response.status
         except urllib.error.HTTPError as exc:
             with exc:
@@ -75,6 +81,129 @@ class Verification:
                        "max_tokens": 1, "stream": stream}
             self.check(f"{label}: stream={stream} returns HTTP 503",
                        self.status("/v1/chat/completions", payload) == 503)
+
+    def check_worker_authentication(self, nodes):
+        import grpc
+
+        from distllm.dist import node_pb2, node_pb2_grpc
+
+        for node in nodes:
+            with grpc.insecure_channel(f"{node['host']}:{node['port']}") as channel:
+                stub = node_pb2_grpc.NodeServiceStub(channel)
+                for key in ("", "incorrect-verification-key"):
+                    denied = stub.HealthCheck(node_pb2.HealthCheckRequest(cluster_key=key), timeout=10)
+                    self.check("worker rejects unauthorized health probe", not denied.healthy and not denied.node_id)
+                    denied_forward = stub.ForwardPass(node_pb2.ForwardPassRequest(cluster_key=key), timeout=10)
+                    self.check("worker rejects unauthorized forward",
+                               not denied_forward.success and denied_forward.error_message == "authentication failed")
+                health = stub.HealthCheck(node_pb2.HealthCheckRequest(cluster_key=self.cluster_key), timeout=10)
+                self.check("worker accepts authenticated health probe", health.healthy)
+
+    def check_access_control(self, payload):
+        """Exercise every configured role against the launch API surface."""
+        matrix = {}
+        for role, key in self.role_keys.items():
+            statuses = {}
+            for path in ("/v1/models", "/admin/v1/nodes"):
+                statuses[path] = self.status(path, auth=key)
+                expected = 200 if path == "/v1/models" or role in ("admin", "model-admin") else 403
+                self.check(f"{role}: {path} returns {expected}", statuses[path] == expected)
+            expected = 200 if role in ("admin", "model-admin", "inference-only") else 403
+            for stream in (False, True):
+                for path, body in (
+                    ("/v1/chat/completions", {**payload, "max_tokens": 0, "stream": stream}),
+                    ("/v1/completions", {"model": self.args.model, "prompt": "hi", "max_tokens": 0, "stream": stream}),
+                ):
+                    label = f"{path} stream={stream}"
+                    statuses[label] = self.status(path, body, auth=key)
+                    self.check(f"{role}: {label} returns {expected}", statuses[label] == expected)
+            matrix[role] = statuses
+        self.result["access_control"] = matrix
+
+    def check_reliability(self, payload, expected):
+        """Small live isolation/disconnect check; no throughput certification."""
+        def owned_memory():
+            totals = []
+            for proc in self.processes:
+                parent = psutil.Process(proc.pid)
+                totals.append(sum(p.memory_info().rss for p in [parent, *parent.children(recursive=True)]))
+            return totals
+
+        def complete(index):
+            # Unique payloads bypass response deduplication. Greedy sampling
+            # ignores these distinct seeds and must keep the same answer.
+            body = {**payload, "seed": 1000 + index, "stream": bool(index % 2)}
+            started = time.monotonic()
+            with self.request("/v1/chat/completions", body) as response:
+                if not body["stream"]:
+                    answer = json.load(response)
+                    text, request_id = answer["choices"][0]["message"]["content"], answer["id"]
+                else:
+                    text, request_id, done = "", None, False
+                    for raw in response:
+                        if not raw.startswith(b"data: "):
+                            continue
+                        if raw.strip() == b"data: [DONE]":
+                            done = True
+                            break
+                        chunk = json.loads(raw[6:])
+                        if "error" in chunk:
+                            raise AssertionError(f"Concurrent stream failed: {chunk['error']}")
+                        request_id = chunk["id"]
+                        text += chunk["choices"][0]["delta"].get("content", "")
+                    if not done:
+                        raise AssertionError("Concurrent stream ended without DONE")
+            return text, request_id, round(time.monotonic() - started, 3)
+
+        before = owned_memory()
+        started = time.monotonic()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(complete, range(8)))
+        self.check("eight mixed requests with four concurrent clients preserve greedy output",
+                   all(text == expected for text, _, _ in results))
+        self.check("concurrent requests have distinct response IDs", len({rid for _, rid, _ in results}) == 8)
+        self.result["reliability"] = {
+            "requests": 8, "client_workers": 4,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "request_seconds": [seconds for _, _, seconds in results],
+            "rss_before_bytes": before,
+        }
+        cleanup_seconds = []
+        for index in range(6):
+            body = {**payload, "seed": 2000 + index, "max_tokens": 128, "stream": True}
+            with self.request("/v1/chat/completions", body) as response:
+                count, request_id = 0, None
+                for raw in response:
+                    if not raw.startswith(b"data: "):
+                        continue
+                    if raw.strip() == b"data: [DONE]":
+                        raise AssertionError("Stream completed before disconnect probe")
+                    chunk = json.loads(raw[6:])
+                    request_id = chunk["id"]
+                    if chunk["choices"][0]["delta"].get("content"):
+                        count += 1
+                    if count >= 2:
+                        break
+                if count < 2 or not request_id:
+                    raise AssertionError("Stream ended before two content chunks")
+                path = f"/v1/update-params/{request_id}"
+                self.check("disconnect probe is registered while stream is live",
+                           self.status(path, {"temperature": 0}) == 200)
+            started = time.monotonic()
+            while time.monotonic() - started < 15:
+                status = self.status(path, {"temperature": 0})
+                if status == 404:
+                    break
+                if status != 200:
+                    raise AssertionError(f"Unexpected cleanup probe status: {status}")
+                time.sleep(0.1)
+            self.check("disconnected stream releases parameter state", status == 404)
+            cleanup_seconds.append(round(time.monotonic() - started, 3))
+        self.check("fresh inference after disconnects matches baseline", complete(99)[0] == expected)
+        self.check("service remains ready after disconnects", self.status("/ready") == 200)
+        self.result["reliability"].update(
+            disconnect_requests=6, disconnect_cleanup_seconds=cleanup_seconds, rss_after_bytes=owned_memory(),
+        )
 
     def stop(self, proc):
         """Stop only this runner's child and its descendants."""
@@ -140,10 +269,18 @@ class Verification:
                 "DISTLLM_CLUSTER_KEY": self.cluster_key,
                 "DISTLLM_API_PORT": str(self.api_port),
                 "DISTLLM_DATA_DIR": str(Path(temp) / "data"),
-                "CUDA_VISIBLE_DEVICES": "-1", "OMP_NUM_THREADS": "2",
+                "CUDA_VISIBLE_DEVICES": "0" if getattr(self.args, "device", "cpu") == "cuda:0" else "-1",
+                "OMP_NUM_THREADS": "2",
                 "MKL_NUM_THREADS": "2", "TOKENIZERS_PARALLELISM": "false",
                 "PYTHONIOENCODING": "utf-8",
             })
+            for name in ("API_KEYS", "API_KEYS_FILE"):
+                env.pop(name, None)
+            if getattr(self.args, "access_control", False):
+                env["API_KEYS"] = json.dumps({"keys": [
+                    {"key": key, "role": role, "key_id": f"verify-{role}"}
+                    for role, key in self.role_keys.items()
+                ]})
             if self.args.revision:
                 env["DISTLLM_MODEL_REVISION"] = self.args.revision
             if self.args.offline:
@@ -167,13 +304,16 @@ class Verification:
             if self.mode == "distributed":
                 self.check_unavailable("empty cluster")
                 count, layers = self.args.workers, self.args.layers
+                # Worker CLI names a backend; CUDA_VISIBLE_DEVICES selects
+                # the physical adapter and exposes it as logical device 0.
+                worker_device = "cuda" if getattr(self.args, "device", "cpu") == "cuda:0" else "cpu"
                 for i in range(count):
                     node_id = f"verify-worker-{i}"
                     worker_args = [
                         "--node-id", node_id, "--model", self.args.model,
                         "--start-layer", str(i * layers // count),
                         "--end-layer", str((i + 1) * layers // count - 1),
-                        "--total-layers", str(layers), "--device", "cpu",
+                        "--total-layers", str(layers), "--device", worker_device,
                         "--dtype", "float32", "--port", str(free_port()),
                         "--coordinator-host", "127.0.0.1",
                         "--coordinator-port", str(self.grpc_port), "--insecure",
@@ -192,6 +332,7 @@ class Verification:
                 nodes = self.get("/admin/v1/nodes")
                 self.result["nodes"] = nodes["nodes"]
                 self.check("all workers registered and healthy", nodes["healthy_count"] == count)
+                self.check_worker_authentication(nodes["nodes"])
 
             self.check("inference readiness", self.get("/ready")["status"] == "ready")
             models = self.get("/v1/models")["data"]
@@ -202,8 +343,10 @@ class Verification:
             except urllib.error.HTTPError as exc:
                 self.check("API rejects missing credentials", exc.code == 401)
 
-            payload = {"model": self.args.model, "messages": [{"role": "user", "content": "Once upon a time"}],
-                       "max_tokens": 16, "temperature": 0, "seed": 42}
+            payload = {"model": self.args.model, "messages": [{"role": "user", "content": self.args.prompt}],
+                       "max_tokens": self.args.max_tokens, "temperature": 0, "seed": 42}
+            if getattr(self.args, "access_control", False):
+                self.check_access_control(payload)
             before = time.monotonic()
             with self.request("/v1/chat/completions", payload) as response:
                 answer = json.load(response)
@@ -251,6 +394,9 @@ class Verification:
                 sdk_text = "".join(client.chat_completions_stream(**sdk_args))
                 self.check("Python SDK stream matches HTTP", sdk_text == text)
 
+            if self.args.reliability:
+                self.check_reliability(payload, text)
+
             if self.mode == "distributed":
                 self.stop(worker)
                 self.processes.remove(worker)
@@ -292,25 +438,45 @@ class Verification:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--prompt", default="Once upon a time")
+    parser.add_argument("--max-tokens", type=int, default=16)
     parser.add_argument("--revision", help="Hugging Face commit SHA (recommended for reproducible runs)")
     parser.add_argument("--mode", choices=("local", "distributed", "all"), default="all")
     parser.add_argument("--layers", type=int, default=8, help="Actual layer count of the chosen model")
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cpu",
+                        help="CPU by default; cuda:0 uses one physical GPU for every worker")
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--offline", action="store_true", help="Use only the existing Hugging Face cache")
+    parser.add_argument("--reliability", action="store_true", help="Also check mixed concurrency and early client disconnects")
+    parser.add_argument("--access-control", action="store_true", help="Also check all six API roles against the launch endpoints")
     parser.add_argument("--output", type=Path, default=Path(".distllm/validation/launch"))
     args = parser.parse_args()
     if not 1 <= args.workers <= args.layers or args.startup_timeout <= 0:
         parser.error("Require 1 <= workers <= layers and a positive startup timeout")
+    if not args.prompt.strip() or not 1 <= args.max_tokens <= 8192:
+        parser.error("Require a nonempty prompt and 1 <= max-tokens <= 8192")
+    hardware = {"requested_device": args.device}
+    if args.device == "cuda:0":
+        os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+        import torch
+
+        if not torch.cuda.is_available():
+            parser.error("cuda:0 requires a CUDA-enabled Torch installation and an available GPU")
+        hardware.update(gpu_name=torch.cuda.get_device_name(0), cuda_runtime=torch.version.cuda,
+                        gpu_memory_total_bytes=torch.cuda.get_device_properties(0).total_memory)
     modes = ("local", "distributed") if args.mode == "all" else (args.mode,)
     output = args.output.resolve()
     report = {
         "created_at": datetime.datetime.now(datetime.UTC).isoformat(),
         "model": args.model, "revision": args.revision or os.environ.get("DISTLLM_MODEL_REVISION", "main"),
+        "prompt": args.prompt, "max_tokens": args.max_tokens,
         "python": sys.version, "platform": sys.platform,
         "package_location": importlib.util.find_spec("distllm").origin,
         "versions": {name: importlib.metadata.version(name) for name in ("distributed-llm", "torch", "transformers", "grpcio", "protobuf")},
-        "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
+        "scope": ("CPU processes on one host; real HTTP, gRPC and checkpoint inference" if args.device == "cpu"
+                  else "Multiple processes on one host sharing one CUDA GPU; real HTTP, gRPC and checkpoint inference"),
+        "hardware": hardware,
         "results": [],
     }
     for mode in modes:

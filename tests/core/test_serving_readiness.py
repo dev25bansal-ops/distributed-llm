@@ -42,3 +42,11 @@ def test_optional_pipeline_is_not_fabricated_on_proxy():
     coord.local_partitioner = None
     assert serving_unavailable_reason(coord) is None
     assert "_pipeline" not in coord._mock_children
+
+
+def test_complete_pipeline_requires_a_loaded_tokenizer():
+    validate = MagicMock(return_value=[object()])
+    coord = SimpleNamespace(tokenizer=None, _pipeline=SimpleNamespace(validate_serving_topology=validate))
+    assert serving_unavailable_reason(coord) == "Tokenizer is not loaded"
+    coord.tokenizer = object()
+    assert serving_unavailable_reason(coord) is None

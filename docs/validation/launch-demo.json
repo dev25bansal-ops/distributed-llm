@@ -1,0 +1,50 @@
+{
+  "passed": true,
+  "created_at": "2026-12-29T19:20:35.355Z",
+  "errors": [],
+  "browser": "159.0.8154.113",
+  "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "prompt": "What is the capital of France? Answer in one sentence.",
+  "max_tokens": 32,
+  "completion": "The capital of France is Paris.",
+  "worker_layers": [
+    "0-14",
+    "15-29"
+  ],
+  "demo_layout": true,
+  "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+  "checks": [
+    "production UI build",
+    "configured API key",
+    "real model resolution",
+    "zero temperature preserved",
+    "empty system prompt omitted",
+    "real SSE completion",
+    "greedy UI/HTTP equality",
+    "two workers and their layer ranges displayed",
+    "no unhandled browser errors"
+  ],
+  "launcher_checks": [
+    "single command starts coordinator, two CPU workers and Vite",
+    "launcher waits for real inference readiness",
+    "instruction-model browser output equals HTTP output",
+    "timed shutdown stops API and UI listeners",
+    "shutdown marks session stopped and removes credential file"
+  ],
+  "installed_wheel": true,
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "sha256": "6899e1b1f1eb6688626c3b3d4bbce54d94271b738f4dcad565c8788d8b3977e9"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "sha256": "94eee74953413b02d648b57929fb293714f679b442ee54a2d72aec77c866ddaf"
+    }
+  ],
+  "limits": [
+    "Vite browser development mode on one computer",
+    "Desktop binary and production web deployment unverified"
+  ]
+}

@@ -10,6 +10,7 @@
   let status = $state<ClusterStatus | null>(null);
   let loading = $state(false);
   let error = $state<string | null>(null);
+  const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
 
   // Create form
   let createPort = $state(8000);
@@ -118,13 +119,40 @@
         </div>
       </div>
       <div class="button-row">
-        <Button variant="danger" onclick={handleLeave} disabled={loading}>
-          {loading ? "Stopping..." : "Leave Cluster"}
-        </Button>
+        {#if !demoMode}
+          <Button variant="danger" onclick={handleLeave} disabled={loading}>
+            {loading ? "Stopping..." : "Leave Cluster"}
+          </Button>
+        {/if}
         <Button variant="ghost" onclick={() => clusterStore.refresh()} disabled={loading}>
           Refresh Status
         </Button>
       </div>
+    </Card>
+    <Card title="Worker assignments" description={demoMode ? "Two layer workers on this computer. Stop the demo with Ctrl+C in its terminal." : "Layer ranges reported by the coordinator."}>
+      {#if status.nodes.length}
+        <div class="worker-table-scroll">
+          <table aria-label="Worker assignments">
+            <thead><tr><th>Worker</th><th>Layers</th><th>GPU</th><th>Status</th></tr></thead>
+            <tbody>
+              {#each status.nodes as node (node.node_id)}
+                <tr class="worker-row">
+                  <td class="mono">{node.node_id}</td>
+                  <td class="worker-layers mono">{node.layers}</td>
+                  <td>{node.gpu_name || "Not reported"}</td>
+                  <td><span class="worker-state"><StatusDot variant={node.healthy ? "green" : "red"} />{node.healthy ? "Healthy" : "Unavailable"}</span></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p>No layer workers reported.</p>
+      {/if}
+    </Card>
+  {:else if demoMode}
+    <Card title="Waiting for demo cluster" description="Check the demo terminal and the API credential in Settings, then refresh.">
+      <Button variant="ghost" onclick={() => clusterStore.refresh()}>Refresh Status</Button>
     </Card>
   {:else}
     <Card title="Create Cluster" description="Start a new coordinator on this machine. Others can join via your IP address.">
@@ -158,7 +186,12 @@
 </div>
 
 <style>
-  .cluster-page { max-width: 600px; }
+  .cluster-page { max-width: 900px; }
+  .worker-table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { color: var(--text-secondary); font-weight: 500; text-align: left; }
+  th, td { padding: 12px 10px; border-bottom: 1px solid var(--border); }
+  .worker-state { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .cluster-info { margin-bottom: 16px; }
   .info-item { display: flex; gap: 8px; font-size: 14px; }
   .info-label { color: var(--text-secondary); }

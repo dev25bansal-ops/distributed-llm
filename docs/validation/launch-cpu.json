@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-12-29T17:46:34.140345+00:00",
+  "created_at": "2026-12-29T18:54:53.435547+00:00",
   "base_commit": "6e41f34a",
   "status": "passed",
   "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
@@ -17,15 +17,15 @@
   "installed_wheel": true,
   "local_distributed_greedy_match": true,
   "verified_package_files": 729,
-  "normalized_source_manifest_sha256": "a5344c32cff10024b6dcac1b8cf4878fc734c76d210eeb8ab65cec23a95dcc39",
+  "normalized_source_manifest_sha256": "966cce6c68829c6192d61745b6c1ed0452e107d170a5fbbc3f6d7616b6c23776",
   "artifacts": [
     {
       "name": "distributed_llm-0.7.0-py3-none-any.whl",
-      "sha256": "5631e75b4cea76aec9ee4c63486a46d7a316bde72c30eb7800eae21faa10c186"
+      "sha256": "6899e1b1f1eb6688626c3b3d4bbce54d94271b738f4dcad565c8788d8b3977e9"
     },
     {
       "name": "distributed_llm-0.7.0.tar.gz",
-      "sha256": "4db9f70963160a278d53506dd36b84631e7bf4dece4066372afa9a7d055d8f7a"
+      "sha256": "94eee74953413b02d648b57929fb293714f679b442ee54a2d72aec77c866ddaf"
     }
   ],
   "scenarios": [
@@ -37,6 +37,42 @@
         "inference readiness",
         "requested model listed",
         "API rejects missing credentials",
+        "admin: /v1/models returns 200",
+        "admin: /admin/v1/nodes returns 200",
+        "admin: /v1/chat/completions stream=False returns 200",
+        "admin: /v1/completions stream=False returns 200",
+        "admin: /v1/chat/completions stream=True returns 200",
+        "admin: /v1/completions stream=True returns 200",
+        "user-admin: /v1/models returns 200",
+        "user-admin: /admin/v1/nodes returns 403",
+        "user-admin: /v1/chat/completions stream=False returns 403",
+        "user-admin: /v1/completions stream=False returns 403",
+        "user-admin: /v1/chat/completions stream=True returns 403",
+        "user-admin: /v1/completions stream=True returns 403",
+        "model-admin: /v1/models returns 200",
+        "model-admin: /admin/v1/nodes returns 200",
+        "model-admin: /v1/chat/completions stream=False returns 200",
+        "model-admin: /v1/completions stream=False returns 200",
+        "model-admin: /v1/chat/completions stream=True returns 200",
+        "model-admin: /v1/completions stream=True returns 200",
+        "auditor: /v1/models returns 200",
+        "auditor: /admin/v1/nodes returns 403",
+        "auditor: /v1/chat/completions stream=False returns 403",
+        "auditor: /v1/completions stream=False returns 403",
+        "auditor: /v1/chat/completions stream=True returns 403",
+        "auditor: /v1/completions stream=True returns 403",
+        "inference-only: /v1/models returns 200",
+        "inference-only: /admin/v1/nodes returns 403",
+        "inference-only: /v1/chat/completions stream=False returns 200",
+        "inference-only: /v1/completions stream=False returns 200",
+        "inference-only: /v1/chat/completions stream=True returns 200",
+        "inference-only: /v1/completions stream=True returns 200",
+        "read-only: /v1/models returns 200",
+        "read-only: /admin/v1/nodes returns 403",
+        "read-only: /v1/chat/completions stream=False returns 403",
+        "read-only: /v1/completions stream=False returns 403",
+        "read-only: /v1/chat/completions stream=True returns 403",
+        "read-only: /v1/completions stream=True returns 403",
         "real chat produces text",
         "OpenAI completion envelope",
         "token usage recorded",
@@ -46,15 +82,111 @@
         "stream has terminal event and DONE",
         "OpenAI stream envelope",
         "Python SDK completion matches HTTP",
-        "Python SDK stream matches HTTP"
+        "Python SDK stream matches HTTP",
+        "eight mixed requests with four concurrent clients preserve greedy output",
+        "concurrent requests have distinct response IDs",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "fresh inference after disconnects matches baseline",
+        "service remains ready after disconnects"
       ],
-      "elapsed_seconds": 7.515,
-      "completion_seconds": 0.094,
+      "elapsed_seconds": 61.312,
+      "completion_seconds": 2.718,
       "greedy_text": ", there was a little girl named Lily. She loved to play outside and explore",
       "usage": {
         "prompt_tokens": 6,
         "completion_tokens": 16,
         "total_tokens": 22
+      },
+      "reliability": {
+        "requests": 8,
+        "client_workers": 4,
+        "elapsed_seconds": 6.579,
+        "request_seconds": [
+          2.609,
+          3.282,
+          2.875,
+          3.891,
+          1.719,
+          2.735,
+          3.25,
+          2.031
+        ],
+        "rss_before_bytes": [
+          516587520
+        ],
+        "disconnect_requests": 6,
+        "disconnect_cleanup_seconds": [
+          0.046,
+          0.078,
+          0.093,
+          0.172,
+          0.046,
+          0.062
+        ],
+        "rss_after_bytes": [
+          323690496
+        ]
+      },
+      "access_control": {
+        "admin": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 200,
+          "/v1/chat/completions stream=False": 200,
+          "/v1/completions stream=False": 200,
+          "/v1/chat/completions stream=True": 200,
+          "/v1/completions stream=True": 200
+        },
+        "user-admin": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 403,
+          "/v1/completions stream=False": 403,
+          "/v1/chat/completions stream=True": 403,
+          "/v1/completions stream=True": 403
+        },
+        "model-admin": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 200,
+          "/v1/chat/completions stream=False": 200,
+          "/v1/completions stream=False": 200,
+          "/v1/chat/completions stream=True": 200,
+          "/v1/completions stream=True": 200
+        },
+        "auditor": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 403,
+          "/v1/completions stream=False": 403,
+          "/v1/chat/completions stream=True": 403,
+          "/v1/completions stream=True": 403
+        },
+        "inference-only": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 200,
+          "/v1/completions stream=False": 200,
+          "/v1/chat/completions stream=True": 200,
+          "/v1/completions stream=True": 200
+        },
+        "read-only": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 403,
+          "/v1/completions stream=False": 403,
+          "/v1/chat/completions stream=True": 403,
+          "/v1/completions stream=True": 403
+        }
       }
     },
     {
@@ -73,9 +205,55 @@
         "partial cluster: stream=False returns HTTP 503",
         "partial cluster: stream=True returns HTTP 503",
         "all workers registered and healthy",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker accepts authenticated health probe",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker accepts authenticated health probe",
         "inference readiness",
         "requested model listed",
         "API rejects missing credentials",
+        "admin: /v1/models returns 200",
+        "admin: /admin/v1/nodes returns 200",
+        "admin: /v1/chat/completions stream=False returns 200",
+        "admin: /v1/completions stream=False returns 200",
+        "admin: /v1/chat/completions stream=True returns 200",
+        "admin: /v1/completions stream=True returns 200",
+        "user-admin: /v1/models returns 200",
+        "user-admin: /admin/v1/nodes returns 403",
+        "user-admin: /v1/chat/completions stream=False returns 403",
+        "user-admin: /v1/completions stream=False returns 403",
+        "user-admin: /v1/chat/completions stream=True returns 403",
+        "user-admin: /v1/completions stream=True returns 403",
+        "model-admin: /v1/models returns 200",
+        "model-admin: /admin/v1/nodes returns 200",
+        "model-admin: /v1/chat/completions stream=False returns 200",
+        "model-admin: /v1/completions stream=False returns 200",
+        "model-admin: /v1/chat/completions stream=True returns 200",
+        "model-admin: /v1/completions stream=True returns 200",
+        "auditor: /v1/models returns 200",
+        "auditor: /admin/v1/nodes returns 403",
+        "auditor: /v1/chat/completions stream=False returns 403",
+        "auditor: /v1/completions stream=False returns 403",
+        "auditor: /v1/chat/completions stream=True returns 403",
+        "auditor: /v1/completions stream=True returns 403",
+        "inference-only: /v1/models returns 200",
+        "inference-only: /admin/v1/nodes returns 403",
+        "inference-only: /v1/chat/completions stream=False returns 200",
+        "inference-only: /v1/completions stream=False returns 200",
+        "inference-only: /v1/chat/completions stream=True returns 200",
+        "inference-only: /v1/completions stream=True returns 200",
+        "read-only: /v1/models returns 200",
+        "read-only: /admin/v1/nodes returns 403",
+        "read-only: /v1/chat/completions stream=False returns 403",
+        "read-only: /v1/completions stream=False returns 403",
+        "read-only: /v1/chat/completions stream=True returns 403",
+        "read-only: /v1/completions stream=True returns 403",
         "real chat produces text",
         "OpenAI completion envelope",
         "token usage recorded",
@@ -86,6 +264,22 @@
         "OpenAI stream envelope",
         "Python SDK completion matches HTTP",
         "Python SDK stream matches HTTP",
+        "eight mixed requests with four concurrent clients preserve greedy output",
+        "concurrent requests have distinct response IDs",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "disconnect probe is registered while stream is live",
+        "disconnected stream releases parameter state",
+        "fresh inference after disconnects matches baseline",
+        "service remains ready after disconnects",
         "worker stopped: /ready rejects traffic",
         "worker stopped: /v1/health/readiness rejects traffic",
         "worker stopped: /readyz rejects traffic",
@@ -93,13 +287,97 @@
         "worker stopped: stream=True returns HTTP 503",
         "worker restart restores identical greedy output"
       ],
-      "elapsed_seconds": 55.704,
-      "completion_seconds": 3.578,
+      "elapsed_seconds": 217.438,
+      "completion_seconds": 5.078,
       "greedy_text": ", there was a little girl named Lily. She loved to play outside and explore",
       "usage": {
         "prompt_tokens": 6,
         "completion_tokens": 16,
         "total_tokens": 22
+      },
+      "reliability": {
+        "requests": 8,
+        "client_workers": 4,
+        "elapsed_seconds": 6.562,
+        "request_seconds": [
+          2.281,
+          3.797,
+          3.672,
+          3.078,
+          3.781,
+          2.875,
+          2.828,
+          2.328
+        ],
+        "rss_before_bytes": [
+          69468160,
+          66322432,
+          424034304
+        ],
+        "disconnect_requests": 6,
+        "disconnect_cleanup_seconds": [
+          0.078,
+          0.062,
+          0.093,
+          0.046,
+          0.078,
+          0.094
+        ],
+        "rss_after_bytes": [
+          77475840,
+          72097792,
+          404062208
+        ]
+      },
+      "access_control": {
+        "admin": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 200,
+          "/v1/chat/completions stream=False": 200,
+          "/v1/completions stream=False": 200,
+          "/v1/chat/completions stream=True": 200,
+          "/v1/completions stream=True": 200
+        },
+        "user-admin": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 403,
+          "/v1/completions stream=False": 403,
+          "/v1/chat/completions stream=True": 403,
+          "/v1/completions stream=True": 403
+        },
+        "model-admin": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 200,
+          "/v1/chat/completions stream=False": 200,
+          "/v1/completions stream=False": 200,
+          "/v1/chat/completions stream=True": 200,
+          "/v1/completions stream=True": 200
+        },
+        "auditor": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 403,
+          "/v1/completions stream=False": 403,
+          "/v1/chat/completions stream=True": 403,
+          "/v1/completions stream=True": 403
+        },
+        "inference-only": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 200,
+          "/v1/completions stream=False": 200,
+          "/v1/chat/completions stream=True": 200,
+          "/v1/completions stream=True": 200
+        },
+        "read-only": {
+          "/v1/models": 200,
+          "/admin/v1/nodes": 403,
+          "/v1/chat/completions stream=False": 403,
+          "/v1/completions stream=False": 403,
+          "/v1/chat/completions stream=True": 403,
+          "/v1/completions stream=True": 403
+        }
       }
     }
   ],
@@ -160,6 +438,10 @@
         "tests/dist/pipeline/test_drain_filter.py",
         "tests/regression_high/test_packaging_artifacts.py"
       ]
+    },
+    {
+      "description": "Final rebuilt wheel serving selection with role and tokenizer regressions",
+      "passed": 269
     }
   ],
   "regression_note": "Test groups overlap; do not add the counts. API run also recorded 17 non-strict XPASS results from existing markers.",
@@ -171,13 +453,20 @@
     "documented command and package references resolve"
   ],
   "limits": [
-    "one Windows host using CPU worker processes",
-    "TinyStories is a story completion checkpoint",
-    "no GPU or multiple physical devices validated",
-    "no speedup or capacity claim",
-    "synchronous distributed decoding recomputes prefixes when worker KV state is unavailable",
-    "production concurrency, TLS matrix, broader UI flows and independent pilot reproduction remain pending",
-    "hosted CI must be reviewed separately"
+    "One Windows host; TinyStories CPU smoke",
+    "No speedup or capacity claim",
+    "Short concurrency/disconnect smoke; no sustained-load or leak conclusion",
+    "Synchronous distributed decode recomputes prefixes without reusable worker KV state",
+    "TLS, broader UI flows and independent-machine pilot remain pending"
   ],
-  "ui_evidence": "launch-ui.json"
+  "ui_evidence": "launch-ui.json",
+  "reliability_evidence": "launch-reliability.json",
+  "prompt": "Once upon a time",
+  "max_tokens": 16,
+  "hardware": {
+    "requested_device": "cpu"
+  },
+  "gpu_evidence": "launch-gpu.json",
+  "instruction_evidence": "launch-instruction.json",
+  "hosted_evidence": "launch-hosted.json"
 }

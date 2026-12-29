@@ -15,7 +15,7 @@ Use Python 3.11 in a virtual environment. From this checkout:
 
 ```sh
 python -m pip install -e ".[cli,self-hosted]"
-python scripts/verify_launch.py --revision 77f1b168e219585646439073245fe87e56b3023e
+python scripts/verify_launch.py --reliability --access-control --revision 77f1b168e219585646439073245fe87e56b3023e
 ```
 
 The runner loads the small, ungated `roneneldan/TinyStories-1M` checkpoint. It
@@ -23,7 +23,8 @@ starts a local API, then an API with two independent CPU workers holding layers
 0–3 and 4–7. It checks authentication, readiness, JSON and streaming responses,
 and agreement of greedy output across both modes and the bundled Python SDK.
 It checks unavailable responses for missing workers and recovery after a
-worker restart. It saves logs and a machine
+worker restart, the six API roles, concurrent request isolation and early
+stream-disconnect cleanup. It saves logs and a machine
 readable report in `.distllm/validation/launch/`, and stops its processes on exit.
 
 The first run downloads model files. Set `HF_HOME` to a cache and add `--offline`
@@ -38,6 +39,27 @@ TinyStories is a story-completion model. Use this flow to check installation and
 inference correctness. Chat quality, large-model capacity, multiple physical
 devices, GPU configurations and production concurrency have separate validation
 gates.
+
+## Try the instruction-model demo
+
+After installing the Python extras above and Node.js 24:
+
+```sh
+npm ci --prefix tauri
+python scripts/run_demo.py --ui
+```
+
+This starts SmolLM2-135M-Instruct, a coordinator, two CPU layer workers and the
+browser frontend on one computer. Open http://127.0.0.1:1420. Copy the temporary
+credential from `.distllm/demo/api-key` into Settings and leave API Endpoint
+empty. Ask: What is the capital of France? Answer in one sentence.
+
+The launcher waits for inference readiness and keeps its processes running
+until Ctrl+C, then stops them and removes the temporary credential. Add
+`--offline` after the model has been cached, or `--local` to run one complete
+model process. The runbook describes the validated CUDA environment and demo
+limits. This small instruction model is an integration example; it is not a
+general assistant quality benchmark.
 
 ## Keep a local API running
 

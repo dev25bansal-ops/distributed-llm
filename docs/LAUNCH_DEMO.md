@@ -1,10 +1,9 @@
 # Reproducible engineering demo
 
-This runbook uses a pinned TinyStories checkpoint to demonstrate real layer
-execution and the HTTP API. It is a correctness demonstration using multiple
-processes on one computer. An investor presentation also needs an independently
-reproduced hardware demonstration, a useful instruction model and pilot-user
-evidence; those remain tracked in LAUNCH_READINESS.md.
+This runbook covers a small instruction-model demo and a TinyStories
+correctness check. Both use multiple processes on one computer. Independent
+hardware validation, workload quality and pilot-user evidence remain tracked
+in LAUNCH_READINESS.md.
 
 ## Prerequisites
 
@@ -28,10 +27,64 @@ presentation, run the check online first, keep the same HF_HOME, and add
 --offline to the verification command. Do not change the checkpoint revision
 between recording evidence and presenting it.
 
+## Start the instruction-model demo
+
+With Node.js 24 installed, run from the checkout:
+
+~~~sh
+npm ci --prefix tauri
+python scripts/run_demo.py --ui
+~~~
+
+The launcher uses SmolLM2-135M-Instruct at revision
+12fd25f77366fa6b3b4b768ec3050bf629380bac. Its two CPU workers own layers 0–14
+and 15–29. It waits for complete inference readiness, then prints the API and
+browser addresses. Copy the credential from .distllm/demo/api-key into browser
+Settings and leave API Endpoint empty. Keep that credential out of recordings.
+The key is removed when the launcher stops.
+
+In Chat, clear System Prompt, set Temperature to 0 and Max Tokens to 32, and
+send: What is the capital of France? Answer in one sentence.
+The expected answer is: The capital of France is Paris.
+
+Stop with Ctrl+C. Add --offline after caching the checkpoint. Use --local to
+run one full model process, or --api-port 0 if another application uses port
+8000. Port 1420 must be available when --ui is requested. Process logs and a
+session.json status record are saved under .distllm/demo/. An existing
+credential file blocks reuse of that output directory; choose a fresh
+--output directory after an interrupted session.
+
+This is a development browser frontend. Worker RPC listeners bind all
+interfaces and use unencrypted gRPC with random cluster keys for this isolated
+demonstration. Keep their ports behind a firewall. Network deployment needs
+separate TLS validation. The model loader can load the full checkpoint before
+extracting a worker's layers; this demo does not establish larger-model capacity.
+
+The launcher opens a focused demo navigation with Chat, Cluster and Settings.
+Cluster shows each worker ID, layer range and reported health. The regular
+frontend navigation remains available when running npm run dev directly.
+
+## Single-GPU validation
+
+The clean Windows CUDA check uses Torch 2.14.1+cu130, Transformers 5.13.1 and
+an RTX 5060 Laptop GPU. In a separate virtual environment:
+
+~~~sh
+python -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -e ".[cli,self-hosted]" transformers==5.13.1
+python -m pip check
+python scripts/verify_launch.py --device cuda:0 --reliability --access-control --revision 77f1b168e219585646439073245fe87e56b3023e
+~~~
+
+Both workers share the first visible physical GPU. The runner uses float32
+and a tiny checkpoint to establish correctness. CPU and CUDA greedy output
+agree in the recorded run. The instruction model has been verified on CPU;
+do not label it GPU-validated based on the TinyStories CUDA check.
+
 ## Verify the complete path
 
 ~~~sh
-python scripts/verify_launch.py --revision 77f1b168e219585646439073245fe87e56b3023e
+python scripts/verify_launch.py --reliability --access-control --revision 77f1b168e219585646439073245fe87e56b3023e
 ~~~
 
 Require exit code zero and review .distllm/validation/launch/report.json.
@@ -41,7 +94,15 @@ bundled Python SDK responses and matching greedy output between local and
 distributed execution. It checks HTTP 503 during empty/partial startup and
 worker loss, then verifies identical output after the worker restarts. Logs
 identify the assigned layers and loaded checkpoint. The runner stops its
-processes after the check, releasing the ports.
+processes after the check, releasing the ports. Worker RPCs reject missing
+and incorrect cluster keys. The --reliability option also checks eight mixed
+JSON/SSE requests with four clients, distinct response IDs, six early stream
+disconnects and a successful fresh request after cleanup. This is a short
+reliability smoke, with resource snapshots, rather than a capacity benchmark.
+The --access-control option checks all six API roles against model listing,
+node listing and both completion routes, including JSON and SSE. Admin,
+model-admin and inference-only keys can request inference; user-admin,
+auditor and read-only keys receive 403 before a stream opens.
 
 Record the Git commit, Python and dependency versions, checkpoint SHA, hardware,
 worker topology and report with any demonstration. The report records CPU
@@ -170,3 +231,5 @@ problem. Keep supported behavior separate from the roadmap: this demonstration
 does not measure GPU pooling, maximum model size, internet latency, automatic
 recovery or production throughput. Use the launch checklist to decide the next
 evidence to collect before making those claims.
+Use the [three-minute presentation script](demo-script.md) for a narrative
+that matches the available single-computer setup.

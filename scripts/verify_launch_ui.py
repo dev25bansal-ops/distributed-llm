@@ -18,6 +18,13 @@ REVISION = "77f1b168e219585646439073245fe87e56b3023e"
 def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--revision", default=REVISION)
+    parser.add_argument("--layers", type=int, default=8)
+    parser.add_argument("--prompt", default="Once upon a time")
+    parser.add_argument("--max-tokens", type=int, default=16)
+    parser.add_argument("--expected-text", help="Optional additional exact answer assertion")
+    parser.add_argument("--demo-layout", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--frontend-dir", type=Path, default=root / "tauri")
@@ -26,6 +33,8 @@ def main():
     args = parser.parse_args()
     if args.startup_timeout <= 0:
         parser.error("startup-timeout must be positive")
+    if args.layers < 2 or not args.prompt.strip() or not 1 <= args.max_tokens <= 8192:
+        parser.error("Require at least two layers, a nonempty prompt and 1 <= max-tokens <= 8192")
     frontend, output = args.frontend_dir.resolve(), args.output.resolve()
     # Fail before starting anything if another application owns the UI port.
     with socket.socket() as listener:
@@ -33,7 +42,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     report_path = output / "report.json"
     report_path.write_text(json.dumps({
-        "passed": False, "model": DEFAULT_MODEL, "revision": REVISION,
+        "passed": False, "model": args.model, "revision": args.revision,
         "error": "Verification has not completed; inspect process logs",
     }, indent=2) + "\n", encoding="utf-8")
     verification = Verification(args, "ui", output)
@@ -46,13 +55,21 @@ def main():
         "DISTLLM_DATA_DIR": str(Path(workspace.name) / "data"),
         "CUDA_VISIBLE_DEVICES": "-1", "OMP_NUM_THREADS": "2",
         "MKL_NUM_THREADS": "2", "TOKENIZERS_PARALLELISM": "false",
-        "DISTLLM_MODEL_REVISION": REVISION,
+        "DISTLLM_MODEL_REVISION": args.revision,
+        "DISTLLM_UI_MODEL": args.model, "DISTLLM_UI_REVISION": args.revision,
+        "DISTLLM_UI_PROMPT": args.prompt, "DISTLLM_UI_MAX_TOKENS": str(args.max_tokens),
+        "DISTLLM_UI_LAYERS": str(args.layers),
+        "VITE_DISTLLM_DEMO": "1" if args.demo_layout else "0",
+        "DISTLLM_UI_DEMO": "1" if args.demo_layout else "0",
+        "DISTLLM_UI_EXPECTED_TEXT": args.expected_text or "",
         "DISTLLM_PROXY_TARGET": verification.base,
         "DISTLLM_UI_API_KEY": verification.api_key,
         "DISTLLM_UI_OUTPUT": str(output),
         "DISTLLM_UI_FRONTEND_DIR": str(frontend),
         "DISTLLM_UI_BROWSER_CHANNEL": args.browser_channel or "",
     })
+    for name in ("API_KEYS", "API_KEYS_FILE"):
+        env.pop(name, None)
     if args.offline:
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     try:
@@ -65,7 +82,7 @@ def main():
         config = Path(workspace.name) / "config.yaml"
         config.write_text("nodes: []\n", encoding="utf-8")
         verification.spawn("server", "distllm.api.server", [
-            "--config", str(config), "--model", DEFAULT_MODEL, "--dtype", "float32",
+            "--config", str(config), "--model", args.model, "--dtype", "float32",
             "--host", "127.0.0.1", "--port", str(verification.api_port),
             "--coordinator-port", str(verification.grpc_port),
         ], env, workspace.name)
@@ -73,9 +90,10 @@ def main():
         for index in range(2):
             node_id = f"ui-{index}"
             verification.spawn(node_id, "distllm.dist.worker", [
-                "--node-id", node_id, "--model", DEFAULT_MODEL,
-                "--start-layer", str(index * 4), "--end-layer", str(index * 4 + 3),
-                "--total-layers", "8", "--device", "cpu", "--dtype", "float32",
+                "--node-id", node_id, "--model", args.model,
+                "--start-layer", str(index * args.layers // 2),
+                "--end-layer", str((index + 1) * args.layers // 2 - 1),
+                "--total-layers", str(args.layers), "--device", "cpu", "--dtype", "float32",
                 "--port", str(free_port()), "--coordinator-host", "127.0.0.1",
                 "--coordinator-port", str(verification.grpc_port), "--insecure",
             ], env, workspace.name)

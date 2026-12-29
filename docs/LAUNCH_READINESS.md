@@ -15,13 +15,13 @@ release. Published release tags must remain fixed. Changes go through PRs.
 
 | Gate | Evidence needed | State |
 | --- | --- | --- |
-| Installation | Fresh checkout, sdist and wheel install; entry points import; declared extras work | Wheel built through sdist and checked in isolated CPU and core/CLI environments on Windows/Python 3.11; hosted Linux/Windows CI pending |
-| Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Verified locally with TinyStories-1M; see verification command below |
-| Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Installed wheel passed with two CPU workers and TinyStories-1M; JSON, SSE and bundled Python SDK output agree with local inference |
-| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU smoke testing in progress; GPU and multiple physical devices pending |
-| Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Focused cancellation cleanup tests pass; live concurrency/disconnect stress pending |
-| Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Missing HTTP credentials checked; remaining checks pending |
-| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Svelte browser UI streams the same real-checkpoint answer through two CPU workers; broader UI/error flows and standalone SDK distributions pending |
+| Installation | Fresh checkout, sdist and wheel install; entry points import; declared extras work | Wheel built through sdist and checked in isolated CPU and core/CLI environments on Windows/Python 3.11; hosted Ubuntu 24.04 and Windows installed-package workflow passed |
+| Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Installed wheel verified with TinyStories-1M and SmolLM2-135M-Instruct; see validation records below |
+| Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers; TinyStories also passes with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
+| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Peak-memory profiling and independent physical devices pending |
+| Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Eight mixed requests with four clients and six early disconnects pass in each mode; sustained load and capacity limits pending |
+| Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix passes for the launch API surface; missing/wrong worker keys rejected. TLS and other API surfaces pending |
+| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Instruction model works locally, through two CPU workers and in the browser; broader UI/error flows and standalone SDK distributions pending |
 | Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Verification runner added; investor recording pending |
 | Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Pending |
 | Delivery | Focused regressions and required CI pass; reviewed PR; release artifacts match tested source; rollback instructions | Pending |
@@ -68,6 +68,17 @@ The first implementation pass reproduced and fixed these integration failures:
 - Clearing the browser chat system prompt still sent an empty system message,
   changing the model input. Empty prompts are now omitted. The navigation
   version comes from the frontend package instead of a stale hardcoded value.
+- The live role matrix found that user-admin, auditor and read-only keys could
+  invoke chat and text completions. Both routes now require inference
+  permission before backend admission, including zero-token requests and SSE.
+  Regressions exercise all six roles with an unavailable backend, and the live
+  installed-wheel check verifies permitted roles against the real checkpoint.
+- Manual worker registration loaded the tokenizer at main instead of the
+  pinned revision and did not explicitly update the inference engine. This
+  failed offline with the instruction checkpoint. Registration now propagates
+  the revision and shares the loaded tokenizer. A complete layer topology
+  without a tokenizer remains unavailable instead of accepting a request
+  that would fail during encoding.
 
 On December 29, 2026, 118 focused tests passed across worker RPCs, cluster-key
 propagation, streaming, lifecycle, child cleanup and packaging. One existing
@@ -97,21 +108,58 @@ A timeout is a failed check even when slow imports appear to explain it.
 An installed-package workflow, .github/workflows/launch-smoke.yml, builds a
 wheel through the source distribution, checks imports without the ML extra,
 then installs CPU inference dependencies and runs the real checkpoint check
-on Windows and Linux. This workflow has been added locally; passing hosted
-results are still required. The interactive commands and presentation scope
+on Windows and Linux. The complete workflow passed on both platforms at
+commit 62d73107. The interactive commands and presentation scope
 are documented in [the demo runbook](LAUNCH_DEMO.md).
 
-The follow-up hosted Windows run passed installed-wheel inference, 214 serving
-regressions and the real browser check. Linux passed installed inference and
-the same 214 tests, confirming recovery after the circuit-breaker fix. Its
-browser setup failed because Playwright 1.60 does not support the Ubuntu 26.04
-image selected by ubuntu-latest. The workflow now pins Ubuntu 24.04; a new
-hosted result must confirm that complete Linux flow. The 214-test selection
+Hosted run 52582141242 passed installed-wheel inference, 214 serving
+regressions and the real browser check on Windows and Ubuntu 24.04. An earlier
+Linux browser setup failed on the Ubuntu 26.04 image selected by ubuntu-latest;
+pinning the supported Ubuntu 24.04 image resolved it. The 214-test selection
 includes the 76-test readiness, circuit-breaker and drain group. Counts overlap.
 The browser UI production build and real streaming were checked on the same
 Windows host with Chrome, including exact agreement with HTTP output.
 The repeatable UI runner below is included in the installed-wheel CI workflow.
 Sanitized browser evidence is in [validation/launch-ui.json](validation/launch-ui.json).
+Hosted run metadata is in [validation/launch-hosted.json](validation/launch-hosted.json).
+
+The later installed-wheel reliability run passed eight requests, with four
+concurrent clients mixing JSON and SSE, in both local and distributed modes.
+Distinct seeds bypass response deduplication while greedy output remains
+identical. Six streams per mode were closed after two content chunks; their
+live parameter channels disappeared within 32 milliseconds of the cleanup
+probe. A fresh completion and readiness check then passed. The runner also
+checked that both workers reject missing and incorrect cluster keys for
+health and forward RPCs. [Sanitized evidence](validation/launch-reliability.json)
+includes process RSS before and after. This is a short smoke check; it does
+not establish sustained throughput, cancellation of all computation, or the
+absence of memory leaks.
+
+A fresh Windows CUDA environment with Torch 2.14.1+cu130 and Transformers
+5.13.1 passes dependency validation and installed-wheel TinyStories inference.
+Local execution and two worker processes on the single RTX 5060 Laptop GPU
+produce identical JSON/SSE/SDK output. The six-role and short reliability
+checks pass in both modes, including worker restart. [GPU evidence](validation/launch-gpu.json)
+records the environment and package hashes. This is one 8 GB GPU;
+it establishes neither pooling across adapters nor a speedup.
+
+SmolLM2-135M-Instruct at revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+passes installed-wheel local and two-worker CPU execution, with layers 0–14
+and 15–29. HTTP JSON, SSE and the Python client return the same greedy answer
+to the demo question. Restart recovery also passes. The interactive launcher
+starts the API, two workers and Vite, waits for inference readiness and
+removes its temporary credential on exit. Browser output matches HTTP.
+This small model provides an instruction-model integration example; broad
+answer quality and customer workload suitability remain unmeasured.
+[Instruction inference](validation/launch-instruction.json),
+[browser](validation/launch-ui-instruction.json) and
+[launcher](validation/launch-demo.json) records capture their individual scope.
+The focused browser navigation and real worker-layer table pass the live
+instruction-model check.
+The final rebuilt wheel passes the expanded 269-test serving selection,
+including the role and tokenizer regressions. This selection overlaps the
+earlier test groups. The current changes still require hosted CI at their
+own revision; the older hosted pass does not validate them.
 
 ## Reproduce the correctness smoke test
 
@@ -119,7 +167,7 @@ From a checkout with Python 3.11 and the CLI/self-hosted extras installed:
 
 ~~~sh
 python -m pip install -e ".[cli,self-hosted]"
-python scripts/verify_launch.py --revision 77f1b168e219585646439073245fe87e56b3023e
+python scripts/verify_launch.py --reliability --access-control --revision 77f1b168e219585646439073245fe87e56b3023e
 ~~~
 
 The runner uses roneneldan/TinyStories-1M, first as a local model, then split
@@ -128,7 +176,9 @@ readiness, model listing, actual text generation and SSE framing. It checks
 greedy agreement across HTTP, bundled Python SDK, streaming, local and
 distributed execution. Empty and partial clusters reject requests; stopping
 a worker makes the cluster unavailable; restarting it restores identical
-output. It exits nonzero on failure and retains
+output. Missing and incorrect worker keys are rejected. With --reliability,
+the runner adds four-client request isolation and early stream-disconnect
+cleanup probes. It exits nonzero on failure and retains
 logs and report.json under .distllm/validation/launch/. Processes and scratch
 state are cleaned up. Generated test credentials are never printed.
 

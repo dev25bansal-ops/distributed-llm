@@ -29,4 +29,11 @@ def serving_unavailable_reason(coord: Any) -> str | None:
         validate()
     except RuntimeError as exc:
         return str(exc)
+    try:
+        tokenizer = object.__getattribute__(coord, "tokenizer")
+    except AttributeError:
+        pass
+    else:
+        if tokenizer is None:
+            return "Tokenizer is not loaded"
     return None
