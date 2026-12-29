@@ -184,7 +184,7 @@ class Verification:
             matrix[role] = statuses
         self.result["access_control"] = matrix
 
-    def check_reliability(self, payload, expected):
+    def check_reliability(self, payload, expected, *, seed_offset=0):
         """Small live isolation/disconnect check; no throughput certification."""
         def owned_memory():
             totals = []
@@ -196,7 +196,7 @@ class Verification:
         def complete(index):
             # Unique payloads bypass response deduplication. Greedy sampling
             # ignores these distinct seeds and must keep the same answer.
-            body = {**payload, "seed": 1000 + index, "stream": bool(index % 2)}
+            body = {**payload, "seed": seed_offset + 1000 + index, "stream": bool(index % 2)}
             started = time.monotonic()
             with self.request("/v1/chat/completions", body) as response:
                 if not body["stream"]:
@@ -227,14 +227,14 @@ class Verification:
                    all(text == expected for text, _, _ in results))
         self.check("concurrent requests have distinct response IDs", len({rid for _, rid, _ in results}) == 8)
         self.result["reliability"] = {
-            "requests": 8, "client_workers": 4,
+            "requests": 8, "client_workers": 4, "seed_offset": seed_offset,
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "request_seconds": [seconds for _, _, seconds in results],
             "rss_before_bytes": before,
         }
         cleanup_seconds = []
         for index in range(6):
-            body = {**payload, "seed": 2000 + index, "max_tokens": 128, "stream": True}
+            body = {**payload, "seed": seed_offset + 2000 + index, "max_tokens": 128, "stream": True}
             with self.request("/v1/chat/completions", body) as response:
                 count, request_id = 0, None
                 for raw in response:
@@ -521,8 +521,8 @@ class Verification:
         return self.result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser(*, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--prompt", default="Once upon a time")
     parser.add_argument("--max-tokens", type=int, default=16)
@@ -538,7 +538,12 @@ def main():
     parser.add_argument("--reliability", action="store_true", help="Also check mixed concurrency and early client disconnects")
     parser.add_argument("--access-control", action="store_true", help="Also check all six API roles against the launch endpoints")
     parser.add_argument("--output", type=Path, default=Path(".distllm/validation/launch"))
-    args = parser.parse_args()
+    return parser
+
+
+def main(args=None):
+    parser = build_parser()
+    args = parser.parse_args() if args is None else args
     if not 1 <= args.workers <= args.layers or args.startup_timeout <= 0:
         parser.error("Require 1 <= workers <= layers and a positive startup timeout")
     if not args.prompt.strip() or not 1 <= args.max_tokens <= 8192:

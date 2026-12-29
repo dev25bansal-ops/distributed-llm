@@ -64,8 +64,10 @@ def get_client_ip(request: Request, *, trust_proxy: bool | None = None) -> str:
     docstring).  Otherwise the peer address itself is returned and any
     client-supplied headers are ignored.
 
-    For a trusted peer, ``X-Real-IP`` wins when present; otherwise the
-    rightmost non-proxy entry of ``X-Forwarded-For`` is used.
+    For a trusted peer, use the rightmost non-proxy entry of
+    ``X-Forwarded-For``. Fall back to ``X-Real-IP`` when that chain has no
+    non-proxy address. The proxy must overwrite or remove client-supplied
+    forwarding headers before passing them to the application.
 
     Args:
         request: The incoming Starlette/FastAPI request.
@@ -93,10 +95,6 @@ def get_client_ip(request: Request, *, trust_proxy: bool | None = None) -> str:
         # Fail closed: untrusted peer — client-supplied headers ignored.
         return peer
 
-    real_ip = request.headers.get("X-Real-IP", "").strip()
-    if real_ip:
-        return real_ip
-
     forwarded = request.headers.get("X-Forwarded-For", "")
     parts = [p.strip() for p in forwarded.split(",") if p.strip()]
     trusted = _trusted_proxies()
@@ -106,5 +104,9 @@ def get_client_ip(request: Request, *, trust_proxy: bool | None = None) -> str:
     for entry in reversed(parts):
         if entry not in trusted:
             return entry
+
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip:
+        return real_ip
 
     return peer if peer is not None else "unknown"

@@ -326,4 +326,33 @@ snapshot baselines were intentionally refreshed; desktop and 320px captures
 were inspected. These checks do not establish full accessibility compliance
 or cover every website page. The test harness now starts an owned loopback
 server and refuses to reuse an occupied port. A dedicated website workflow
-was added; hosted confirmation is pending. See [website evidence](validation/launch-website.json).
+was added; hosted run 52625919943 passed at 51be0efb with the same counts.
+See [website evidence](validation/launch-website.json).
+
+## Reverse-proxy follow-up
+
+Streaming client identity now delegates to the shared proxy policy. Uvicorn
+preserves the actual socket peer so an inherited FORWARDED_ALLOW_IPS wildcard
+cannot rewrite the peer before the application's allowlist check. XFF uses
+the documented rightmost non-proxy rule before X-Real-IP. Real socket
+regressions exercise disabled trust, an empty list, untrusted peers and a
+trusted multi-hop chain.
+
+The new [proxy verification runner](../scripts/verify_launch_proxy.py) uses
+Caddy with HTTPS at the frontend and a verified HTTPS upstream, plus worker
+TLS. It can exercise built browser streaming and retain a silent recording.
+The [transport runbook](TLS_DEPLOYMENT.md) describes reproduction and the
+explicit ephemeral browser certificate exception. The rebuilt installed wheel
+passes local and two-worker proxy inference, mixed JSON/SSE clients, disconnect
+cleanup, worker restart and the built browser check on Windows. The serving
+selection passes 353 tests; a separate process passes 25 rate-limit integration
+tests. These 378 cases include the former 294-test selection and must not be
+added to it. [Proxy evidence](validation/launch-proxy.json) records package
+hashes and scope. Hosted confirmation of this follow-up remains required.
+
+General CI run 52625919852 at 51be0efb failed its workflow-path audit:
+the audit ignored the website job's inherited working directory. The audit
+now applies step, job and workflow precedence, with four regression cases.
+All 42 workflow-audit checks pass locally. Glob existence checks stop at the
+first match so local caches do not force a full recursive traversal. Hosted
+confirmation remains a delivery gate.

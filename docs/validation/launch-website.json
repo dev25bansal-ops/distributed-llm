@@ -44,7 +44,13 @@
     "Browser checks are targeted regressions, not a complete accessibility or security audit",
     "Mobile Chrome is browser emulation, not a physical phone",
     "Windows snapshot baselines were intentionally refreshed; this does not establish Linux pixel equivalence",
-    "Other website pages and historical presentation/financial artifacts need a separate claims review",
-    "Dedicated website workflow added; hosted confirmation of this working-tree change is pending"
-  ]
+    "Other website pages and historical presentation/financial artifacts need a separate claims review"
+  ],
+  "hosted_confirmation": {
+    "run_id": 52625919943,
+    "head_sha": "51be0efb4886592ff511fceb35d45f5457b92fe7",
+    "conclusion": "success",
+    "unit_tests_passed": 64,
+    "browser_checks_passed": 70
+  }
 }

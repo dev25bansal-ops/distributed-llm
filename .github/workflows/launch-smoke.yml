@@ -15,9 +15,17 @@ jobs:
       fail-fast: false
       matrix:
         # Pin Linux to Playwright's supported browser-test image.
-        os: [ubuntu-24.04, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            caddy_archive: caddy_2.10.2_linux_amd64.tar.gz
+            caddy_executable: caddy
+            caddy_sha256: 5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd
+          - os: windows-latest
+            caddy_archive: caddy_2.10.2_windows_amd64.zip
+            caddy_executable: caddy.exe
+            caddy_sha256: 9fd1ef9be5d9b05852b66ccc25f96f23d8651bcab20779861a745bdffa273722
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
@@ -57,7 +65,9 @@ jobs:
       - name: Run serving regressions against the installed wheel
         run: |
           python -m pip install pytest pytest-asyncio pytest-timeout
-          python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/core/test_serving_readiness.py tests/core/test_registration_tokenizer.py tests/api/test_circuit_breaker.py tests/api/test_circuit_breaker_feature_503.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/api/test_completion_roles.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/dist/pipeline/test_drain_filter.py tests/regression_high/test_packaging_artifacts.py tests/security/test_serving_tls.py tests/regression_high/test_launch_listeners.py tests/api/test_web_ui.py tests/api/test_telemetry_headers.py
+          python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/core/test_serving_readiness.py tests/core/test_registration_tokenizer.py tests/api/test_circuit_breaker.py tests/api/test_circuit_breaker_feature_503.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/api/test_completion_roles.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/dist/pipeline/test_drain_filter.py tests/regression_high/test_packaging_artifacts.py tests/security/test_serving_tls.py tests/regression_high/test_launch_listeners.py tests/api/test_web_ui.py tests/api/test_telemetry_headers.py tests/security/test_proxy_client_identity.py tests/api/test_streaming.py tests/regression_high/test_m2_xff_trust.py tests/regression_high/test_c15_ratelimit_keying.py
+          # Integration conftest installs synthetic packages; isolate its process.
+          python -m pytest -q --timeout=90 tests/integration/test_rate_limiter_backpressure.py
       - name: Exercise a pinned instruction model
         run: >-
           python scripts/verify_launch.py
@@ -88,6 +98,41 @@ jobs:
           --prompt "What is the capital of France? Answer in one sentence."
           --expected-text "The capital of France is Paris."
           --output .distllm/validation/ci/ui-instruction
+      - name: Fetch the pinned Caddy test proxy and verify its archive digest
+        env:
+          CADDY_ARCHIVE: ${{ matrix.caddy_archive }}
+          CADDY_EXECUTABLE: ${{ matrix.caddy_executable }}
+          CADDY_SHA256: ${{ matrix.caddy_sha256 }}
+        run: |
+          python - <<'PY'
+          import hashlib, io, os, tarfile, urllib.request, zipfile
+          from pathlib import Path
+          archive = os.environ['CADDY_ARCHIVE']
+          url = f'https://github.com/caddyserver/caddy/releases/download/v2.10.2/{archive}'
+          with urllib.request.urlopen(url, timeout=90) as response:
+              data = response.read()
+          assert hashlib.sha256(data).hexdigest() == os.environ['CADDY_SHA256'], 'Caddy archive digest mismatch'
+          executable = os.environ['CADDY_EXECUTABLE']
+          if archive.endswith('.zip'):
+              with zipfile.ZipFile(io.BytesIO(data)) as source:
+                  binary = source.read(executable)
+          else:
+              with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as source:
+                  binary = source.extractfile(executable).read()
+          target = Path('.distllm/tools') / executable
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_bytes(binary)
+          target.chmod(0o755)
+          PY
+      - name: Exercise HTTPS reverse proxy, disconnects and built browser streaming
+        run: >-
+          python scripts/verify_launch_proxy.py
+          --caddy .distllm/tools/${{ matrix.caddy_executable }}
+          --ui-dir .distllm/validation/ci/ui-instruction/web
+          --frontend-dir tauri
+          --offline --access-control
+          --revision 77f1b168e219585646439073245fe87e56b3023e
+          --output .distllm/validation/ci/proxy
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -201,6 +201,10 @@ def _build_uvicorn_config(
         host=host,
         port=port,
         log_level="info",
+        # Preserve the socket peer for ip_utils' allowlist check. Uvicorn's
+        # default proxy middleware would replace it before our policy runs,
+        # including when DISTLLM_TRUST_PROXY_HEADERS is disabled.
+        proxy_headers=False,
         workers=workers,
         limit_concurrency=limit_concurrency,
         backlog=backlog,

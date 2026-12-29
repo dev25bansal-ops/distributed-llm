@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { createHash, X509Certificate } from "node:crypto";
 
 const frontend = process.env.DISTLLM_UI_FRONTEND_DIR;
 const require = createRequire(path.join(frontend, "package.json"));
@@ -18,9 +19,21 @@ const uiUrl = process.env.DISTLLM_UI_URL || "http://127.0.0.1:1420";
 const apiUrl = new URL(uiUrl).origin;
 const builtUi = process.env.DISTLLM_UI_SERVING === "api";
 const recordVideo = process.env.DISTLLM_UI_RECORD_VIDEO === "1";
+const testServerCert = process.env.DISTLLM_UI_TEST_SERVER_CERT;
+const browserArgs = [];
+if (testServerCert) {
+  assert.equal(new URL(uiUrl).hostname, "127.0.0.1", "Ephemeral certificate exception requires loopback");
+  assert.equal(new URL(uiUrl).protocol, "https:");
+  const certificate = new X509Certificate(fs.readFileSync(testServerCert));
+  const spki = createHash("sha256").update(certificate.publicKey.export({ type: "spki", format: "der" })).digest("base64");
+  // Chromium has no per-context CA option. Scope this test-only exception
+  // to the generated server key; never disable certificate errors globally.
+  browserArgs.push(`--ignore-certificate-errors-spki-list=${spki}`);
+}
 assert(key, "UI test credential is required");
 const browser = await chromium.launch({
   headless: true,
+  args: browserArgs,
   ...(process.env.DISTLLM_UI_BROWSER_CHANNEL ? { channel: process.env.DISTLLM_UI_BROWSER_CHANNEL } : {}),
 });
 let page;
@@ -132,6 +145,7 @@ try {
       ? "Built Svelte UI served by the Python API with two real CPU workers on one host"
       : "Svelte UI in Vite browser mode with two real CPU workers on one host",
     ui_serving: builtUi ? "api" : "vite",
+    ...(testServerCert ? { browser_tls: "Ephemeral server SPKI exception scoped to this browser; strict CA and hostname verification checked separately by the Python runner" } : {}),
     ...(recordVideo ? { recording: "demo.webm" } : {}),
     checks: [...(process.env.DISTLLM_UI_BUILD_VERIFIED === "1" ? ["production UI build"] : []),
       ...(builtUi ? ["built assets served from the API without Vite", "same-origin browser POST accepted with Origin header"] : []),

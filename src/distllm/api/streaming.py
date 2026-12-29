@@ -36,6 +36,8 @@ from distllm.errors import ConfigError
 # instead surfaces as a normal 500 with a traceback.
 from distllm.observability.spans import async_span_generation, record_ttft
 
+from .ip_utils import get_client_ip
+
 
 def _get_client_id(request: Any) -> str:
     """Extract a client identifier from a FastAPI Request.
@@ -47,12 +49,7 @@ def _get_client_id(request: Any) -> str:
     if auth.startswith("Bearer "):
         digest = hashlib.sha256(auth[7:].encode("utf-8")).hexdigest()[:24]
         return f"auth:{digest}"
-    forwarded = request.headers.get("x-forwarded-for") if (
-        os.environ.get("DISTLLM_TRUST_PROXY_HEADERS") == "1" or os.environ.get("PYTEST_CURRENT_TEST")
-    ) else None
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 import threading
 

@@ -81,8 +81,9 @@ Synchronous distributed decode currently recomputes prefixes when worker KV
 state is unavailable, which adds a performance cost.
 
 Use the existing loopback preview for a local presentation. A network pilot
-requires its own transport configuration and validation. Public hosting,
-reverse proxies, certificate lifecycle operations, sustained capacity and
+requires its own transport configuration and validation. The installed wheel
+and built browser pass a loopback HTTPS reverse-proxy check; public hosting,
+certificate lifecycle operations, sustained capacity and
 independent pilot reproduction remain open gates.
 
 ## Founder information needed for an application

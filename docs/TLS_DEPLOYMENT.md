@@ -103,5 +103,62 @@ The model check uses server-authenticated TLS plus shared keys. Both HTTP and
 gRPC listeners enforce require_client_cert when configured; transport tests
 exercise gRPC client-certificate acceptance and refusal. End-to-end worker and
 pipeline client-certificate provisioning remains unverified. Certificate
-rotation, revocation, external reverse proxies and independent network
-deployment also remain launch gates. This check does not certify those paths.
+rotation, revocation and independent network deployment remain launch gates.
+The separate loopback reverse-proxy check below covers an additional serving
+path; it does not certify public hosting or certificate lifecycle operations.
+
+## Verify a real HTTPS reverse proxy
+
+Provide an existing Caddy 2.10.2 executable from its official release. The
+verification runner does not download or install it. The installed-package
+workflow pins the archive and checks its SHA-256 before running it.
+
+~~~sh
+python scripts/verify_launch_proxy.py --caddy /absolute/path/to/caddy --offline --access-control --revision 77f1b168e219585646439073245fe87e56b3023e --output .distllm/validation/proxy
+~~~
+
+This runs the direct TLS checks, then real authenticated JSON/SSE requests,
+four-client mixed traffic and six early disconnects through Caddy in each
+mode. Browser-to-proxy traffic uses HTTPS, the upstream API certificate is
+verified against the test CA, and workers use TLS. It checks absent and
+incorrect keys, accepted and refused Origin headers, certificate trust and
+name refusal, and proxy listener closure. Temporary Caddy storage stays in
+the test directory; the admin endpoint, config persistence, automatic HTTPS
+and HTTP/3 are disabled. Only loopback TCP listeners are required.
+
+For the built browser flow, first create a demo build with the browser
+verification dependencies installed, as described in the demo runbook:
+
+~~~sh
+python scripts/verify_launch_ui.py --built-ui --offline --output .distllm/validation/proxy-ui
+python scripts/verify_launch_proxy.py --caddy /absolute/path/to/caddy --ui-dir .distllm/validation/proxy-ui/web --frontend-dir tauri --offline --access-control --revision 77f1b168e219585646439073245fe87e56b3023e --output .distllm/validation/proxy-browser
+~~~
+
+The distributed phase enters and corrects credentials through Settings,
+reloads the page, streams a real answer and displays both worker ranges.
+Add --record-video to save a silent walkthrough or --browser-channel chrome
+to use an installed Chrome. The frontend directory supplies installed
+Playwright dependencies; the UI directory supplies built assets using /app/.
+
+Chromium's ephemeral certificate exception is restricted to the generated
+server public key in that isolated browser. The browser check verifies
+functionality with this explicit exception; strict CA and certificate name
+verification are checked separately by Python. The Node API client trusts
+the generated CA only in its child process. No operating-system trust store
+is modified.
+
+## Resolve client identity behind a proxy
+
+Forwarded-header trust is disabled outside tests unless enabled through
+DISTLLM_TRUST_PROXY_HEADERS=1 (or true). When enabled, set
+DISTLLM_TRUSTED_PROXIES to the exact socket peer addresses of the proxies,
+separated by commas. An explicitly empty list trusts no peers. This setting
+accepts exact addresses, not CIDR ranges. Prevent clients from reaching the
+upstream listener directly, and configure each trusted proxy to overwrite
+or sanitize incoming forwarding headers.
+
+The application's shared resolver keeps the actual socket peer and uses
+the rightmost non-proxy address in X-Forwarded-For, falling back to X-Real-IP
+when no non-proxy entry survives. Streaming and HTTP middleware use this
+same policy. FORWARDED_ALLOW_IPS does not override it. The loopback verifier
+trusts only its loopback proxy and uses TLS on the upstream connection.
