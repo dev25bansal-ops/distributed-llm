@@ -1,0 +1,137 @@
+# Launch readiness
+
+The launch goal is a reliable product and reproducible demonstration for
+prospective users and organizations. Completion requires evidence for the
+gates below. This is an active engineering checklist, not a launch approval.
+
+## Implementation baseline
+
+Work starts from release commit 6e41f34a (0.7.0), on branch launch/readiness.
+The older, modified checkout is preserved at F:/distributed-llm; changes in
+that checkout still need reconciliation before they can be included in a
+release. Published release tags must remain fixed. Changes go through PRs.
+
+## Required evidence
+
+| Gate | Evidence needed | State |
+| --- | --- | --- |
+| Installation | Fresh checkout, sdist and wheel install; entry points import; declared extras work | Wheel built through sdist and checked in isolated CPU and core/CLI environments on Windows/Python 3.11; hosted Linux/Windows CI pending |
+| Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Verified locally with TinyStories-1M; see verification command below |
+| Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Installed wheel passed with two CPU workers and TinyStories-1M; JSON, SSE and bundled Python SDK output agree with local inference |
+| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU smoke testing in progress; GPU and multiple physical devices pending |
+| Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Focused cancellation cleanup tests pass; live concurrency/disconnect stress pending |
+| Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Missing HTTP credentials checked; remaining checks pending |
+| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Standalone SDK distributions and chosen UI pending |
+| Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Verification runner added; investor recording pending |
+| Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Pending |
+| Delivery | Focused regressions and required CI pass; reviewed PR; release artifacts match tested source; rollback instructions | Pending |
+| External validation | A pilot user can follow the instructions and reproduce the intended use case on independent hardware | Pending |
+
+## Findings and current validation
+
+The first implementation pass reproduced and fixed these integration failures:
+
+- Generated protocol modules were absent from fresh checkouts. They are now
+  committed and checked against a pinned generator.
+- The API command replaced the application lifespan and skipped plugin and
+  observability startup. It now composes startup and releases coordinator,
+  gRPC and broadcaster resources on exit.
+- Workers prefetched weights through a separate cache without the requested
+  revision, breaking an otherwise cached offline load. The partitioner now
+  owns checkpoint loading.
+- Streaming replaced temperature zero with defaults, including defaults from
+  the live parameter channel. Request values are now preserved and the
+  parameter registration is released on cancellation.
+- Pipeline node records could omit the cluster key required by worker health
+  probes. They now inherit the orchestrator key unless overridden.
+- CPU workers queried unrelated CUDA hardware during health checks. Health
+  and profile now use the configured device; missing utilization telemetry
+  does not fail health. Errors return a valid unhealthy protocol response.
+- Distributed decode sent only the newest token when no stage cache was
+  retained, discarding prompt context after prefill. All ordinary generation
+  paths now recompute the prefix when a complete cache is unavailable.
+  This is a correctness fallback with a performance cost. The synchronous
+  worker transport still discards returned KV state; incremental distributed
+  decoding must be implemented and measured before claiming its benefits.
+- Readiness accepted empty and incomplete worker topologies, and inference
+  could skip a missing middle or final stage. A shared coverage guard now
+  rejects these states before dispatch. Readiness aliases and both completion
+  routes return HTTP 503 before opening SSE responses. The expected layer
+  count survives worker removal. Restart recovery is checked with a real
+  checkpoint, in addition to regressions for draining and redundant workers.
+
+On December 29, 2026, 118 focused tests passed across worker RPCs, cluster-key
+propagation, streaming, lifecycle, child cleanup and packaging. One existing
+input-size test attempted to allocate over five gigabytes before reaching its
+assertion; its fixture now exercises the same rejection with a smaller limit.
+
+The installed-wheel check at .distllm/validation/final-release/report.json passed
+actual HTTP/gRPC generation through two independent CPU workers. Greedy local,
+distributed, JSON, SSE, Python SDK JSON and Python SDK streaming output match.
+The runner also verifies empty/partial startup, worker loss and restart. A
+combined regression run passed 349 tests; a separate admission and packaging
+run passed 52 tests. These groups overlap and must not be added together.
+The completion/streaming API run passed 105 tests; 17 existing non-strict
+expected-failure markers also passed and are recorded as XPASS.
+Committed, sanitized evidence is in [validation](validation/launch-cpu.json).
+This is one host with TinyStories-1M, not multi-device capacity or performance
+certification.
+
+The initial ML checks reused dependencies from an existing environment. That
+environment has inconsistent CUDA detection and a Torch 2.11/setuptools
+metadata conflict. It is not the reproducible release environment. A clean
+core/CLI wheel installation imports without Torch. A clean CPU environment
+with Torch 2.16.0+cpu and Transformers 5.13.1 passes dependency validation and
+the source and installed-wheel inference checks.
+A timeout is a failed check even when slow imports appear to explain it.
+
+An installed-package workflow, .github/workflows/launch-smoke.yml, builds a
+wheel through the source distribution, checks imports without the ML extra,
+then installs CPU inference dependencies and runs the real checkpoint check
+on Windows and Linux. This workflow has been added locally; passing hosted
+results are still required. The interactive commands and presentation scope
+are documented in [the demo runbook](LAUNCH_DEMO.md).
+
+## Reproduce the correctness smoke test
+
+From a checkout with Python 3.11 and the CLI/self-hosted extras installed:
+
+~~~sh
+python -m pip install -e ".[cli,self-hosted]"
+python scripts/verify_launch.py --revision 77f1b168e219585646439073245fe87e56b3023e
+~~~
+
+The runner uses roneneldan/TinyStories-1M, first as a local model, then split
+across two independent CPU worker processes. It checks HTTP authentication,
+readiness, model listing, actual text generation and SSE framing. It checks
+greedy agreement across HTTP, bundled Python SDK, streaming, local and
+distributed execution. Empty and partial clusters reject requests; stopping
+a worker makes the cluster unavailable; restarting it restores identical
+output. It exits nonzero on failure and retains
+logs and report.json under .distllm/validation/launch/. Processes and scratch
+state are cleaned up. Generated test credentials are never printed.
+
+Set HF_HOME to an existing cache and add --offline to avoid downloads.
+Use --mode local or --mode distributed to investigate one scenario. The
+default --mode all also checks equivalence between the two scenarios.
+
+This test uses multiple processes on one machine. TinyStories is a small
+story-completion checkpoint. Passing this test establishes transport and
+inference correctness for that configuration. Instruction-following quality,
+GPU pooling across physical devices, speedups, large-model capacity and
+production concurrency require separate measurements.
+
+## Protocol maintenance
+
+The generated node protocol is committed so fresh checkouts and source
+builds include the modules imported by the server. After editing
+proto/node.proto:
+
+~~~sh
+python -m pip install grpcio-tools==1.85.1
+python scripts/generate_proto.py
+python scripts/generate_proto.py --check
+~~~
+
+Commit the generated files and packaged node.proto together. CI checks for
+drift with the same pinned generator on every platform.

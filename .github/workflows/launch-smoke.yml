@@ -1,0 +1,60 @@
+name: Installed package inference
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: launch-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wheel-inference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: ./.github/actions/generate-protobuf
+      - name: Build wheel through source distribution
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Install core and CLI from wheel
+        run: python -m pip install "$(ls dist/*.whl)[cli]"
+      - name: Verify serving imports without the ML stack
+        run: |
+          python -c "import importlib.util; assert importlib.util.find_spec('torch') is None; from distllm.dist import node_pb2, node_pb2_grpc; import distllm.api.server"
+          distllm-api --help
+      - name: Install CPU inference dependencies
+        run: |
+          python -m pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "$(ls dist/*.whl)[cli,self-hosted]" transformers==5.13.1 torch==2.16.0
+      - name: Exercise real local and distributed inference
+        run: >-
+          python scripts/verify_launch.py
+          --revision 77f1b168e219585646439073245fe87e56b3023e
+          --output .distllm/validation/ci
+      - name: Run serving regressions against the installed wheel
+        run: |
+          python -m pip install pytest pytest-asyncio pytest-timeout
+          python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/regression_high/test_packaging_artifacts.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-evidence-${{ matrix.os }}
+          path: .distllm/validation/ci/

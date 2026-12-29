@@ -1,0 +1,164 @@
+{
+  "created_at": "2026-12-29T17:22:59.015284+00:00",
+  "base_commit": "6e41f34a",
+  "status": "passed",
+  "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
+  "platform": "win32",
+  "python": "3.11.9",
+  "versions": {
+    "distributed-llm": "0.7.0",
+    "torch": "2.16.0+cpu",
+    "transformers": "5.13.1",
+    "grpcio": "1.86.1",
+    "protobuf": "7.37.1"
+  },
+  "model": "roneneldan/TinyStories-1M",
+  "revision": "77f1b168e219585646439073245fe87e56b3023e",
+  "installed_wheel": true,
+  "local_distributed_greedy_match": true,
+  "verified_package_files": 729,
+  "normalized_source_manifest_sha256": "c8433834a0896b241bfcef04affe0c6a3761f0895c6beed4d1124d8bad3266e8",
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "sha256": "a1b553f11608b353b5b8990ce23f4eb516c12f49e7832333475482c0e3abed7e"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "sha256": "0b7afcd9346d214760c18c8fe992695dcb993cbbeffbc1167dc3f0c31818d6a8"
+    }
+  ],
+  "scenarios": [
+    {
+      "mode": "local",
+      "passed": true,
+      "checks": [
+        "server starts",
+        "inference readiness",
+        "requested model listed",
+        "API rejects missing credentials",
+        "real chat produces text",
+        "OpenAI completion envelope",
+        "token usage recorded",
+        "SSE content type",
+        "real stream produces text",
+        "greedy streaming matches non-streaming",
+        "stream has terminal event and DONE",
+        "OpenAI stream envelope",
+        "Python SDK completion matches HTTP",
+        "Python SDK stream matches HTTP"
+      ],
+      "elapsed_seconds": 18.125,
+      "completion_seconds": 0.906,
+      "greedy_text": ", there was a little girl named Lily. She loved to play outside and explore",
+      "usage": {
+        "prompt_tokens": 6,
+        "completion_tokens": 16,
+        "total_tokens": 22
+      }
+    },
+    {
+      "mode": "distributed",
+      "passed": true,
+      "checks": [
+        "server starts",
+        "empty cluster: /ready rejects traffic",
+        "empty cluster: /v1/health/readiness rejects traffic",
+        "empty cluster: /readyz rejects traffic",
+        "empty cluster: stream=False returns HTTP 503",
+        "empty cluster: stream=True returns HTTP 503",
+        "partial cluster: /ready rejects traffic",
+        "partial cluster: /v1/health/readiness rejects traffic",
+        "partial cluster: /readyz rejects traffic",
+        "partial cluster: stream=False returns HTTP 503",
+        "partial cluster: stream=True returns HTTP 503",
+        "all workers registered and healthy",
+        "inference readiness",
+        "requested model listed",
+        "API rejects missing credentials",
+        "real chat produces text",
+        "OpenAI completion envelope",
+        "token usage recorded",
+        "SSE content type",
+        "real stream produces text",
+        "greedy streaming matches non-streaming",
+        "stream has terminal event and DONE",
+        "OpenAI stream envelope",
+        "Python SDK completion matches HTTP",
+        "Python SDK stream matches HTTP",
+        "worker stopped: /ready rejects traffic",
+        "worker stopped: /v1/health/readiness rejects traffic",
+        "worker stopped: /readyz rejects traffic",
+        "worker stopped: stream=False returns HTTP 503",
+        "worker stopped: stream=True returns HTTP 503",
+        "worker restart restores identical greedy output"
+      ],
+      "elapsed_seconds": 69.922,
+      "completion_seconds": 3.61,
+      "greedy_text": ", there was a little girl named Lily. She loved to play outside and explore",
+      "usage": {
+        "prompt_tokens": 6,
+        "completion_tokens": 16,
+        "total_tokens": 22
+      }
+    }
+  ],
+  "regressions": [
+    {
+      "description": "Source regressions for inference, health, topology, streaming and cleanup",
+      "passed": 349,
+      "files": [
+        "tests/api/test_streaming.py",
+        "tests/api/test_streaming_cost_leak.py",
+        "tests/api/test_streaming_to_thread_batching.py",
+        "tests/api/test_server_entrypoint_lifecycle.py",
+        "tests/cli/test_child_cleanup.py",
+        "tests/correctness/test_pipeline_decode_context.py",
+        "tests/correctness/test_serving_topology.py",
+        "tests/core/test_inference_engine.py",
+        "tests/core/test_strategies_coverage.py",
+        "tests/core/test_health_manager.py",
+        "tests/dist/test_pipeline_health_rpc.py",
+        "tests/dist/test_pipeline_orchestrator.py",
+        "tests/dist/test_node_service.py",
+        "tests/api/test_health.py"
+      ]
+    },
+    {
+      "description": "Installed-wheel completion and streaming API regressions",
+      "passed": 105,
+      "files": [
+        "tests/api/test_completion.py",
+        "tests/api/test_chat_basic.py",
+        "tests/api/test_chat_streaming.py",
+        "tests/api/test_streaming_no_backend.py"
+      ]
+    },
+    {
+      "description": "Installed-wheel admission, protocol and package regressions",
+      "passed": 52,
+      "files": [
+        "tests/api/test_streaming_no_backend.py",
+        "tests/correctness/test_serving_topology.py",
+        "tests/regression_high/test_packaging_artifacts.py"
+      ]
+    }
+  ],
+  "regression_note": "Test groups overlap; do not add the counts. API run also recorded 17 non-strict XPASS results from existing markers.",
+  "checks": [
+    "core/CLI wheel imports without torch",
+    "core/CLI and CPU dependency validation",
+    "pinned protocol drift check",
+    "Ruff ratchet: 375 findings versus baseline 396",
+    "documented command and package references resolve"
+  ],
+  "limits": [
+    "one Windows host using CPU worker processes",
+    "TinyStories is a story completion checkpoint",
+    "no GPU or multiple physical devices validated",
+    "no speedup or capacity claim",
+    "synchronous distributed decoding recomputes prefixes when worker KV state is unavailable",
+    "production concurrency, TLS matrix, UI and independent pilot reproduction remain pending",
+    "hosted CI must be reviewed separately"
+  ]
+}
