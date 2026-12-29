@@ -118,6 +118,7 @@ async def completions(request: Request, body: CompletionRequest):
     coord = g.coordinator
     reason = serving_unavailable_reason(coord)
     if reason:
+        request.state.serving_unavailable = True
         raise HTTPException(status_code=503, detail=reason)
 
     # Build schema constraint for structured output

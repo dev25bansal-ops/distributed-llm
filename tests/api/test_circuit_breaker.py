@@ -26,7 +26,6 @@ from distllm.api.circuit_breaker_middleware import (
     get_circuit_breaker,
 )
 
-
 # ======================================================================
 # ServerCircuitBreaker unit tests
 # ======================================================================
@@ -220,6 +219,56 @@ def test_skips_health_endpoints(breaker_client):
 
     resp = breaker_client.get("/health")
     assert resp.status_code == 200  # not 503
+
+
+@pytest.mark.parametrize("path", [
+    "/ready", "/readyz", "/v1/health/readiness",
+    "/live", "/livez", "/v1/health/liveness",
+])
+def test_probe_aliases_do_not_trip_or_reset_breaker(breaker_app, path):
+    async def not_ready():
+        return JSONResponse(status_code=503, content={"detail": "missing workers"})
+
+    breaker_app.add_api_route(path, not_ready)
+    client = TestClient(breaker_app)
+    breaker = get_circuit_breaker()
+    for _ in range(breaker._threshold + 1):
+        assert client.get(path).status_code == 503
+    assert breaker.state == CircuitState.CLOSED
+    assert breaker.stats()["failures"] == 0
+
+    for _ in range(breaker._threshold):
+        client.get("/fail")
+    assert breaker.state == CircuitState.OPEN
+    assert client.get(path).json() == {"detail": "missing workers"}
+    assert breaker.state == CircuitState.OPEN
+
+
+@pytest.mark.parametrize("path,method", [
+    ("/admin/v1/nodes", "GET"),
+    ("/admin/v1/nodes/register", "POST"),
+    ("/admin/v1/nodes/worker-1/ready", "POST"),
+    ("/admin/v1/nodes/worker-1/drain", "POST"),
+])
+def test_worker_management_remains_authenticated_during_outage(breaker_app, path, method):
+    async def control(request: Request):
+        if request.headers.get("Authorization") != "Bearer worker-key":
+            return JSONResponse(status_code=401, content={"detail": "unauthorized"})
+        return {"registered": True}
+
+    breaker_app.add_api_route(path, control, methods=[method])
+    client = TestClient(breaker_app)
+    breaker = get_circuit_breaker()
+    for _ in range(breaker._threshold):
+        client.get("/fail")
+    assert breaker.state == CircuitState.OPEN
+    assert client.request(method, path).status_code == 401
+    response = client.request(method, path, headers={"Authorization": "Bearer worker-key"})
+    assert response.status_code == 200
+    assert response.json() == {"registered": True}
+    assert breaker.state == CircuitState.OPEN
+    assert client.get("/ok").status_code == 503
+    assert client.get("/admin/v1/nodes-unrelated").status_code == 503
 
 
 def test_records_failure_on_5xx(breaker_client):

@@ -119,6 +119,26 @@ def test_empty_distributed_cluster_unready(unavailable_api):
     assert client.get("/ready").status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/v1/chat/completions", "/v1/completions"])
+def test_startup_refusals_do_not_block_cluster_recovery(unavailable_api, path):
+    from distllm.api.circuit_breaker_middleware import CircuitState, get_circuit_breaker
+
+    client, coord = unavailable_api
+    breaker = get_circuit_breaker()
+    payload = {"messages": [{"role": "user", "content": "hi"}]} if "/chat/" in path else {"prompt": "hi"}
+    for _ in range(breaker._threshold + 1):
+        for stream in (False, True):
+            response = client.post(path, json={**payload, "stream": stream})
+            assert response.status_code == 503
+            assert "missing model layers 6-7" in response.text
+        for probe in ("/ready", "/readyz", "/v1/health/readiness"):
+            assert client.get(probe).status_code == 503
+    assert breaker.state == CircuitState.CLOSED
+    assert breaker.stats()["failures"] == 0
+    coord._pipeline.mark_node_healthy("tail")
+    assert client.get("/ready").status_code == 200
+
+
 def test_plugin_cannot_override_missing_stage(unavailable_api, monkeypatch):
     client, coord = unavailable_api
     plugin = MagicMock()

@@ -259,11 +259,11 @@ class ServerCircuitBreaker:
     # ------------------------------------------------------------------
 
     def _check_recovery_locked(self) -> CircuitState:
-        if self._state == CircuitState.OPEN:
-            if self._time_fn() - self._last_failure_time >= self._recovery_timeout:
-                self._transition_to_locked(
-                    CircuitState.HALF_OPEN, reason="recovery timeout elapsed"
-                )
+        if (self._state == CircuitState.OPEN
+                and self._time_fn() - self._last_failure_time >= self._recovery_timeout):
+            self._transition_to_locked(
+                CircuitState.HALF_OPEN, reason="recovery timeout elapsed"
+            )
         return self._state
 
     def _transition_to_locked(self, new_state: CircuitState, reason: str = "") -> None:
@@ -321,13 +321,21 @@ class CircuitBreakerMiddleware(BaseHTTPMiddleware):
 
     Returns 503 with Retry-After header when the circuit is open (or when
     HALF_OPEN probe capacity is exhausted). Passes through normally when
-    closed; health/metrics paths always bypass the breaker.
+    closed; health probes and worker management always bypass the breaker
+    so an inference outage cannot prevent cluster recovery.
     """
 
-    SKIP_PATHS = {"/health", "/ready", "/live", "/metrics"}
+    SKIP_PATHS = {
+        "/health", "/ready", "/live", "/metrics", "/readyz", "/livez",
+        "/v1/health/readiness", "/v1/health/liveness",
+    }
 
     async def dispatch(self, request: Request, call_next):
-        if request.url.path in self.SKIP_PATHS:
+        path = request.url.path
+        # Worker registration, readiness and drain operations restore serving
+        # capacity. Their own authentication and authorization still apply.
+        if (path in self.SKIP_PATHS or path == "/admin/v1/nodes"
+                or path.startswith("/admin/v1/nodes/")):
             return await call_next(request)
 
         if not _breaker.allow_request():
@@ -346,9 +354,10 @@ class CircuitBreakerMiddleware(BaseHTTPMiddleware):
 
         try:
             response = await call_next(request)
-            if response.headers.get(FEATURE_DISABLED_HEADER):
-                # Deliberately-disabled feature (config): says nothing about
-                # downstream health — neutral, not a failure and not a success.
+            if (response.headers.get(FEATURE_DISABLED_HEADER)
+                    or getattr(request.state, "serving_unavailable", False)):
+                # Configuration and topology admission refusals did not call
+                # a backend. They neither trip nor reset its failure history.
                 _breaker.record_neutral()
             elif response.status_code < 500:
                 _breaker.record_success()

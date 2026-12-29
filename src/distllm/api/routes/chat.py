@@ -313,6 +313,7 @@ async def chat_completions(
     coord = g.coordinator
     reason = serving_unavailable_reason(coord)
     if reason:
+        request.state.serving_unavailable = True
         raise HTTPException(status_code=503, detail=reason)
 
     # 5.1  Request-level model override via headers
