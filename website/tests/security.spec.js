@@ -24,9 +24,9 @@ test.describe('Security', () => {
         await page.waitForLoadState('networkidle');
         
         // Check that all scripts are from allowed origins
-        const allowedOrigins = ['localhost', 'fonts.googleapis.com', 'plausible.io'];
+        const allowedOrigins = [new URL(page.url()).origin];
         scripts.forEach(url => {
-            const isAllowed = allowedOrigins.some(origin => url.includes(origin));
+            const isAllowed = allowedOrigins.includes(new URL(url).origin);
             expect(isAllowed).toBe(true);
         });
     });

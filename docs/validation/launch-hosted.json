@@ -1,16 +1,16 @@
 {
   "status": "completed",
   "conclusion": "success",
-  "headSha": "a2ed77ea1dd0a058d2d3a9cc4096d40938c35f91",
-  "run_id": 52617303466,
-  "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52617303466",
+  "headSha": "528aeb199ca7403fe5c70265d1afa1383c8eb72b",
+  "run_id": 52622339410,
+  "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52622339410",
   "scope": "Hosted CPU runners; each uses two worker processes on one host",
   "jobs": [
     {
       "name": "wheel-inference (ubuntu-24.04)",
       "conclusion": "success",
-      "completed_at": "2026-12-29T21:30:25Z",
-      "serving_regressions_passed": 290,
+      "completed_at": "2026-12-29T21:59:58Z",
+      "serving_regressions_passed": 294,
       "scenarios": [
         {
           "model": "roneneldan/TinyStories-1M",
@@ -300,7 +300,7 @@
       "browser_scenarios": [
         {
           "passed": true,
-          "created_at": "2026-12-29T21:30:02.021Z",
+          "created_at": "2026-12-29T21:59:33.699Z",
           "model": "roneneldan/TinyStories-1M",
           "revision": "77f1b168e219585646439073245fe87e56b3023e",
           "completion": ", there was a little girl named Lily. She loved to play outside and explore",
@@ -328,7 +328,7 @@
         },
         {
           "passed": true,
-          "created_at": "2026-12-29T21:30:18.352Z",
+          "created_at": "2026-12-29T21:59:53.114Z",
           "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
           "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
           "completion": "The capital of France is Paris.",
@@ -361,8 +361,8 @@
     {
       "name": "wheel-inference (windows-latest)",
       "conclusion": "success",
-      "completed_at": "2026-12-29T21:36:26Z",
-      "serving_regressions_passed": 290,
+      "completed_at": "2026-12-29T22:06:29Z",
+      "serving_regressions_passed": 294,
       "scenarios": [
         {
           "model": "roneneldan/TinyStories-1M",
@@ -652,7 +652,7 @@
       "browser_scenarios": [
         {
           "passed": true,
-          "created_at": "2026-12-29T21:35:45.699Z",
+          "created_at": "2026-12-29T22:05:42.936Z",
           "model": "roneneldan/TinyStories-1M",
           "revision": "77f1b168e219585646439073245fe87e56b3023e",
           "completion": ", there was a little girl named Lily. She loved to play outside and explore",
@@ -680,7 +680,7 @@
         },
         {
           "passed": true,
-          "created_at": "2026-12-29T21:36:19.235Z",
+          "created_at": "2026-12-29T22:06:21.100Z",
           "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
           "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
           "completion": "The capital of France is Paris.",
@@ -714,6 +714,16 @@
   "limits": [
     "Dedicated installed-package workflow; general repository CI is a separate gate",
     "CPU runners and small checkpoints; no multi-device, GPU or production-capacity claim",
-    "Follow-up integration Compose bind and readiness corrections require their own CI confirmation"
-  ]
+    "Integration Compose follow-up passed job 162840646740; general matrix jobs remain a separate gate"
+  ],
+  "integration_compose": {
+    "run_id": 52622339465,
+    "job_id": 162840646740,
+    "headSha": "528aeb199ca7403fe5c70265d1afa1383c8eb72b",
+    "conclusion": "success",
+    "tests_passed": 35,
+    "tests_skipped": 3,
+    "tests_xpassed": 1,
+    "scope": "Linux Docker containers on one hosted runner; explicit worker bind and authenticated readiness"
+  }
 }

@@ -4,10 +4,7 @@
  * Tests navigation, interactive components, and responsive behavior.
  *
  * These tests target the current static homepage (website/index.html). That page
- * was rewritten from the earlier "code tabs / dark-mode toggle / command palette"
- * design into a single hero + calculator + <details> FAQ layout, and the dark-mode
- * toggle was removed outright (commit c1055e1). Tests asserting those retired
- * controls were removed here rather than kept green by resurrecting the feature.
+ * shows the engineering preview, configured worker ranges, setup steps and FAQ.
  */
 
 import { test, expect } from '@playwright/test';
@@ -64,13 +61,18 @@ test.describe('Navigation', () => {
 test.describe('Code Tabs', () => {
     test('should switch between install tabs', async ({ page }) => {
         await page.goto('/');
-        const dockerTab = page.locator('#tab-docker');
-        const pipTab = page.locator('#tab-pip');
-        await expect(pipTab).toHaveAttribute('aria-selected', 'true');
-        await dockerTab.click();
-        await expect(dockerTab).toHaveAttribute('aria-selected', 'true');
-        await expect(pipTab).toHaveAttribute('aria-selected', 'false');
-        await expect(page.locator('#installCmd')).toContainText('docker run');
+        const sourceTab = page.locator('#tab-source');
+        const installTab = page.locator('#tab-install');
+        await expect(sourceTab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#installCmd')).toContainText('--branch launch/readiness');
+        await installTab.click();
+        await expect(installTab).toHaveAttribute('aria-selected', 'true');
+        await expect(sourceTab).toHaveAttribute('aria-selected', 'false');
+        await expect(page.locator('#installCmd')).toContainText('python -m pip install');
+        await installTab.press('ArrowRight');
+        await expect(page.locator('#tab-verify')).toBeFocused();
+        await expect(page.locator('#installCmd')).toHaveAttribute('aria-labelledby', 'tab-verify');
+        await expect(page.locator('#installCmd')).toContainText('scripts/verify_launch.py --tls');
     });
 
     test('should have working copy button', async ({ page }) => {
@@ -119,16 +121,28 @@ test.describe('Mobile Menu', () => {
     });
 });
 
-test.describe('Calculator', () => {
-    test('should update savings on slider change', async ({ page }) => {
+test.describe('Demo topology', () => {
+    test('switches between the two verified checkpoint layouts', async ({ page }) => {
         await page.goto('/');
-        const cloudBefore = await page.locator('#ccCloud').innerText();
-        const slider = page.locator('#ccGpus');
-        await slider.fill('8');
-        // #ccCloud recomputes on input; a larger GPU count must change it.
-        await expect(page.locator('#ccGpusOut')).toHaveText('8');
-        await expect(page.locator('#ccCloud')).not.toHaveText(cloudBefore);
-        await expect(page.locator('#ccSave')).not.toHaveText('$0');
+        const ranges = page.locator('#assignDevices .assign__dev-range');
+        await expect(ranges).toHaveText(['layers 0–14', 'layers 15–29']);
+        await expect(page.locator('#assignNote')).toContainText('12fd25f77366fa6b3b4b768ec3050bf629380bac');
+        await page.locator('#assignModel').selectOption('8');
+        await expect(ranges).toHaveText(['layers 0–3', 'layers 4–7']);
+        await expect(page.locator('#assignMeta')).toHaveText('2 workers · 8 layers · 1 computer');
+        await expect(page.locator('#assignNote')).toContainText('77f1b168e219585646439073245fe87e56b3023e');
+        await expect(page.locator('#assignBar')).toHaveAccessibleName(/worker 0 layers 0–3, worker 1 layers 4–7/);
+    });
+
+    test('search metadata agrees with the visible FAQ', async ({ page }) => {
+        await page.goto('/');
+        const metadata = await page.locator('script[type="application/ld+json"]').evaluateAll(scripts =>
+            scripts.map(script => JSON.parse(script.textContent)).find(item => item['@type'] === 'FAQPage'));
+        const visible = await page.locator('#faq details').evaluateAll(items => items.map(item => ({
+            question: item.querySelector('summary').textContent.trim(),
+            answer: item.querySelector('p').textContent.trim(),
+        })));
+        expect(metadata.mainEntity.map(item => ({question: item.name, answer: item.acceptedAnswer.text}))).toEqual(visible);
     });
 });
 
@@ -142,9 +156,7 @@ test.describe('Hero Section', () => {
 
     test('should have working CTA buttons', async ({ page }) => {
         await page.goto('/');
-        // The hero has a primary "Get Started" CTA and the header actions repeat
-        // it; on mobile one of them is collapsed. Assert a visible one.
-        const cta = page.locator('a.btn--primary[href="docs.html"]:visible').first();
+        const cta = page.locator('a.btn--primary:visible').first();
         await expect(cta).toBeVisible();
-        await expect(cta).toHaveAttribute('href', 'docs.html');
+        await expect(cta).toHaveAttribute('href', 'https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md');
     });});

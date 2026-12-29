@@ -4,24 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
-<title>DistLLM — Pool Your GPUs. Run Any Model.</title>
-<meta name="description" content="Pool GPUs across your devices to run 70B+ LLMs — open-source distributed inference with pipeline parallelism. No cloud, no lock-in.">
+<title>DistLLM — Distributed inference you can inspect</title>
+<meta name="description" content="Run a reproducible distributed LLM inference preview on one computer. Real model output, explicit layer workers and published validation records.">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#ffffff">
 <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="DistLLM">
-<meta property="og:title" content="DistLLM — Pool Your GPUs. Run Any Model.">
-<meta property="og:description" content="Open-source distributed LLM inference. Pool GPUs across every device you own to run 70B+ models on consumer hardware.">
+<meta property="og:title" content="DistLLM — Distributed inference you can inspect">
+<meta property="og:description" content="A reproducible inference preview with two layer workers, a browser client and validation evidence. CPU and single-GPU checks; multi-device validation pending.">
 <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/">
 <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@distllm">
-<meta name="twitter:title" content="DistLLM — Pool Your GPUs. Run Any Model.">
-<meta name="twitter:description" content="Open-source distributed LLM inference across consumer GPUs. No cloud. No lock-in.">
+<meta name="twitter:title" content="DistLLM — Distributed inference you can inspect">
+<meta name="twitter:description" content="Distributed inference engineering preview. Run real models, inspect layer workers and review the validation evidence.">
 <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What GPUs are supported?","acceptedAnswer":{"@type":"Answer","text":"DistLLM supports NVIDIA (CUDA), AMD (ROCm), and Apple Silicon (Metal) GPUs. You can mix different GPU types in the same cluster. Minimum VRAM per device is 6-8 GB in practice; smaller cards may fit only heavily quantized models."}},{"@type":"Question","name":"How many GPUs can I pool together?","acceptedAnswer":{"@type":"Answer","text":"There is no hard limit in the layer split. Reported scaling (awaiting re-confirmation — see docs/BENCHMARKS.md) is 1.66x throughput at 2 nodes over 1 GbE (83.2% efficiency). We have not re-measured beyond 2 nodes; larger clusters depend heavily on interconnect. Most users run 2–8 GPUs effectively."}},{"@type":"Question","name":"What is the latency overhead?","acceptedAnswer":{"@type":"Answer","text":"Over a local network (1Gbps+), we have not measured per-layer transfer cost, so no figure is published.  Over Wi-Fi, use quantised transfers to stay within budget."}},{"@type":"Question","name":"Does it work with existing OpenAI-compatible tools?","acceptedAnswer":{"@type":"Answer","text":"Yes. DistLLM exposes an OpenAI-compatible API, so tools like LangChain, LiteLLM, and Open WebUI work against it unchanged by pointing their base URL at your cluster."}},{"@type":"Question","name":"How do I add a new device to my cluster?","acceptedAnswer":{"@type":"Answer","text":"Install DistLLM on the new machine and run distllm cluster join --coordinator <host>:<port> with its layer range (--start-layer/--end-layer/--total-layers). LAN auto-discovery (mDNS) finds coordinators. There is no live rebalance — layer assignments are fixed at join time."}},{"@type":"Question","name":"Is DistLLM production-ready?","acceptedAnswer":{"@type":"Answer","text":"DistLLM is open source under the Apache 2.0 license and actively maintained. Always check the changelog for the current release scope before relying on a specific feature."}},{"@type":"Question","name":"Can I use it for fine-tuning?","acceptedAnswer":{"@type":"Answer","text":"Not yet. The coordinator has no fine_tune() method, so the fine-tuning worker marks jobs failed with a clear error instead of pretending to train. DistLLM is an inference system today."}},{"@type":"Question","name":"How does it compare to vLLM or llama.cpp?","acceptedAnswer":{"@type":"Answer","text":"vLLM and llama.cpp optimise a single machine. DistLLM targets the case they don't: pooling several machines' GPUs so one large model can run across them."}}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"DistLLM","operatingSystem":"Linux, macOS, Windows","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/Apache-2.0","url":"https://dev25bansal-ops.github.io/distributed-llm/"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What hardware has been verified?","acceptedAnswer":{"@type":"Answer","text":"CPU inference passes on Windows and Ubuntu. Windows CUDA checks pass on one RTX 5060 Laptop GPU, including two workers sharing that adapter. Multiple physical devices, AMD, Apple Silicon and mixed GPU configurations remain unverified."}},{"@type":"Question","name":"Which models can I try in the demo?","acceptedAnswer":{"@type":"Answer","text":"The browser demo uses SmolLM2-135M-Instruct with 30 layers split between two workers. The correctness runner also checks TinyStories-1M with 8 layers. Both use pinned revisions. Larger-model capacity has not been established; a worker can load the full checkpoint before extracting its layers."}},{"@type":"Question","name":"Does distributing the model make it faster?","acceptedAnswer":{"@type":"Answer","text":"No speedup claim is established. The validated runs use separate processes on one computer. Network transfer and prefix recomputation add work; multi-device capacity and performance require separate measurements."}},{"@type":"Question","name":"What happens when a worker stops?","acceptedAnswer":{"@type":"Answer","text":"If a required layer range is unavailable, inference readiness fails and completion requests return HTTP 503. Restarting the worker restores service in the tested scenario. Layer weights are not moved automatically."}},{"@type":"Question","name":"Can I use an OpenAI-compatible client?","acceptedAnswer":{"@type":"Answer","text":"The verified paths are chat and text completion HTTP endpoints, JSON and server-sent events, the bundled Python SDK and the built browser client. Compatibility with each external client needs its own check."}},{"@type":"Question","name":"How are layers assigned?","acceptedAnswer":{"@type":"Answer","text":"The demo launcher configures two explicit contiguous layer ranges. Complete coverage is checked before inference. Automatic discovery, placement and live rebalancing are outside the validated demo."}},{"@type":"Question","name":"Is DistLLM production-ready?","acceptedAnswer":{"@type":"Answer","text":"This is an engineering preview for evaluation. Public hosting, multiple physical devices, larger-model capacity, long-term load and independent pilot reproduction remain open launch gates. Review the validation records before choosing a deployment."}},{"@type":"Question","name":"What security does the demo use?","acceptedAnswer":{"@type":"Answer","text":"The browser launcher uses loopback listeners and random credentials. A separate verifier checks HTTPS, server-authenticated worker TLS and API roles. The loopback demo uses unencrypted gRPC; public deployment and end-to-end client-certificate lifecycle management need additional validation."}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"DistLLM","operatingSystem":"Ubuntu, Windows","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/Apache-2.0","url":"https://dev25bansal-ops.github.io/distributed-llm/"}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -194,7 +194,7 @@ select.assign__select,
 .assign__verdict--yes{background:rgba(143,166,142,.12);color:#a9c2a8}
 .assign__verdict--no{background:rgba(201,162,110,.12);color:#d8b585}
 
-.assign__note{font-size:12px;color:var(--dim);margin-top:10px;line-height:1.55}
+.assign__note{overflow-wrap:anywhere;font-size:12px;color:var(--dim);margin-top:10px;line-height:1.55}
 .assign__note--foot{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule)}
 @media(max-width:600px){
   .assign{padding:16px}
@@ -415,7 +415,7 @@ table.vs .no{color:var(--dim)}
       <a class="hero__logo" href="index.html">DistLLM</a>
       <button class="menu-toggle" id="menuBtn" aria-expanded="false" aria-controls="mainNav" aria-label="Menu">Menu</button>
       <span class="hero__actions">
-        <a class="btn btn--primary hero__actions-cta" href="docs.html">Get Started</a>
+        <a class="btn btn--primary hero__actions-cta" href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">Run the demo</a>
         <a class="btn btn--ghost" href="https://github.com/dev25bansal-ops/distributed-llm">GitHub</a>
       </span>
       <nav class="hero__nav" id="mainNav" aria-label="Primary">
@@ -426,52 +426,34 @@ table.vs .no{color:var(--dim)}
       </nav>
     </div>
     <div class="hero__content">
-      <h1 class="hero__heading">Pool the GPUs you already own.</h1>
-      <p class="hero__sub">One engine splits a model's layers across every machine on your network, so a 70B model runs on hardware you already have.</p>
+      <h1 class="hero__heading">Distributed inference you can inspect.</h1>
+      <p class="hero__sub">Run a coordinator and two layer workers on one computer. Stream real model output, inspect the pipeline, and reproduce the checks behind it.</p>
       <div class="hero__ctas">
-        <a class="btn btn--primary" href="docs.html">Read the docs</a>
-        <a class="btn btn--ghost" href="#how">See how it splits</a>
+        <a class="btn btn--primary" href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">Run the demo</a>
+        <a class="btn btn--ghost" href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md">Review the evidence</a>
       </div>
 
-      <!-- The live thing: a real question a visitor has ("will my model run on
-           the cards I own?"), answered with the split the scheduler would pick.
-           It does not let anyone hand-assign layers: manual placement is the
-           thing this product exists to remove. -->
+      <p class="assign__note">Engineering preview under review in <a href="https://github.com/dev25bansal-ops/distributed-llm/pull/36">PR #36</a>. CPU and single-GPU checks pass; multiple physical devices and larger-model capacity remain open.</p>
+
       <div class="assign" id="assign">
         <div class="assign__head">
-          <span class="assign__title">Will it run on what you have?</span>
+          <span class="assign__title">Explore the verified demo topology</span>
           <span class="assign__meta" id="assignMeta"></span>
         </div>
         <div class="assign__controls">
           <div class="assign__field">
-            <label for="assignModel">Model</label>
+            <label for="assignModel">Checkpoint</label>
             <select id="assignModel">
-              <option value="8">Llama 3 8B</option>
-              <option value="32">Qwen 2.5 32B</option>
-              <option value="70" selected>Llama 3 70B</option>
+              <option value="30" selected>SmolLM2-135M-Instruct</option>
+              <option value="8">TinyStories-1M</option>
             </select>
           </div>
-          <div class="assign__field">
-            <label for="assignCount">Devices</label>
-            <select id="assignCount">
-              <option>2</option>
-              <option selected>3</option>
-              <option>4</option>
-            </select>
-          </div>
-        </div>
-        <div class="assign__poolwrap">
-          <span class="assign__poolhead" id="assignPoolHead">VRAM on each device</span>
-          <div class="assign__pool" id="assignPool" role="group" aria-labelledby="assignPoolHead"></div>
         </div>
         <div class="assign__verdict" id="assignVerdict" role="status"></div>
-        <div class="assign__bar" id="assignBar" role="img" aria-label="Automatic layer split"></div>
+        <div class="assign__bar" id="assignBar" role="img" aria-label="Two-worker layer layout"></div>
         <div class="assign__devices" id="assignDevices"></div>
         <p class="assign__note" id="assignNote"></p>
-        <p class="assign__note assign__note--foot">
-          Every device holds a contiguous run of layers. Placement is chosen by
-          the scheduler to balance VRAM — check a pool with <code>distllm plan</code>.
-        </p>
+        <p class="assign__note assign__note--foot">Diagram of the launcher's configured layer ranges. This page does not connect to hardware or predict memory capacity.</p>
       </div>
 
   </div>
@@ -480,61 +462,51 @@ table.vs .no{color:var(--dim)}
 
 <main id="main">
 <section class="wrap" id="features">
-  <h2 class="section__title reveal">Four capabilities, one engine</h2>
-  <p class="section__lead reveal">A single open-source runtime for pooling GPUs, accelerating inference, benchmarking and deploying a distributed cluster.</p>
+  <h2 class="section__title reveal">A working inference path, with evidence</h2>
+  <p class="section__lead reveal">The current preview focuses on model correctness, explicit worker topology, authenticated requests and a reproducible browser demo.</p>
   <div class="features__list">
 
     <article class="card card--1">
       <div class="card__painting" aria-hidden="true">
-        <svg viewBox="28 48 518 222" role="img" aria-label="Diagram: model layers split across three GPUs">
-          <title>Pipeline of three GPU workers</title>
-          <rect x="40" y="60" width="130" height="52" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <rect x="220" y="60" width="130" height="52" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <rect x="400" y="60" width="130" height="52" rx="6" fill="#2f2f2f" stroke="#8fa68e"/>
-          <text x="105" y="92" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">GPU 0</text>
-          <text x="285" y="92" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">GPU 1</text>
-          <text x="465" y="92" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">GPU 2</text>
-          <text x="105" y="142" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">layers 0–19</text>
-          <text x="285" y="142" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">layers 20–39</text>
-          <text x="465" y="142" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">layers 40–59</text>
-          <line x1="170" y1="86" x2="220" y2="86" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <line x1="350" y1="86" x2="400" y2="86" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <circle class="particle" cx="195" cy="86" r="3.5" fill="#8fa68e"/>
-          <circle class="particle d2" cx="195" cy="86" r="3.5" fill="#8fa68e"/>
-          <circle class="particle d3" cx="375" cy="86" r="3.5" fill="#8fa68e"/>
-          <circle class="particle d4" cx="375" cy="86" r="3.5" fill="#8fa68e"/>
-          <text x="40" y="200" font-family="JetBrains Mono,monospace" font-size="13" fill="#f1f1ef">55 tok/s <tspan fill="#9a9b96" font-size="11">(illustrative)</tspan></text>
-          <text x="40" y="226" font-family="JetBrains Mono,monospace" font-size="14" fill="#9a9b96">VRAM 38.2 / 42 GB · network 1.2 ms avg</text>
-          <g font-family="JetBrains Mono,monospace" font-size="13"><rect x="40" y="252" width="180" height="6" rx="3" fill="#3a3a3a"/><rect x="40" y="252" width="164" height="6" rx="3" fill="#8fa68e"/></g>
+        <svg viewBox="0 0 500 280" role="img" aria-label="Diagram: two workers execute ordered layer ranges">
+          <title>Two-worker layer pipeline</title>
+          <g font-family="JetBrains Mono,monospace" text-anchor="middle">
+            <rect x="25" y="70" width="195" height="90" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
+            <rect x="280" y="70" width="195" height="90" rx="6" fill="#2f2f2f" stroke="#8fa68e"/>
+            <text x="122" y="107" font-size="16" fill="#f1f1ef">Worker 0</text>
+            <text x="377" y="107" font-size="16" fill="#f1f1ef">Worker 1</text>
+            <text x="122" y="140" font-size="13" fill="#9a9b96">Layers 0–14</text>
+            <text x="377" y="140" font-size="13" fill="#9a9b96">Layers 15–29</text>
+            <path d="M220 115 H280" stroke="#8fa68e" stroke-width="2" stroke-dasharray="5 4"/>
+            <text x="250" y="218" font-size="13" fill="#9a9b96">SmolLM2 · ordered layer dispatch</text>
+          </g>
         </svg>
       </div>
       <div class="card__text">
         <h3>Distributed Inference</h3>
-        <p>Splits model layers across GPUs on your network with pipeline parallelism. Run 70B models across consumer hardware.</p>
-        <div class="chiprow"><span class="chip">Auto pipeline parallelism</span><span class="chip">Token-by-token streaming</span><span class="chip">OpenAI-compatible API</span><span class="chip">CUDA · ROCm · Metal</span></div>
+        <p>Two workers execute contiguous layer ranges. Pinned small checkpoints produce matching local and distributed greedy output over HTTP JSON and streaming.</p>
+        <div class="chiprow"><span class="chip">Explicit layer ranges</span><span class="chip">Token-by-token streaming</span><span class="chip">OpenAI-compatible API</span><span class="chip">CPU · Windows CUDA</span></div>
       </div>
     </article>
 
     <article class="card card--2">
       <div class="card__painting" aria-hidden="true">
-        <svg viewBox="58 58 450 244" role="img" aria-label="Diagram: draft model proposes tokens, full model verifies in one pass">
-          <title>Speculative decoding</title>
-          <rect x="70" y="70" width="130" height="60" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <rect x="290" y="70" width="130" height="60" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <rect x="160" y="230" width="210" height="60" rx="6" fill="#2f2f2f" stroke="#8fa68e"/>
-          <text x="135" y="106" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">draft</text>
-          <text x="355" y="106" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">verify</text>
-          <text x="265" y="266" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">accepted · rejected</text>
-          <line x1="200" y1="100" x2="288" y2="100" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <line x1="355" y1="130" x2="330" y2="230" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <text x="70" y="180" font-family="JetBrains Mono,monospace" font-size="14" fill="#9a9b96">draft proposes k tokens</text>
-          <text x="70" y="206" font-family="JetBrains Mono,monospace" font-size="14" fill="#9a9b96">full model verifies in one pass</text>
+        <svg viewBox="0 0 500 290" role="img" aria-label="Diagram: browser, API and model response">
+          <title>Real browser inference</title>
+          <g font-family="JetBrains Mono,monospace" fill="#f1f1ef" text-anchor="middle">
+            <rect x="45" y="40" width="410" height="65" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
+            <text x="250" y="79" font-size="16">Browser · Settings · API key</text>
+            <path d="M250 105 V145" stroke="#8fa68e" stroke-width="2"/>
+            <rect x="45" y="145" width="410" height="65" rx="6" fill="#2f2f2f" stroke="#8fa68e"/>
+            <text x="250" y="184" font-size="16">Python API · streamed answer</text>
+            <text x="250" y="260" font-size="13" fill="#9a9b96">Built assets served at /app/</text>
+          </g>
         </svg>
       </div>
       <div class="card__text">
-        <h3>Speculative Decoding</h3>
-        <p>Draft strategies — self-speculative, multi-draft, tree-draft and prompt-lookup — cut the number of full-model passes per token.</p>
-        <div class="chiprow"><span class="chip">Self-speculative</span><span class="chip">Tree draft</span><span class="chip">Prompt lookup</span><span class="chip">Multi-draft</span></div>
+        <h3>Built Browser Demo</h3>
+        <p>Enter a credential, stream an instruction-model answer, and inspect worker IDs, layer ranges and health. The Python API serves the built browser assets.</p>
+        <div class="chiprow"><span class="chip">Real model output</span><span class="chip">Credential recovery</span><span class="chip">Worker health</span></div>
       </div>
     </article>
 
@@ -558,237 +530,136 @@ table.vs .no{color:var(--dim)}
         </svg>
       </div>
       <div class="card__text">
-        <h3>Benchmark Suite</h3>
-        <p>Measure what your cluster actually does: throughput, latency percentiles and JSON output for CI. Save a baseline and compare runs over time.</p>
-        <div class="chiprow"><span class="chip">Throughput</span><span class="chip">Latency percentiles</span><span class="chip">JSON output</span><span class="chip">Baseline compare</span></div>
+        <h3>Reproducible Checks</h3>
+        <p>Installed-package CI runs on Windows and Ubuntu. Local evidence includes TLS, API roles, concurrent requests, early disconnects and worker restart checks.</p>
+        <div class="chiprow"><span class="chip">Pinned checkpoints</span><span class="chip">Installed wheel</span><span class="chip">JSON evidence</span></div>
       </div>
     </article>
 
     <article class="card card--4">
       <div class="card__painting" aria-hidden="true">
-        <svg viewBox="72 42 430 288" role="img" aria-label="Diagram: cluster discovery">
-          <title>Device discovery on the network</title>
-          <circle cx="286" cy="150" r="58" fill="#2f2f2f" stroke="#8fa68e"/>
-          <text x="286" y="146" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="15" font-weight="600" fill="#f1f1ef">coordinator</text>
-          <text x="286" y="168" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">:8000</text>
-          <circle cx="110" cy="80" r="26" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <circle cx="462" cy="80" r="26" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <circle cx="110" cy="232" r="26" fill="#2f2f2f" stroke="#4a4a4a"/>
-          <circle cx="462" cy="232" r="26" fill="#2f2f2f" stroke="#8fa68e"/>
-          <g font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96" text-anchor="middle">
-            <text x="110" y="84">GPU 0</text><text x="462" y="84">GPU 1</text>
-            <text x="110" y="236">GPU 2</text><text x="462" y="236">GPU 3</text>
+        <svg viewBox="0 0 500 280" role="img" aria-label="Diagram: start, wait for readiness, stop owned processes">
+          <title>Demo process lifecycle</title>
+          <g font-family="JetBrains Mono,monospace" text-anchor="middle">
+            <rect x="85" y="30" width="330" height="55" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
+            <text x="250" y="64" font-size="15" fill="#f1f1ef">Start coordinator + workers</text>
+            <path d="M250 85 V110" stroke="#8fa68e" stroke-width="2"/>
+            <rect x="85" y="110" width="330" height="55" rx="6" fill="#2f2f2f" stroke="#8fa68e"/>
+            <text x="250" y="144" font-size="15" fill="#f1f1ef">Wait for /ready</text>
+            <path d="M250 165 V190" stroke="#8fa68e" stroke-width="2"/>
+            <rect x="85" y="190" width="330" height="55" rx="6" fill="#2f2f2f" stroke="#4a4a4a"/>
+            <text x="250" y="224" font-size="15" fill="#f1f1ef">Stop owned processes</text>
           </g>
-          <line x1="140" y1="95" x2="240" y2="128" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <line x1="432" y1="95" x2="332" y2="128" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <line x1="140" y1="218" x2="240" y2="182" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <line x1="432" y1="218" x2="332" y2="182" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 4"/>
-          <text x="286" y="318" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="14" fill="#9a9b96">auto-discovery · docker &amp; bare metal</text>
         </svg>
       </div>
       <div class="card__text">
-        <h3>One-Command Deploy</h3>
-        <p>Start a coordinator and expose an OpenAI-compatible endpoint — from a single command, or Docker.</p>
-        <div class="chiprow"><span class="chip">One-command startup</span><span class="chip">LAN discovery (mDNS)</span><span class="chip">Health dashboard</span><span class="chip">Docker &amp; bare metal</span></div>
+        <h3>Owned Process Lifecycle</h3>
+        <p>The launcher waits for all required layer ranges, serves the demo, and stops its own processes on shutdown. Its temporary credential is removed when it exits.</p>
+        <div class="chiprow"><span class="chip">Loopback defaults</span><span class="chip">Readiness gate</span><span class="chip">Cleanup verified</span></div>
       </div>
     </article>
   </div>
 </section>
 
 <section class="wrap" id="why">
-  <h2 class="section__title reveal">Pool your existing hardware. Skip the cloud.</h2>
-  <p class="section__lead reveal">You already own powerful GPUs. DistLLM lets you use them all together without renting servers or sharing data with third parties.</p>
+  <h2 class="section__title reveal">What the preview demonstrates</h2>
+  <p class="section__lead reveal">A small, inspectable starting point for evaluating distributed inference. Each result has a defined scope and a record you can review.</p>
   <table class="vs reveal">
-    <caption class="sr-only">DistLLM on your hardware compared with an equivalent cloud API rental</caption>
-    <thead>
-      <tr>
-        <th scope="col">What you pay, and what you get</th>
-        <th scope="col">DistLLM, on your hardware</th>
-        <th scope="col">Cloud API equivalent</th>
-      </tr>
-    </thead>
+    <caption class="sr-only">Verified behavior and its scope</caption>
+    <thead><tr><th scope="col">Capability</th><th scope="col">Verified behavior</th><th scope="col">Scope</th></tr></thead>
     <tbody>
-      <tr>
-        <th scope="row">Monthly cost</th>
-        <td data-col="DistLLM"><span class="yes">~$37</span> electricity (4 GPUs, 12 h/day — see calculator)</td>
-        <td data-col="Cloud">~$7.2K per month for 4× A100-class GPUs at $2.50/GPU-hour</td>
-      </tr>
-      <tr>
-        <th scope="row">Where your data lives</th>
-        <td data-col="DistLLM" class="yes">Stays on your network</td>
-        <td data-col="Cloud" class="no">Leaves your network</td>
-      </tr>
-      <tr>
-        <th scope="row">Model size on consumer cards</th>
-        <td data-col="DistLLM">70B across 3–4 GPUs you already own</td>
-        <td data-col="Cloud" class="no">Buy an enterprise card, or stay cloud-bound</td>
-      </tr>
-      <tr>
-        <th scope="row">Adding a device</th>
-        <td data-col="DistLLM">Join with <code>distllm cluster join</code>; LAN discovery via mDNS</td>
-        <td data-col="Cloud" class="no">Provision a new instance, re-upload weights</td>
-      </tr>
-      <tr>
-        <th scope="row">Device failure</th>
-        <td data-col="DistLLM">Unhealthy nodes are removed; remaining nodes keep serving (layer weights are not moved automatically)</td>
-        <td data-col="Cloud" class="no">Your request fails; you wait on support</td>
-      </tr>
-      <tr>
-        <th scope="row">Lock-in</th>
-        <td data-col="DistLLM" class="yes">Apache 2.0, no metering, no account</td>
-        <td data-col="Cloud" class="no">Vendor terms, usage metering, proprietary tooling</td>
-      </tr>
-      <tr>
-        <th scope="row">Control</th>
-        <td data-col="DistLLM">Full control over placement and scheduling</td>
-        <td data-col="Cloud" class="no">Whatever the provider exposes</td>
-      </tr>
+      <tr><th scope="row">Model output</th><td data-col="Verified behavior">Local and two-worker output agree for JSON and SSE.</td><td data-col="Scope">TinyStories-1M and SmolLM2-135M-Instruct; pinned revisions.</td></tr>
+      <tr><th scope="row">Hardware</th><td data-col="Verified behavior">CPU on Windows and Ubuntu; CUDA on one RTX 5060 Laptop GPU.</td><td data-col="Scope">Two workers on one host. Physical device pooling remains unverified.</td></tr>
+      <tr><th scope="row">Worker failure</th><td data-col="Verified behavior">Missing required layers return HTTP 503; worker restart restores inference.</td><td data-col="Scope">No automatic layer migration or uninterrupted failover claim.</td></tr>
+      <tr><th scope="row">Access control</th><td data-col="Verified behavior">Six-role API checks and HTTPS / worker-TLS verification pass.</td><td data-col="Scope">Separate transport verifier; the loopback browser demo uses HTTP / gRPC.</td></tr>
+      <tr><th scope="row">Load</th><td data-col="Verified behavior">Four clients mix JSON and SSE for three minutes per mode with matching answers.</td><td data-col="Scope">Short TinyStories CPU probe with sampled RSS; production capacity remains open.</td></tr>
+      <tr><th scope="row">Browser delivery</th><td data-col="Verified behavior">Python serves built assets, authenticated streaming and the worker table.</td><td data-col="Scope">Local browser flow; public hosting and reverse proxies remain unverified.</td></tr>
     </tbody>
   </table>
-
-  <div class="calc" id="pricing" role="group" aria-label="Estimate your savings">
-    <div class="calc__head">
-      <h3>Estimate your savings</h3>
-      <p>Slide to model your own pool. Assumptions: cloud at $2.50/hr per A100-class GPU, electricity at $0.13/kWh.</p>
-    </div>
-    <div class="calc__controls">
-      <div class="calc__field">
-        <label for="ccGpus">Your GPUs</label>
-        <output id="ccGpusOut" for="ccGpus">4</output>
-        <input type="range" id="ccGpus" min="2" max="16" step="1" value="4" aria-describedby="ccNote">
-      </div>
-      <div class="calc__field">
-        <label for="ccHours">Hours per day you run inference</label>
-        <output id="ccHoursOut" for="ccHours">12</output>
-        <input type="range" id="ccHours" min="1" max="24" step="1" value="12">
-      </div>
-      <div class="calc__field">
-        <label for="ccWatts">Watts per GPU</label>
-        <output id="ccWattsOut" for="ccWatts">200</output>
-        <input type="range" id="ccWatts" min="75" max="450" step="25" value="200">
-      </div>
-    </div>
-    <div class="calc__results" aria-live="polite">
-      <div><span>Cloud, per month</span><b id="ccCloud">$3,600</b></div>
-      <div><span>Electricity, per month</span><b id="ccHome">$37</b></div>
-      <div><span>You save, per month</span><b id="ccSave">$3,563</b></div>
-    </div>
-    <p class="calc__note" id="ccNote">All three figures are per month, for the same GPU count and daily hours. Renting an A100-class GPU in the cloud costs about $2.50 per GPU-hour; running your own at 200 W and $0.13/kWh costs about 2.6 cents per GPU-hour. Hardware purchase, depreciation and maintenance are excluded.</p>
-  </div>
+  <p class="assign__note"><a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md">Read the validation records and remaining launch gates →</a></p>
 </section>
 
 <section class="wrap howto" id="how">
-  <h2 class="section__title reveal">How device pooling works</h2>
-  <p class="section__lead reveal">Automatic pipeline parallelism distributes model layers across your devices with zero configuration.</p>
+  <h2 class="section__title reveal">Run the preview on one computer</h2>
+  <p class="section__lead reveal">Use the source preview and the full demo guide. Python 3.11 runs the inference core; Node.js 24 builds the browser client once.</p>
   <ol class="steps reveal">
-    <li class="step"><div><h3>Discover</h3><p>DistLLM finds every GPU on your network and measures free VRAM and bandwidth.</p></div></li>
-    <li class="step"><div><h3>Partition</h3><p>Layers are split across devices so the whole model fits the total VRAM you already own.</p></div></li>
-    <li class="step"><div><h3>Infer</h3><p>Activations flow pipeline-style between workers, served through an OpenAI-compatible API.</p></div></li>
+    <li class="step"><div><h3>Install</h3><p>Clone the preview branch and install its Python dependencies in a virtual environment.</p></div></li>
+    <li class="step"><div><h3>Build and launch</h3><p>Build the browser client, then start the coordinator and two CPU workers with the documented launcher.</p></div></li>
+    <li class="step"><div><h3>Connect and inspect</h3><p>Enter the generated credential, stream an answer, and inspect the worker ranges. Stop the launcher to clean up its processes.</p></div></li>
   </ol>
 
   <div class="reveal" style="margin-top:clamp(36px,5vw,56px)">
-    <div class="tabs" role="tablist" aria-label="Install method">
-      <button type="button" role="tab" aria-selected="true" data-tab="pip" id="tab-pip" tabindex="0" aria-controls="installCmd">pip</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="docker" id="tab-docker" tabindex="-1" aria-controls="installCmd">Docker</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="source" id="tab-source" tabindex="-1" aria-controls="installCmd">From source</button>
+    <div class="tabs" role="tablist" aria-label="Preview setup steps">
+      <button type="button" role="tab" aria-selected="true" data-tab="source" id="tab-source" tabindex="0" aria-controls="installCmd">1. Clone</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="install" id="tab-install" tabindex="-1" aria-controls="installCmd">2. Install</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="verify" id="tab-verify" tabindex="-1" aria-controls="installCmd">3. Verify core</button>
     </div>
     <div class="install-row">
-      <code id="installCmd" role="tabpanel" tabindex="0" aria-labelledby="tab-pip">pip install "distributed-llm[cli,self-hosted]" &amp;&amp; distllm quickstart</code>
-      <button type="button" id="copyBtn" class="btn btn--ghost" aria-label="Copy install command">Copy</button>
+      <code id="installCmd" role="tabpanel" tabindex="0" aria-labelledby="tab-source">git clone --branch launch/readiness https://github.com/dev25bansal-ops/distributed-llm.git &amp;&amp; cd distributed-llm</code>
+      <button type="button" id="copyBtn" class="btn btn--ghost" aria-label="Copy setup command">Copy</button>
       <span class="sr-only" id="copyStatus" role="status"></span>
     </div>
-    <div class="terminal" aria-hidden="true" style="margin-top:14px">
-      <div class="terminal__bar"><i></i><i></i><i></i></div>
+    <p class="assign__note">Create and activate a Python 3.11 virtual environment before installing. The verifier downloads a pinned checkpoint on its first run. <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">Follow the full guide for the browser build, launcher and offline preparation →</a></p>
+    <div class="terminal" style="margin-top:14px" aria-label="Recorded instruction-model answer">
+      <div class="terminal__bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="terminal__body">
-        <div><span class="t-prompt">$</span> distllm quickstart <span style="opacity:.6">(illustrative output)</span></div>
-        <div class="t-output">&#9679; Detecting hardware&hellip; 1 GPU found (24 GB VRAM)</div>
-        <div class="t-output">&#9679; Picking a model that fits: Qwen/Qwen2.5-3B</div>
-        <div class="t-output">&#9679; Starting cluster&hellip; waiting for /health&hellip; Healthy.</div>
-        <div>&#10003; Cluster is up &mdash; chat with: distllm chat</div>
+        <div class="t-output">SmolLM2-135M-Instruct · two CPU workers · recorded answer</div>
+        <div><span class="t-prompt">User:</span> What is the capital of France? Answer in one sentence.</div>
+        <div><span class="t-prompt">Model:</span> The capital of France is Paris.</div>
+        <div class="t-output">Greedy HTTP and browser output match. See the instruction-model validation record.</div>
       </div>
     </div>
   </div>
   <figure class="arch">
     <div class="arch__scroll">
-    <svg viewBox="0 0 1000 460" role="img" aria-labelledby="archTitle archDesc">
-      <title id="archTitle">DistLLM pipeline architecture</title>
-      <desc id="archDesc">A client sends an OpenAI-compatible request to the coordinator. The coordinator assigns a slice of the model's layers to each of three workers and pipelines activations and KV cache between them. The response returns to the client.</desc>
-      <defs>
-        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0 0 L10 5 L0 10 z" fill="#6f6f6a"/>
-        </marker>
-      </defs>
-
-      <!-- row 1: client -> coordinator -> response -->
-      <rect x="40" y="40" width="230" height="72" rx="8" fill="#2a2a2a" stroke="#383838"/>
-      <text x="155" y="72" text-anchor="middle" font-family="Archivo,sans-serif" font-size="16" font-weight="600" fill="#f1f1ef">Your client</text>
-      <text x="155" y="94" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="#9a9b96">OpenAI-compatible · :8000</text>
-
-      <rect x="360" y="40" width="280" height="72" rx="8" fill="#2f332e" stroke="#8fa68e"/>
-      <text x="500" y="72" text-anchor="middle" font-family="Archivo,sans-serif" font-size="17" font-weight="600" fill="#f1f1ef">Coordinator</text>
-      <text x="500" y="94" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="#c4c4be">scheduling · routing · failover</text>
-
-      <line x1="270" y1="76" x2="356" y2="76" stroke="#6f6f6a" stroke-width="1.5" marker-end="url(#arrow)"/>
-      <line x1="640" y1="76" x2="726" y2="76" stroke="#6f6f6a" stroke-width="1.5" marker-end="url(#arrow)"/>
-      <text x="730" y="72" font-family="JetBrains Mono,monospace" font-size="12" fill="#9a9b96">response</text>
-      <text x="730" y="90" font-family="JetBrains Mono,monospace" font-size="12" fill="#9a9b96">chat completion</text>
-
-      <!-- row 2: workers -->
-      <line x1="420" y1="112" x2="180" y2="286" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
-      <line x1="500" y1="112" x2="500" y2="286" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
-      <line x1="580" y1="112" x2="820" y2="286" stroke="#6f6f6a" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
-
-      <g font-family="Archivo,sans-serif">
-        <rect x="50" y="290" width="260" height="130" rx="8" fill="#262626" stroke="#4a4a4a"/>
-        <text x="180" y="326" text-anchor="middle" font-size="17" font-weight="600" fill="#f1f1ef">GPU 0</text>
-        <text x="180" y="352" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#c4c4be">layers 0–10</text>
-        <text x="180" y="374" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">13.8 / 14 GB</text>
-        <text x="180" y="400" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="#8fa68e">RTX 4090</text>
-
-        <rect x="370" y="290" width="260" height="130" rx="8" fill="#262626" stroke="#4a4a4a"/>
-        <text x="500" y="326" text-anchor="middle" font-size="17" font-weight="600" fill="#f1f1ef">GPU 1</text>
-        <text x="500" y="352" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#c4c4be">layers 11–20</text>
-        <text x="500" y="374" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">12.5 / 14 GB</text>
-        <text x="500" y="400" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="#8fa68e">RTX 4080</text>
-
-        <rect x="690" y="290" width="260" height="130" rx="8" fill="#262626" stroke="#4a4a4a"/>
-        <text x="820" y="326" text-anchor="middle" font-size="17" font-weight="600" fill="#f1f1ef">GPU 2</text>
-        <text x="820" y="352" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#c4c4be">layers 21–31</text>
-        <text x="820" y="374" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" fill="#9a9b96">13.8 / 14 GB</text>
-        <text x="820" y="400" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="12" fill="#8fa68e">RTX 4090</text>
+    <svg viewBox="0 0 1000 410" role="img" aria-labelledby="archTitle archDesc">
+      <title id="archTitle">Verified two-worker demo topology</title>
+      <desc id="archDesc">On one computer, the browser sends an authenticated request to the coordinator. The coordinator dispatches layers 0 through 14 to worker zero and layers 15 through 29 to worker one, then returns a completion.</desc>
+      <g font-family="Archivo,sans-serif" text-anchor="middle" fill="#f1f1ef">
+        <rect x="60" y="40" width="240" height="80" rx="8" fill="#2a2a2a" stroke="#383838"/>
+        <text x="180" y="75" font-size="18">Browser / Python SDK</text>
+        <text x="180" y="100" font-size="13" fill="#9a9b96">Authenticated HTTP / SSE</text>
+        <path d="M300 80 H390" stroke="#8fa68e" stroke-width="2"/>
+        <rect x="390" y="40" width="400" height="80" rx="8" fill="#2f332e" stroke="#8fa68e"/>
+        <text x="590" y="75" font-size="18">Coordinator</text>
+        <text x="590" y="100" font-size="13" fill="#c4c4be">Readiness · ordered layer dispatch · response</text>
+        <path d="M490 120 L285 260 M690 120 L715 260" stroke="#6f6f6a" stroke-width="2" stroke-dasharray="5 5"/>
+        <rect x="100" y="260" width="370" height="105" rx="8" fill="#262626" stroke="#4a4a4a"/>
+        <text x="285" y="295" font-size="18">Worker 0</text>
+        <text x="285" y="325" font-size="15" fill="#c4c4be">Layers 0–14 · CPU</text>
+        <text x="285" y="348" font-size="13" fill="#9a9b96">Independent process</text>
+        <rect x="530" y="260" width="370" height="105" rx="8" fill="#262626" stroke="#8fa68e"/>
+        <text x="715" y="295" font-size="18">Worker 1</text>
+        <text x="715" y="325" font-size="15" fill="#c4c4be">Layers 15–29 · CPU</text>
+        <text x="715" y="348" font-size="13" fill="#9a9b96">Independent process</text>
+        <text x="500" y="400" font-size="14" fill="#9a9b96">SmolLM2-135M-Instruct · one computer · loopback listeners</text>
       </g>
-
-      <!-- activations flow left -> right between workers -->
-      <line x1="310" y1="355" x2="366" y2="355" stroke="#8fa68e" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
-      <line x1="630" y1="355" x2="686" y2="355" stroke="#8fa68e" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
-      <text x="338" y="342" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#8fa68e">acts</text>
-      <text x="658" y="342" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#8fa68e">acts</text>
     </svg>
     </div>
-    <figcaption>One request, three machines. Each GPU holds a contiguous slice of the 32 layers and its share of the KV cache; activations move between them one stage at a time, and the finished completion returns through the coordinator like any other OpenAI-compatible response.</figcaption>
+    <figcaption>The current demo runs a coordinator and two workers on one computer. Every required layer must be available before inference is ready. This topology verifies distributed execution; multi-device capacity and speedup remain unverified.</figcaption>
   </figure>
 </section>
 
 <section class="wrap" id="faq">
   <h2 class="section__title reveal">Frequently asked questions</h2>
   <div class="faq reveal">
-    <details><summary>What GPUs are supported? </summary><p>DistLLM supports NVIDIA (CUDA), AMD (ROCm), and Apple Silicon (Metal) GPUs. You can mix different GPU types in the same cluster. Minimum VRAM per device is 6-8 GB in practice; smaller cards may fit only heavily quantized models.</p></details>
-    <details><summary>How many GPUs can I pool together? </summary><p>There is no hard limit in the layer split. Reported scaling (awaiting re-confirmation — see docs/BENCHMARKS.md) is 1.66x throughput at 2 nodes over 1 GbE (83.2% efficiency). We have not re-measured beyond 2 nodes; larger clusters depend heavily on interconnect. Most users run 2–8 GPUs effectively.</p></details>
-    <details><summary>What is the latency overhead? </summary><p>Over a local network (1Gbps+), we have not measured per-layer transfer cost, so no figure is published.  Over Wi-Fi, use quantised transfers to stay within budget.</p></details>
-    <details><summary>Does it work with existing OpenAI-compatible tools? </summary><p>Yes. DistLLM exposes an OpenAI-compatible API, so tools like LangChain, LiteLLM, and Open WebUI work against it unchanged by pointing their base URL at your cluster.</p></details>
-    <details><summary>How do I add a new device to my cluster? </summary><p>Install DistLLM on the new machine and run <code>distllm cluster join --coordinator &lt;host&gt;:&lt;port&gt;</code> with its layer range (<code>--start-layer</code>/<code>--end-layer</code>/<code>--total-layers</code>). LAN auto-discovery (mDNS) finds coordinators. There is no live rebalance — layer assignments are fixed at join time (see <code>distllm cluster rebalance</code>).</p></details>
-    <details><summary>Is DistLLM production-ready? </summary><p>DistLLM is open source under the Apache 2.0 license and actively maintained. Always check the changelog for the current release scope before relying on a specific feature.</p></details>
-    <details><summary>Can I use it for fine-tuning? </summary><p>Not yet. The coordinator has no fine_tune() method, so the fine-tuning worker marks jobs failed with a clear error instead of pretending to train. DistLLM is an inference system today.</p></details>
-    <details><summary>How does it compare to vLLM or llama.cpp? </summary><p>vLLM and llama.cpp optimise a single machine. DistLLM targets the case they don't: pooling several machines' GPUs so one large model can run across them.</p></details>
+    <details><summary>What hardware has been verified?</summary><p>CPU inference passes on Windows and Ubuntu. Windows CUDA checks pass on one RTX 5060 Laptop GPU, including two workers sharing that adapter. Multiple physical devices, AMD, Apple Silicon and mixed GPU configurations remain unverified.</p></details>
+    <details><summary>Which models can I try in the demo?</summary><p>The browser demo uses SmolLM2-135M-Instruct with 30 layers split between two workers. The correctness runner also checks TinyStories-1M with 8 layers. Both use pinned revisions. Larger-model capacity has not been established; a worker can load the full checkpoint before extracting its layers.</p></details>
+    <details><summary>Does distributing the model make it faster?</summary><p>No speedup claim is established. The validated runs use separate processes on one computer. Network transfer and prefix recomputation add work; multi-device capacity and performance require separate measurements.</p></details>
+    <details><summary>What happens when a worker stops?</summary><p>If a required layer range is unavailable, inference readiness fails and completion requests return HTTP 503. Restarting the worker restores service in the tested scenario. Layer weights are not moved automatically.</p></details>
+    <details><summary>Can I use an OpenAI-compatible client?</summary><p>The verified paths are chat and text completion HTTP endpoints, JSON and server-sent events, the bundled Python SDK and the built browser client. Compatibility with each external client needs its own check.</p></details>
+    <details><summary>How are layers assigned?</summary><p>The demo launcher configures two explicit contiguous layer ranges. Complete coverage is checked before inference. Automatic discovery, placement and live rebalancing are outside the validated demo.</p></details>
+    <details><summary>Is DistLLM production-ready?</summary><p>This is an engineering preview for evaluation. Public hosting, multiple physical devices, larger-model capacity, long-term load and independent pilot reproduction remain open launch gates. Review the validation records before choosing a deployment.</p></details>
+    <details><summary>What security does the demo use?</summary><p>The browser launcher uses loopback listeners and random credentials. A separate verifier checks HTTPS, server-authenticated worker TLS and API roles. The loopback demo uses unencrypted gRPC; public deployment and end-to-end client-certificate lifecycle management need additional validation.</p></details>
   </div>
 </section>
 
 <section class="final">
   <div class="wrap">
-    <h2>Start pooling your GPUs today</h2>
-    <p>Free and open source. No account required. Install with one pip command.</p>
+    <h2>Try the demo. Review the evidence.</h2>
+    <p>Apache 2.0 source. A working local preview, with the remaining launch gates stated openly.</p>
     <div class="hero__ctas">
-      <a class="btn btn--primary" href="docs.html">Get Started</a>
+      <a class="btn btn--primary" href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">Run the demo</a>
       <a class="btn btn--ghost" href="https://github.com/dev25bansal-ops/distributed-llm">View on GitHub</a>
     </div>
   </div>
@@ -798,7 +669,7 @@ table.vs .no{color:var(--dim)}
 <footer class="footer">
   <div class="wrap">
     <div class="footer__inner">
-      <div><b>DistLLM</b><span>Pool consumer GPUs to run large models.</span></div>
+      <div><b>DistLLM</b><span>Distributed inference, with reproducible checks.</span></div>
       <div><b>Project</b><ul><li><a href="https://github.com/dev25bansal-ops/distributed-llm">Source Code</a></li><li><a href="changelog.html">Releases</a></li><li><a href="community.html">Contributing</a></li></ul></div>
       <div><b>Resources</b><ul><li><a href="docs.html">Documentation</a></li><li><a href="api.html">API Reference</a></li><li><a href="tutorials.html">Tutorials</a></li><li><a href="benchmarks.html">Benchmarks</a></li></ul></div>
       <div><b>Company</b><ul><li><a href="blog.html">All Posts</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/dev25bansal-ops/distributed-llm/issues">Open an Issue</a></li></ul></div>

@@ -224,8 +224,8 @@ directly by Python, without Vite, including same-origin requests with Origin
 intact. This is local browser delivery evidence; public hosting and reverse
 proxies remain unverified. See [the built-client record](validation/launch-web.json).
 The new commands in the runbook build once with Node.js, then run the browser
-client with the Python API. Hosted run 52617303466 at a2ed77ea confirms the
-built-client flow on Windows and Ubuntu, with 290 serving tests per platform.
+client with the Python API. Hosted run 52622339410 at 528aeb19 confirms the
+built-client flow on Windows and Ubuntu, with 294 serving tests per platform.
 Workers now default to 127.0.0.1 in the CLI and runtime. Container recipes
 select their network bind explicitly; cluster join passes the address it
 registers. A live-socket regression checks the default bind. The broader CI
@@ -242,13 +242,13 @@ its hash and single-run cached startup timing are in the updated launcher
 record. It is engineering evidence, not a narrated investor presentation.
 
 The extended CPU probe passes three minutes of mixed JSON/SSE traffic with
-four clients in each mode: 461 local completions and 295 distributed
+four clients in each mode: 455 local completions and 317 distributed
 completions. Every answer matches the greedy baseline. One-second sampling
 includes each owned launcher and all its descendants; sampled RSS growth
-stays below 24 MiB per owned tree in this run, within a declared 256 MiB
+stays below 32 MiB per owned tree in this run, within a declared 256 MiB
 test envelope. Readiness, a fresh completion and worker restart pass afterward.
 This does not enforce an allocation cap or establish transient peak memory,
-long-term leak absence, saturation capacity or larger-model behavior. See
+long-term leak absence, saturation capacity or larger-model behavior. The repository runner itself was rerun successfully at 528aeb19. See
 [load evidence](validation/launch-load.json) and scripts/verify_launch_load.py.
 
 General CI at a2ed77ea found that the separate integration Compose recipe
@@ -256,7 +256,9 @@ still used worker loopback defaults. Its worker commands now select a network
 bind, and four recipe regressions cover the regular and integration Compose
 stacks. Integration workflows wait for authenticated /ready instead of public
 health before testing inference. The installed serving selection now passes
-294 tests locally. Hosted confirmation of these follow-ups remains required.
+294 tests locally and on each hosted platform. The repaired integration
+Compose job 162840646740 passes 35 tests (3 skipped, 1 xpassed) at 528aeb19;
+the general Python matrix remains a separate CI gate.
 
 ## Reproduce the correctness smoke test
 
@@ -303,3 +305,25 @@ python scripts/generate_proto.py --check
 
 Commit the generated files and packaged node.proto together. CI checks for
 drift with the same pinned generator on every platform.
+
+## Presentation claims
+
+The homepage now presents the verified two-worker preview and its scope.
+The previous large-model fit and cloud-savings calculators were removed;
+physical pooling, 70B capacity, mixed GPU support, automatic placement and
+uninterrupted failover are not established by the available evidence.
+The visible FAQ and search metadata agree. The revised social preview uses
+the same scope. This website change is under review and has not been deployed.
+
+The [founder review draft](YC_STARTUP_PACKAGE.md) replaces the earlier
+speculative application package. Founder details, customer evidence, demand,
+pricing and market research still need real inputs. The existing PowerPoint
+and financial plans are historical material pending separate review.
+
+Homepage validation passes 64 website unit checks and 70 targeted browser
+checks in Chromium desktop and Pixel 5 emulation. Eight Windows homepage
+snapshot baselines were intentionally refreshed; desktop and 320px captures
+were inspected. These checks do not establish full accessibility compliance
+or cover every website page. The test harness now starts an owned loopback
+server and refuses to reuse an occupied port. A dedicated website workflow
+was added; hosted confirmation is pending. See [website evidence](validation/launch-website.json).

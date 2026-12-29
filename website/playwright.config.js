@@ -1,5 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const port = Number(process.env.WEBSITE_TEST_PORT || 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('WEBSITE_TEST_PORT must be an integer from 1 to 65535');
+}
+const baseURL = 'http://127.0.0.1:' + port;
+
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.js',
@@ -9,7 +15,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : 4,
   reporter: 'html',
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     // clipboard-* permissions are Chromium-only; declaring them globally makes
@@ -34,6 +40,7 @@ export default defineConfig({
       use: {
         browserName: 'chromium',
         ...devices['Pixel 5'],
+        permissions: ['clipboard-read', 'clipboard-write'],
       },
     },
     {
@@ -49,8 +56,9 @@ export default defineConfig({
     // serves them from the website/ directory. This used to run `vite dev`,
     // which meant the tests exercised a transformed bundle rather than the
     // files that actually ship.
-    command: 'npx serve . -l 3000 --no-clipboard',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    command: 'node node_modules/serve/build/main.js . -l tcp://127.0.0.1:' + port + ' --no-clipboard',
+    url: baseURL,
+    // An existing service on the port may belong to another project.
+    reuseExistingServer: false,
   },
 });

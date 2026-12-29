@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-12-29T21:39:11.696577+00:00",
+  "created_at": "2026-12-29T21:54:39.129036+00:00",
   "model": "roneneldan/TinyStories-1M",
   "revision": "77f1b168e219585646439073245fe87e56b3023e",
   "prompt": "Once upon a time",
@@ -16,6 +16,7 @@
   "status": "passed",
   "installed_wheel": true,
   "tested_runtime_source_commit": "a2ed77ea1dd0a058d2d3a9cc4096d40938c35f91",
+  "tested_runner_source_commit": "528aeb199ca7403fe5c70265d1afa1383c8eb72b",
   "artifacts": [
     {
       "name": "distributed_llm-0.7.0-py3-none-any.whl",
@@ -33,44 +34,44 @@
   "scenarios": [
     {
       "configured_seconds": 180,
-      "elapsed_seconds": 180.625,
+      "elapsed_seconds": 181.078,
       "client_workers": 4,
-      "requests": 461,
-      "accepted": 461,
+      "requests": 455,
+      "accepted": 455,
       "rate_limited": 0,
       "resource_scope": "Each owned launcher plus all descendants; RSS sums can count shared pages more than once",
       "sample_interval_seconds": 1,
       "initial": [
         {
           "processes": 2,
-          "rss_bytes": 572268544,
+          "rss_bytes": 575770624,
           "threads": 47,
-          "handles": 843
+          "handles": 842
         }
       ],
       "sampled_peak_rss_bytes": [
-        593321984
+        593092608
       ],
       "final": [
         {
           "processes": 2,
-          "rss_bytes": 591163392,
+          "rss_bytes": 590544896,
           "threads": 42,
           "handles": 841
         }
       ],
       "latency_seconds": {
-        "median": 1.563,
-        "p95": 2.031,
-        "max": 2.406
+        "median": 1.61,
+        "p95": 1.985,
+        "max": 2.782
       },
-      "accepted_per_second": 2.552,
+      "accepted_per_second": 2.513,
       "mode": "local",
       "passed": true,
-      "json_completions": 231,
-      "sse_completions": 230,
+      "json_completions": 228,
+      "sse_completions": 227,
       "sampled_rss_growth_bytes": [
-        21053440
+        17321984
       ],
       "checks": [
         "extended load completes requests for at least three minutes",
@@ -84,72 +85,72 @@
     },
     {
       "configured_seconds": 180,
-      "elapsed_seconds": 182.219,
+      "elapsed_seconds": 181.453,
       "client_workers": 4,
-      "requests": 295,
-      "accepted": 295,
+      "requests": 317,
+      "accepted": 317,
       "rate_limited": 0,
       "resource_scope": "Each owned launcher plus all descendants; RSS sums can count shared pages more than once",
       "sample_interval_seconds": 1,
       "initial": [
         {
           "processes": 2,
-          "rss_bytes": 479051776,
-          "threads": 46,
-          "handles": 864
+          "rss_bytes": 482594816,
+          "threads": 44,
+          "handles": 857
         },
         {
           "processes": 2,
-          "rss_bytes": 450596864,
+          "rss_bytes": 447709184,
           "threads": 36,
-          "handles": 528
+          "handles": 521
         },
         {
           "processes": 2,
-          "rss_bytes": 505217024,
+          "rss_bytes": 507944960,
           "threads": 38,
           "handles": 528
         }
       ],
       "sampled_peak_rss_bytes": [
-        503488512,
-        451162112,
-        526696448
+        515264512,
+        452567040,
+        530333696
       ],
       "final": [
         {
           "processes": 2,
-          "rss_bytes": 380502016,
+          "rss_bytes": 492068864,
           "threads": 43,
           "handles": 869
         },
         {
           "processes": 2,
-          "rss_bytes": 213016576,
+          "rss_bytes": 450535424,
           "threads": 33,
           "handles": 527
         },
         {
           "processes": 2,
-          "rss_bytes": 288964608,
+          "rss_bytes": 508747776,
           "threads": 33,
           "handles": 527
         }
       ],
       "latency_seconds": {
-        "median": 2.375,
-        "p95": 3.219,
-        "max": 4.016
+        "median": 2.219,
+        "p95": 2.891,
+        "max": 4.484
       },
-      "accepted_per_second": 1.619,
+      "accepted_per_second": 1.747,
       "mode": "distributed",
       "passed": true,
-      "json_completions": 148,
-      "sse_completions": 147,
+      "json_completions": 159,
+      "sse_completions": 158,
       "sampled_rss_growth_bytes": [
-        24436736,
-        565248,
-        21479424
+        32669696,
+        4857856,
+        22388736
       ],
       "checks": [
         "extended load completes requests for at least three minutes",

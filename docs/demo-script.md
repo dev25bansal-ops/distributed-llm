@@ -66,7 +66,9 @@ automatic repair remains unverified.
 
 Show the real report and the installed-package workflow for the exact revision
 being discussed. The short reliability check uses four clients and tests early
-stream disconnects. It is not a sustained-load benchmark.
+stream disconnects. A separate three-minute-per-mode CPU probe mixes JSON and
+SSE with owned-process-tree RSS sampling. Its scope is recorded in
+validation/launch-load.json; production capacity remains unverified.
 
 Say: "The next milestone is a pilot with a representative customer model and
 workload on independent machines, including measured memory, latency and operating cost.
