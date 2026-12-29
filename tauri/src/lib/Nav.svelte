@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Page } from "./types";
+  import { version } from "../../package.json";
 
   let { currentPage, onNavigate }: { currentPage: Page; onNavigate: (p: Page) => void } = $props();
 
@@ -50,7 +51,7 @@
   </div>
 
   <div class="sidebar-footer">
-    <span class="version">v0.6.2.2</span>
+    <span class="version">v{version}</span>
   </div>
 </nav>
 

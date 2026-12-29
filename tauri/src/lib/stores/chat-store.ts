@@ -109,7 +109,8 @@ export const chatStore = {
         content: data.options.system_prompt,
         timestamp: 0,
       };
-      const all = [systemMsg, ...data.messages.filter((m) => m.id !== assistantMsg.id)];
+      const history = data.messages.filter((m) => m.id !== assistantMsg.id);
+      const all = data.options.system_prompt.trim() ? [systemMsg, ...history] : history;
       return all;
     };
 

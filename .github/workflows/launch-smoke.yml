@@ -52,7 +52,19 @@ jobs:
       - name: Run serving regressions against the installed wheel
         run: |
           python -m pip install pytest pytest-asyncio pytest-timeout
-          python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/regression_high/test_packaging_artifacts.py
+          python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/core/test_serving_readiness.py tests/api/test_circuit_breaker.py tests/api/test_circuit_breaker_feature_503.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/dist/pipeline/test_drain_filter.py tests/regression_high/test_packaging_artifacts.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tauri/package-lock.json
+      - name: Install browser verification dependencies
+        run: |
+          npm ci --prefix tauri
+          npm audit --prefix tauri --audit-level=high
+          npm exec --prefix tauri -- playwright install --with-deps chromium
+      - name: Exercise real browser streaming
+        run: python scripts/verify_launch_ui.py --output .distllm/validation/ci/ui
       - uses: actions/upload-artifact@v4
         if: always()
         with:

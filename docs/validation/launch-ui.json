@@ -1,0 +1,37 @@
+{
+  "passed": true,
+  "created_at": "2026-12-29T17:53:55.038Z",
+  "errors": [],
+  "browser": "159.0.8154.113",
+  "model": "roneneldan/TinyStories-1M",
+  "revision": "77f1b168e219585646439073245fe87e56b3023e",
+  "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+  "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+  "checks": [
+    "production UI build",
+    "configured API key",
+    "real model resolution",
+    "zero temperature preserved",
+    "empty system prompt omitted",
+    "real SSE completion",
+    "greedy UI/HTTP equality",
+    "two workers displayed",
+    "no unhandled browser errors"
+  ],
+  "platform": "Windows",
+  "python": "3.11.9",
+  "installed_wheel": true,
+  "frontend_dependency_audit": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "limits": [
+    "Vite development proxy; production web deployment unverified",
+    "desktop binary and other UI workflows unverified",
+    "one host using CPU workers and a story-completion checkpoint"
+  ]
+}

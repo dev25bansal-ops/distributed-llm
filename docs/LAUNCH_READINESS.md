@@ -21,7 +21,7 @@ release. Published release tags must remain fixed. Changes go through PRs.
 | Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU smoke testing in progress; GPU and multiple physical devices pending |
 | Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Focused cancellation cleanup tests pass; live concurrency/disconnect stress pending |
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Missing HTTP credentials checked; remaining checks pending |
-| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Standalone SDK distributions and chosen UI pending |
+| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Svelte browser UI streams the same real-checkpoint answer through two CPU workers; broader UI/error flows and standalone SDK distributions pending |
 | Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Verification runner added; investor recording pending |
 | Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Pending |
 | Delivery | Focused regressions and required CI pass; reviewed PR; release artifacts match tested source; rollback instructions | Pending |
@@ -59,6 +59,15 @@ The first implementation pass reproduced and fixed these integration failures:
   routes return HTTP 503 before opening SSE responses. The expected layer
   count survives worker removal. Restart recovery is checked with a real
   checkpoint, in addition to regressions for draining and redundant workers.
+- The Linux installed-wheel run exposed a recovery deadlock: readiness and
+  admission refusals opened the inference circuit breaker, which then blocked
+  worker registration. Health aliases and worker-management routes now bypass
+  that breaker while retaining authentication. Topology admission refusals
+  leave its downstream failure history unchanged. Regressions cover repeated
+  startup refusals, registration during an outage, and drain with a replica.
+- Clearing the browser chat system prompt still sent an empty system message,
+  changing the model input. Empty prompts are now omitted. The navigation
+  version comes from the frontend package instead of a stale hardcoded value.
 
 On December 29, 2026, 118 focused tests passed across worker RPCs, cluster-key
 propagation, streaming, lifecycle, child cleanup and packaging. One existing
@@ -91,6 +100,16 @@ then installs CPU inference dependencies and runs the real checkpoint check
 on Windows and Linux. This workflow has been added locally; passing hosted
 results are still required. The interactive commands and presentation scope
 are documented in [the demo runbook](LAUNCH_DEMO.md).
+
+The first hosted Windows installed-wheel run passed. Its Linux counterpart
+failed at second-worker registration and led to the circuit-breaker fix above;
+fresh hosted results must confirm the correction. The installed-wheel CI
+selection passes 214 tests, including the 76-test readiness, circuit-breaker
+and drain group. Counts overlap.
+The browser UI production build and real streaming were checked on the same
+Windows host with Chrome, including exact agreement with HTTP output.
+The repeatable UI runner below is included in the installed-wheel CI workflow.
+Sanitized browser evidence is in [validation/launch-ui.json](validation/launch-ui.json).
 
 ## Reproduce the correctness smoke test
 

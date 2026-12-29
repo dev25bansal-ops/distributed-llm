@@ -123,6 +123,45 @@ and validation path.
 Stop the workers and API with Ctrl+C when finished. Never leave a demo cluster
 running with credentials copied into shared terminals.
 
+## Verify the browser demo
+
+Install Node.js 24 and the frontend's locked dependencies from the repository
+root:
+
+~~~sh
+npm ci --prefix tauri
+npm exec --prefix tauri -- playwright install chromium
+python scripts/verify_launch_ui.py
+~~~
+
+This builds the UI, starts an isolated coordinator and two CPU workers, opens
+a headless browser, and sends a real streamed request. It checks the model,
+zero temperature, an omitted empty system prompt, exact UI/HTTP output equality,
+and a two-worker cluster display. It saves chat.png, cluster.png and report.json
+under .distllm/validation/ui and stops its processes. Port 1420 must be free.
+Use --offline with the cached checkpoint, or --browser-channel chrome to use
+an installed Chrome instead of the Playwright-managed browser.
+
+For an interactive presentation, leave the cluster from the preceding section
+running and start the browser frontend:
+
+~~~sh
+npm run dev --prefix tauri
+~~~
+
+Open http://localhost:1420. In Settings, enter the same HTTP API key and leave
+the API endpoint empty to use the local development proxy. Select Chat, open
+its settings, clear System Prompt, set Temperature to 0 and Max Tokens to 16,
+then send Once upon a time. The recorded continuation is:
+
+~~~text
+, there was a little girl named Lily. She loved to play outside and explore
+~~~
+
+The browser check covers this development-proxy flow. A production web
+deployment, the desktop binary and the other navigation features need their
+own validation before presentation as supported product features.
+
 ## Presentation boundaries
 
 Show an actual request, the generated continuation, both worker assignments,
