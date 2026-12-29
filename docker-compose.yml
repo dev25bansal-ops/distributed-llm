@@ -35,6 +35,7 @@ services:
       - "50051:50051"
     command: >
       distllm-node
+        --host 0.0.0.0
         --node-id node_0
         --coordinator-host coordinator
         --coordinator-port 50050
@@ -63,6 +64,7 @@ services:
       - "50052:50052"
     command: >
       distllm-node
+        --host 0.0.0.0
         --node-id node_1
         --coordinator-host coordinator
         --coordinator-port 50050

@@ -68,9 +68,11 @@ DISTLLM_COORDINATOR_API_URL supplies the same value through the environment.
 It accepts an origin with an optional port, without credentials or a path.
 
 For a network pilot, replace loopback addresses with the intended private
-interfaces and matching certificate names. Each worker advertises its explicit
---host address; the default wildcard bind discovers an address toward the
-coordinator. Restrict the API and RPC ports to intended clients. Multi-machine
+interfaces and matching certificate names. Workers bind to 127.0.0.1 by
+default; set --host explicitly to an interface the coordinator can reach.
+Each worker advertises that address. An explicitly selected wildcard bind
+discovers an address toward the coordinator. Restrict the API and RPC ports
+to intended clients. Multi-machine
 routing and certificate distribution still require an independent pilot.
 
 The Python client can use the private CA through its transport:

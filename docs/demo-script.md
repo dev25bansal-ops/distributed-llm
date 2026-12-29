@@ -12,7 +12,9 @@ Require exit code zero. Run the browser verification and inspect its screenshots
 Keep the report and cluster view available. Cache model files before an offline
 presentation. Run the interactive cluster from the runbook and wait for /ready.
 The automated verification scripts stop their own processes after checking them.
-Use python scripts/run_demo.py --ui to keep the instruction-model demo running.
+Build with python scripts/build_demo_ui.py, then use
+python scripts/run_demo.py --built-ui tauri/dist to keep the instruction-model
+demo running with its browser client served by Python.
 
 ## 0:00–0:30: problem and scope
 
@@ -54,10 +56,11 @@ order. In the verification report, an empty pipeline, a missing stage and a
 stopped worker return HTTP 503. Restarting the worker restores the same greedy
 answer."
 
-Show the recorded readiness and restart checks. For a live failure demonstration,
-stop only your demo worker terminal, show /ready returning 503, then restart it
-with the same command. Wait for /ready before sending another request. This
-demonstrates manual restart recovery; it does not establish automatic repair.
+Show the recorded readiness and restart checks from scripts/verify_launch.py.
+That runner stops and restarts its own worker and confirms HTTP 503 during
+the outage, then an identical answer after recovery. The interactive launcher
+manages its workers as a group. This demonstrates controlled restart recovery;
+automatic repair remains unverified.
 
 ## 2:10–3:00: evidence, limitations and pilot request
 

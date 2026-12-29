@@ -47,6 +47,8 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
           args:
+            - --host
+            - "0.0.0.0"
             - --node-id
             - $(POD_NAME)
             - --model

@@ -56,6 +56,10 @@ export function apiBaseUrl(): string {
     return configured.replace(/\/+$/, "");
   }
   if (typeof window !== "undefined") {
+    // Built browser clients can be served by the API itself at /app/.
+    if (window.location.pathname === "/app" || window.location.pathname.startsWith("/app/")) {
+      return "";
+    }
     const { protocol, port, hostname } = window.location;
     const isViteDev =
       (protocol === "http:" || protocol === "https:") &&

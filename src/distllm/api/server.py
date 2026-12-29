@@ -2003,6 +2003,8 @@ def main() -> None:
     parser.add_argument("--dtype", type=str, default=None, help="Model dtype (overrides config)")
     parser.add_argument("--local", action="store_true", help="Load model locally")
     parser.add_argument("--config", type=str, default=None, help="Path to config.yaml file")
+    parser.add_argument("--ui-dir", type=str, default=None,
+        help="Serve a built browser UI directory at /app/ (build with base /app/)")
     parser.add_argument("--debug", action="store_true", help="Enable debug mode with tensor shape logging")
     parser.add_argument("--validate-config", action="store_true", help="Validate configuration at startup and exit")
     parser.add_argument("--verify-plugins", action="store_true", help="Require SHA-256 hash verification for all plugins (fail-closed)")
@@ -2033,8 +2035,14 @@ def main() -> None:
     state.verify_plugins = getattr(args, "verify_plugins", False)
 
     settings = _load_settings(args)
+    serving_app = app
+    if args.ui_dir:
+        from .web_ui import with_web_ui
+
+        # Fail before initializing the model or coordinator.
+        serving_app = with_web_ui(app, args.ui_dir)
     config = _build_uvicorn_config(
-        app,
+        serving_app,
         host=settings.coordinator.host,
         port=settings.coordinator.api_port,
         workers=args.workers,

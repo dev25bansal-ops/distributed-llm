@@ -1,5 +1,10 @@
 # Monetization Strategy
 
+This is a commercial planning proposal. Pricing, paid tiers, revenue estimates
+and feature matrices below are proposals and require product validation. Use
+[launch readiness](LAUNCH_READINESS.md) for implemented behavior with recorded
+runtime evidence and the remaining release gates.
+
 Design across 9 dimensions for DistLLM's open-core monetization.
 
 ---

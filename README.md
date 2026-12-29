@@ -46,13 +46,17 @@ After installing the Python extras above and Node.js 24:
 
 ```sh
 npm ci --prefix tauri
-python scripts/run_demo.py --ui
+python scripts/build_demo_ui.py
+python scripts/run_demo.py --built-ui tauri/dist
 ```
 
 This starts SmolLM2-135M-Instruct, a coordinator, two CPU layer workers and the
-browser frontend on one computer. Open http://127.0.0.1:1420. Copy the temporary
+browser frontend on one computer. Open the browser URL printed by the launcher
+(normally http://127.0.0.1:8000/app/). Copy the temporary
 credential from `.distllm/demo/api-key` into Settings and leave API Endpoint
-empty. Ask: What is the capital of France? Answer in one sentence.
+empty. Save Settings to connect. In Chat's generation settings, clear System
+Prompt, set Temperature to 0 and Max Tokens to 32. Ask: What is the capital of
+France? Answer in one sentence.
 
 The launcher waits for inference readiness and keeps its processes running
 until Ctrl+C, then stops them and removes the temporary credential. Add
@@ -60,6 +64,8 @@ until Ctrl+C, then stops them and removes the temporary credential. Add
 model process. The runbook describes the validated CUDA environment and demo
 limits. This small instruction model is an integration example; it is not a
 general assistant quality benchmark.
+The built client is served by Python; Node.js is needed to build it. The
+development frontend remains available with `python scripts/run_demo.py --ui`.
 
 ## Keep a local API running
 

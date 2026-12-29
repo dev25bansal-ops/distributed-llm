@@ -89,7 +89,7 @@ class ConfigResolver:
         {"name": "--end-layer", "type": int, "required": True},
         {"name": "--total-layers", "type": int, "required": True},
         {"name": "--port", "type": int, "default": 50051, "help": "gRPC port"},
-        {"name": "--host", "type": str, "default": "0.0.0.0", "help": "Worker gRPC bind address"},
+        {"name": "--host", "type": str, "default": "127.0.0.1", "help": "Worker gRPC bind address; set a reachable interface for remote coordinators"},
         {"name": "--coordinator-host", "type": str, "default": "localhost"},
         {"name": "--coordinator-api-url", "type": str, "default": None,
          "help": "Coordinator HTTP(S) origin; defaults to DISTLLM_COORDINATOR_API_URL or the coordinator host and API port"},

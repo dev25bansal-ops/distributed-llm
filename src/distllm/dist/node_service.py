@@ -554,7 +554,7 @@ class NodeServer:
     """Manages the gRPC server lifecycle on a worker node."""
 
     def __init__(self, worker_node, port: int, max_workers: int = 4,
-                 cluster_key: str | None = None, host: str = "0.0.0.0"):
+                 cluster_key: str | None = None, host: str = "127.0.0.1"):
         self._worker = worker_node
         self._port = port
         self._host = host

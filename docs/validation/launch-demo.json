@@ -1,6 +1,6 @@
 {
   "passed": true,
-  "created_at": "2026-12-29T20:25:55.733Z",
+  "created_at": "2026-12-29T20:41:19.896Z",
   "errors": [],
   "browser": "159.0.8154.113",
   "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
@@ -13,8 +13,17 @@
     "15-29"
   ],
   "demo_layout": true,
-  "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+  "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+  "ui_serving": "api",
+  "recording": {
+    "name": "demo.webm",
+    "sha256": "1b6ea0461017409371d9c51bdf0f8024ae464290fdb22a0d4515d1fac6d2f8c7",
+    "bytes": 292098,
+    "scope": "Silent automated walkthrough of credential entry, real model streaming and the worker table"
+  },
   "checks": [
+    "built assets served from the API without Vite",
+    "same-origin browser POST accepted with Origin header",
     "fresh browser requires API key",
     "invalid key rejected without displaying a running cluster",
     "API key entered through Settings",
@@ -28,28 +37,32 @@
     "two workers and their layer ranges displayed",
     "no unhandled browser errors"
   ],
+  "startup_seconds": 78.016,
   "launcher_checks": [
-    "single command starts coordinator, two CPU workers and Vite",
+    "single command starts coordinator and two CPU workers with built browser assets",
     "launcher waits for real inference readiness",
     "instruction-model browser output equals HTTP output",
     "timed shutdown stops API and UI listeners",
     "shutdown marks session stopped and removes credential file",
+    "all three owned processes exit",
+    "built client served by Python without a Node runtime",
     "API and RPC listeners verified on loopback"
   ],
   "installed_wheel": true,
   "artifacts": [
     {
       "name": "distributed_llm-0.7.0-py3-none-any.whl",
-      "sha256": "21732ea701acc6fef0e14d6f78717c0c400db64246d8452b3f8cc5fd2ae2f578"
+      "sha256": "4827bc23551e5e6a43ae6fd5c3832ce7090255c52c38692e46e7370ffbbb2400"
     },
     {
       "name": "distributed_llm-0.7.0.tar.gz",
-      "sha256": "1f883050e3478f942571232c81924347985348cd5409e9babe5f2249d37a366d"
+      "sha256": "488b49498a7bfe5f75d1bbfd5bf30652c684e496c7c58d7b83c87ef03d3fd071"
     }
   ],
   "limits": [
-    "Vite browser development mode on one computer",
-    "Desktop binary and production web deployment unverified",
-    "Production UI build is recorded in the separate UI verification evidence"
+    "Built browser client served by Python on one computer",
+    "Loopback HTTP and worker RPCs; separate TLS verification covers encrypted transport",
+    "Desktop binary, reverse proxy and network deployment unverified",
+    "Startup timing is one cached offline run, not a performance guarantee"
   ]
 }

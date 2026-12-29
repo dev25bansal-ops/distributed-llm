@@ -170,12 +170,18 @@ export WIDE_AREA_TRANSPORT=quic
 distllm system coordinator --model meta-llama/Llama-3.2-70B
 
 # Workers connect from anywhere
-distllm-node --coordinator-host your-server.com --port 50050
+distllm-node --node-id wan-worker --model roneneldan/TinyStories-1M \
+  --start-layer 0 --end-layer 7 --total-layers 8 \
+  --host 192.0.2.10 --coordinator-host your-server.com --port 50051
 ```
 
 ---
 
 ## Using the API
+
+Workers bind to 127.0.0.1 by default. Replace the example --host address with
+the worker interface reachable by your coordinator. Configure HTTPS and
+worker TLS using [TLS deployment](TLS_DEPLOYMENT.md) before a network pilot.
 
 ### Python SDK
 

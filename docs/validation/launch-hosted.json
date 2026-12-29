@@ -1,15 +1,15 @@
 {
   "status": "completed",
   "conclusion": "success",
-  "headSha": "c9bd5032e7e38d390912b3055a17160db8b5b865",
-  "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52603871686",
-  "run_id": 52603871686,
+  "headSha": "1f3a6e50590e7165d20cf417cb9a34a1628c95a4",
+  "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52607220071",
+  "run_id": 52607220071,
   "scope": "Hosted CPU runners; each uses two worker processes on one host",
   "jobs": [
     {
       "name": "wheel-inference (ubuntu-24.04)",
       "conclusion": "success",
-      "completed_at": "2026-12-29T20:14:15Z",
+      "completed_at": "2026-12-29T20:32:00Z",
       "serving_regressions_passed": 283,
       "scenarios": [
         {
@@ -29,9 +29,9 @@
               "passed": true,
               "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
               "completion": {
-                "id": "chatcmpl-b766f9a577fc",
+                "id": "chatcmpl-68e2aa6dcbc8",
                 "object": "chat.completion",
-                "created": 1798575057,
+                "created": 1798576169,
                 "model": "roneneldan/TinyStories-1M",
                 "choices": [
                   {
@@ -53,7 +53,7 @@
                   "completion_tokens": 16,
                   "total_tokens": 22
                 },
-                "generation_time": 0.06
+                "generation_time": 0.043
               }
             },
             {
@@ -61,9 +61,9 @@
               "passed": true,
               "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
               "completion": {
-                "id": "chatcmpl-03d2e041c323",
+                "id": "chatcmpl-fd3c8281f0ef",
                 "object": "chat.completion",
-                "created": 1798575080,
+                "created": 1798576186,
                 "model": "roneneldan/TinyStories-1M",
                 "choices": [
                   {
@@ -85,7 +85,7 @@
                   "completion_tokens": 16,
                   "total_tokens": 22
                 },
-                "generation_time": 3.414
+                "generation_time": 0.662
               }
             }
           ]
@@ -106,9 +106,9 @@
               "mode": "local",
               "passed": true,
               "completion": {
-                "id": "chatcmpl-7404ab47465b",
+                "id": "chatcmpl-37cd28fadf9c",
                 "object": "chat.completion",
-                "created": 1798575123,
+                "created": 1798576219,
                 "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
                 "choices": [
                   {
@@ -130,16 +130,16 @@
                   "completion_tokens": 7,
                   "total_tokens": 49
                 },
-                "generation_time": 0.505
+                "generation_time": 0.48
               }
             },
             {
               "mode": "distributed",
               "passed": true,
               "completion": {
-                "id": "chatcmpl-c840b64be228",
+                "id": "chatcmpl-043daa50df2a",
                 "object": "chat.completion",
-                "created": 1798575142,
+                "created": 1798576235,
                 "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
                 "choices": [
                   {
@@ -161,7 +161,7 @@
                   "completion_tokens": 7,
                   "total_tokens": 49
                 },
-                "generation_time": 2.289
+                "generation_time": 2.195
               }
             }
           ]
@@ -170,7 +170,7 @@
       "browser": [
         {
           "passed": true,
-          "created_at": "2026-12-29T20:13:42.297Z",
+          "created_at": "2026-12-29T20:31:35.973Z",
           "errors": [],
           "browser": "148.0.7778.96",
           "model": "roneneldan/TinyStories-1M",
@@ -186,7 +186,11 @@
           "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
           "checks": [
             "production UI build",
-            "configured API key",
+            "fresh browser requires API key",
+            "invalid key rejected without displaying a running cluster",
+            "API key entered through Settings",
+            "credential correction reconnects immediately",
+            "saved credential survives page reload",
             "real model resolution",
             "zero temperature preserved",
             "empty system prompt omitted",
@@ -198,7 +202,7 @@
         },
         {
           "passed": true,
-          "created_at": "2026-12-29T20:14:08.306Z",
+          "created_at": "2026-12-29T20:31:57.104Z",
           "errors": [],
           "browser": "148.0.7778.96",
           "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
@@ -214,7 +218,11 @@
           "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
           "checks": [
             "production UI build",
-            "configured API key",
+            "fresh browser requires API key",
+            "invalid key rejected without displaying a running cluster",
+            "API key entered through Settings",
+            "credential correction reconnects immediately",
+            "saved credential survives page reload",
             "real model resolution",
             "zero temperature preserved",
             "empty system prompt omitted",
@@ -229,7 +237,7 @@
     {
       "name": "wheel-inference (windows-latest)",
       "conclusion": "success",
-      "completed_at": "2026-12-29T20:16:18Z",
+      "completed_at": "2026-12-29T20:38:04Z",
       "serving_regressions_passed": 283,
       "scenarios": [
         {
@@ -249,9 +257,9 @@
               "passed": true,
               "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
               "completion": {
-                "id": "chatcmpl-dc547d1f1f7f",
+                "id": "chatcmpl-2e070fac6542",
                 "object": "chat.completion",
-                "created": 1798575097,
+                "created": 1798576252,
                 "model": "roneneldan/TinyStories-1M",
                 "choices": [
                   {
@@ -273,7 +281,7 @@
                   "completion_tokens": 16,
                   "total_tokens": 22
                 },
-                "generation_time": 0.047
+                "generation_time": 0.096
               }
             },
             {
@@ -281,9 +289,9 @@
               "passed": true,
               "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
               "completion": {
-                "id": "chatcmpl-9a1560d4bb95",
+                "id": "chatcmpl-609f555b9629",
                 "object": "chat.completion",
-                "created": 1798575114,
+                "created": 1798576284,
                 "model": "roneneldan/TinyStories-1M",
                 "choices": [
                   {
@@ -305,7 +313,7 @@
                   "completion_tokens": 16,
                   "total_tokens": 22
                 },
-                "generation_time": 0.537
+                "generation_time": 3.292
               }
             }
           ]
@@ -326,9 +334,9 @@
               "mode": "local",
               "passed": true,
               "completion": {
-                "id": "chatcmpl-02622092df3b",
+                "id": "chatcmpl-458c2541df99",
                 "object": "chat.completion",
-                "created": 1798575152,
+                "created": 1798576333,
                 "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
                 "choices": [
                   {
@@ -350,16 +358,16 @@
                   "completion_tokens": 7,
                   "total_tokens": 49
                 },
-                "generation_time": 0.321
+                "generation_time": 0.509
               }
             },
             {
               "mode": "distributed",
               "passed": true,
               "completion": {
-                "id": "chatcmpl-d07cf87acacb",
+                "id": "chatcmpl-a3f73f62e0bd",
                 "object": "chat.completion",
-                "created": 1798575169,
+                "created": 1798576359,
                 "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
                 "choices": [
                   {
@@ -381,7 +389,7 @@
                   "completion_tokens": 7,
                   "total_tokens": 49
                 },
-                "generation_time": 2.433
+                "generation_time": 2.502
               }
             }
           ]
@@ -390,7 +398,7 @@
       "browser": [
         {
           "passed": true,
-          "created_at": "2026-12-29T20:15:54.675Z",
+          "created_at": "2026-12-29T20:37:26.168Z",
           "errors": [],
           "browser": "148.0.7778.96",
           "model": "roneneldan/TinyStories-1M",
@@ -406,7 +414,11 @@
           "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
           "checks": [
             "production UI build",
-            "configured API key",
+            "fresh browser requires API key",
+            "invalid key rejected without displaying a running cluster",
+            "API key entered through Settings",
+            "credential correction reconnects immediately",
+            "saved credential survives page reload",
             "real model resolution",
             "zero temperature preserved",
             "empty system prompt omitted",
@@ -418,7 +430,7 @@
         },
         {
           "passed": true,
-          "created_at": "2026-12-29T20:16:14.338Z",
+          "created_at": "2026-12-29T20:37:59.499Z",
           "errors": [],
           "browser": "148.0.7778.96",
           "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
@@ -434,7 +446,11 @@
           "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
           "checks": [
             "production UI build",
-            "configured API key",
+            "fresh browser requires API key",
+            "invalid key rejected without displaying a running cluster",
+            "API key entered through Settings",
+            "credential correction reconnects immediately",
+            "saved credential survives page reload",
             "real model resolution",
             "zero temperature preserved",
             "empty system prompt omitted",
@@ -455,11 +471,12 @@
     "short mixed-load and disconnect cleanup",
     "worker loss and restart recovery",
     "loopback listener validation on both operating systems",
-    "consecutive real-model browser checks"
+    "consecutive real-model browser checks",
+    "fresh Settings credential entry, invalid-key refusal and correction, page-reload persistence"
   ],
   "limits": [
     "No GPU or multiple physical machines in this workflow",
     "General repository CI is separate and must be reviewed before merge",
-    "UI credential was preloaded at this hosted revision; fresh Settings-entry evidence is recorded separately"
+    "Built assets served directly by the API were added after this hosted revision"
   ]
 }

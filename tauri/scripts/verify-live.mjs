@@ -14,6 +14,10 @@ const revision = process.env.DISTLLM_UI_REVISION;
 const prompt = process.env.DISTLLM_UI_PROMPT;
 const maxTokens = Number(process.env.DISTLLM_UI_MAX_TOKENS);
 const layers = Number(process.env.DISTLLM_UI_LAYERS || "8");
+const uiUrl = process.env.DISTLLM_UI_URL || "http://127.0.0.1:1420";
+const apiUrl = new URL(uiUrl).origin;
+const builtUi = process.env.DISTLLM_UI_SERVING === "api";
+const recordVideo = process.env.DISTLLM_UI_RECORD_VIDEO === "1";
 assert(key, "UI test credential is required");
 const browser = await chromium.launch({
   headless: true,
@@ -21,7 +25,10 @@ const browser = await chromium.launch({
 });
 let page;
 try {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 960 },
+    ...(recordVideo ? { recordVideo: { dir: path.join(output, "recording"), size: { width: 1440, height: 960 } } } : {}),
+  });
   // Bypass the desktop tour, but start with no saved endpoint or credential.
   await context.addInitScript(() => {
     localStorage.setItem("distllm_onboarded", "true");
@@ -30,12 +37,18 @@ try {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   const missingKeyResponse = page.waitForResponse(r => r.url().endsWith("/v1/models") && r.request().method() === "GET");
-  await page.goto("http://127.0.0.1:1420", { waitUntil: "networkidle" });
+  await page.goto(uiUrl, { waitUntil: "networkidle" });
+  if (builtUi) {
+    assert.equal(await page.locator('script[src*="@vite/client"]').count(), 0);
+    const scripts = await page.locator("script[src]").evaluateAll(scripts => scripts.map(s => s.src));
+    assert(scripts.length > 0 && scripts.every(src => src.startsWith(`${apiUrl}/app/assets/`)), "Built assets must load from the API's /app/assets/ path");
+  }
   assert.equal((await missingKeyResponse).status(), 401, "Fresh browser must require a credential");
   if (process.env.DISTLLM_UI_DEMO === "1") {
     await expect(page.locator(".nav-item")).toHaveCount(3);
     await expect(page.getByText("Connect to your demo", { exact: true })).toBeVisible();
     await expect(page.getByPlaceholder("Type a message...")).toBeDisabled();
+    if (recordVideo) await page.waitForTimeout(1500);
     await page.getByRole("button", { name: "Open connection settings", exact: true }).click();
     for (const title of ["Cluster", "Downloads", "Notifications", "Software Updates"]) {
       await expect(page.getByRole("heading", { name: title, exact: true })).toHaveCount(0);
@@ -50,6 +63,7 @@ try {
   await page.getByRole("button", { name: "Save Settings", exact: true }).click();
   assert.equal((await wrongKeyResponse).status(), 401, "Invalid credential must be rejected");
   await expect(page.getByText("Could not connect. Check the API endpoint and key, then save again.", { exact: true })).toBeVisible();
+  if (recordVideo) await page.waitForTimeout(1500);
   await page.getByRole("button", { name: "Cluster", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Cluster Running", exact: true })).toHaveCount(0);
   await expect(page.locator(".worker-row")).toHaveCount(0);
@@ -73,6 +87,7 @@ try {
   const response = await responsePromise;
   assert.equal(response.status(), 200, "UI generation must return HTTP 200");
   assert.equal(response.headers()["content-type"].split(";")[0], "text/event-stream");
+  if (builtUi) assert.equal((await response.request().allHeaders()).origin, apiUrl, "Same-origin browser requests retain Origin");
   const payload = response.request().postDataJSON();
   assert.equal(payload.temperature, 0);
   assert.equal(payload.max_tokens, maxTokens);
@@ -87,12 +102,13 @@ try {
   const expectedText = process.env.DISTLLM_UI_EXPECTED_TEXT
     || (defaultScenario ? ", there was a little girl named Lily. She loved to play outside and explore" : "");
   if (expectedText) assert.equal(answer, expectedText);
-  const baseline = await context.request.post("http://127.0.0.1:1420/v1/chat/completions", {
+  const baseline = await context.request.post(`${apiUrl}/v1/chat/completions`, {
     data: { ...payload, stream: false }, headers: { Authorization: `Bearer ${key}` },
   });
   assert.equal(baseline.status(), 200);
   assert.equal(answer, (await baseline.json()).choices[0].message.content);
   await page.screenshot({ path: path.join(output, "chat.png"), fullPage: true });
+  if (recordVideo) await page.waitForTimeout(3000);
   await page.getByRole("button", { name: "Cluster", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Cluster", exact: true })).toBeVisible();
   await expect(page.locator(".info-value")).toHaveText("2");
@@ -100,13 +116,25 @@ try {
   const expectedRanges = [`0-${Math.floor(layers / 2) - 1}`, `${Math.floor(layers / 2)}-${layers - 1}`];
   await expect(page.locator(".worker-layers")).toHaveText(expectedRanges);
   await page.screenshot({ path: path.join(output, "cluster.png"), fullPage: true });
+  if (recordVideo) await page.waitForTimeout(3000);
   assert.deepEqual(errors, [], "Browser must not have unhandled runtime errors");
+  if (recordVideo) {
+    const recording = page.video();
+    await context.close();
+    await recording.saveAs(path.join(output, "demo.webm"));
+    await recording.delete();
+  }
   fs.writeFileSync(path.join(output, "report.json"), JSON.stringify({
     passed: true, created_at: new Date().toISOString(), errors, browser: browser.version(),
     model, revision, prompt, max_tokens: maxTokens,
     completion: answer, worker_layers: expectedRanges, demo_layout: process.env.DISTLLM_UI_DEMO === "1",
-    scope: "Svelte UI in Vite browser mode with two real CPU workers on one host",
+    scope: builtUi
+      ? "Built Svelte UI served by the Python API with two real CPU workers on one host"
+      : "Svelte UI in Vite browser mode with two real CPU workers on one host",
+    ui_serving: builtUi ? "api" : "vite",
+    ...(recordVideo ? { recording: "demo.webm" } : {}),
     checks: [...(process.env.DISTLLM_UI_BUILD_VERIFIED === "1" ? ["production UI build"] : []),
+      ...(builtUi ? ["built assets served from the API without Vite", "same-origin browser POST accepted with Origin header"] : []),
       "fresh browser requires API key", "invalid key rejected without displaying a running cluster",
       "API key entered through Settings", "credential correction reconnects immediately",
       "saved credential survives page reload", "real model resolution",

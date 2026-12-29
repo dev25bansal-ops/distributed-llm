@@ -292,7 +292,7 @@ services:
       - API_KEY=\${API_KEY:?set API_KEY}
       - DISTLLM_ROLE=worker
     command: >
-      distllm-node --model ${recommendedModel}
+      distllm-node --host 0.0.0.0 --model ${recommendedModel}
         --coordinator-host coordinator --coordinator-port 50050
         --start-layer 0 --end-layer 1 --total-layers 2 --port 50051
     deploy:

@@ -561,7 +561,7 @@ color "${BOLD}" "  Cluster mode (multi-device):"
 printf '  Machine 1: $ %bdistllm-coordinator --model meta-llama/Llama-3.2-1B --port 50050%b\n' "$CYAN" "$NC"
 printf '  Machine 2: $ %bdistllm-node --node-id worker0 --model meta-llama/Llama-3.2-1B \\\n' "$CYAN"
 printf '                        --start-layer 0 --end-layer 5 --total-layers 12 \\\n'
-printf '                        --coordinator-host <IP_OF_MACHINE_1> --port 50051%b\n' "$NC"
+printf '                        --host <IP_OF_MACHINE_2> --coordinator-host <IP_OF_MACHINE_1> --port 50051%b\n' "$NC"
 printf '\n'
 color "${BOLD}" "  API server:"
 printf '  $ distllm-api --model HuggingFaceTB/SmolLM-135M --local --port 8000\n'

@@ -112,6 +112,7 @@ class TestWorkerNodeConstruction:
         assert node.end_layer == 4
         assert node.total_layers == 12
         assert node.port == 50051
+        assert node.host == "127.0.0.1"
         assert node.coordinator_host == "localhost"
         assert node.coordinator_port == 50050
         assert node.device == "auto"
@@ -123,6 +124,14 @@ class TestWorkerNodeConstruction:
         assert node.privacy_config.enabled is False
         assert node.partitioner is None
         assert node._ready is False
+
+    def test_explicit_bind_address_is_advertised(self) -> None:
+        node = WorkerNode(
+            node_id="network-worker", model_name="test-model",
+            start_layer=0, end_layer=4, total_layers=12, port=50051,
+            host="192.0.2.10",
+        )
+        assert node._get_host_ip() == "192.0.2.10"
 
     def test_is_first_node(self) -> None:
         node = WorkerNode(

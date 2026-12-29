@@ -51,6 +51,7 @@ distllm cluster join --coordinator 192.168.1.X --port 50050
 # Or run the raw worker entry point (model and layer range are required):
 distllm-node --node-id laptop --model roneneldan/TinyStories-1M \
   --start-layer 0 --end-layer 7 --total-layers 8 \
+  --host 192.168.1.Y \
   --coordinator-host 192.168.1.X --coordinator-port 50050 --port 50051
 ```
 

@@ -17,12 +17,12 @@ release. Published release tags must remain fixed. Changes go through PRs.
 | --- | --- | --- |
 | Installation | Fresh checkout, sdist and wheel install; entry points import; declared extras work | Wheel built through sdist and checked in isolated CPU and core/CLI environments on Windows/Python 3.11; hosted Ubuntu 24.04 and Windows installed-package workflow passed |
 | Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Installed wheel verified with TinyStories-1M and SmolLM2-135M-Instruct; see validation records below |
-| Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers; TinyStories also passes with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
+| Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers and with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
 | Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Peak-memory profiling and independent physical devices pending |
 | Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Eight mixed requests with four clients and six early disconnects pass in each mode; sustained load and capacity limits pending |
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
-| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Instruction model works locally, through two CPU workers and in the browser; broader UI/error flows and standalone SDK distributions pending |
-| Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Verification runner added; investor recording pending |
+| Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Built browser client passes fresh key entry, invalid-key recovery, reload and real instruction streaming through the Python API; broader UI/error flows and standalone SDK distributions pending |
+| Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Built-client launcher passes real browser inference and cleanup; silent automated walkthrough recorded. A narrated investor presentation remains pending |
 | Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Pending |
 | Delivery | Focused regressions and required CI pass; reviewed PR; release artifacts match tested source; rollback instructions | Pending |
 | External validation | A pilot user can follow the instructions and reproduce the intended use case on independent hardware | Pending |
@@ -209,6 +209,36 @@ connection authenticated. The demo offers a connection prompt and limits
 Settings to browser-supported controls. The updated UI records capture
 Windows checks with both checkpoints; hosted confirmation of this UI change
 remains required. The desktop onboarding tour is bypassed by these checks.
+Hosted run 52607220071 at 1f3a6e50 now confirms fresh Settings credential
+entry, invalid-key refusal and correction, persistence and both real-model
+browser scenarios on Windows and Ubuntu. It passes 283 serving tests per
+platform. The committed hosted record identifies this newer run.
+
+The next wheel adds optional built-client serving at /app/ through --ui-dir.
+Static assets are public, while API routes retain their authentication and
+middleware. A regression checks the API lifecycle, path traversal refusal,
+missing assets and API authentication. The installed wheel passes 290 serving
+tests and core imports without Torch; all 730 Python/protocol files match
+the wheel. The Windows real-browser check passes production assets served
+directly by Python, without Vite, including same-origin requests with Origin
+intact. This is local browser delivery evidence; public hosting and reverse
+proxies remain unverified. See [the built-client record](validation/launch-web.json).
+The new commands in the runbook build once with Node.js, then run the browser
+client with the Python API. Hosted confirmation of this addition is pending.
+Workers now default to 127.0.0.1 in the CLI and runtime. Container recipes
+select their network bind explicitly; cluster join passes the address it
+registers. A live-socket regression checks the default bind. The broader CI
+at 1f3a6e50 failed two telemetry fixtures in each test matrix leg because
+they omitted credentials after inference permission enforcement; those
+fixtures now authenticate through the middleware. Focused source checks
+pass 136 tests, cluster CLI checks pass 21, and Helm/Kustomize structural
+checks pass 52. These groups overlap the serving selection. Bandit reports
+no new medium/high findings. Confirmation in general CI remains required.
+The built-client launcher also passes the real browser flow, timed shutdown,
+credential removal and exit of all three owned processes. A silent automated
+walkthrough captures Settings entry, actual inference and the worker table;
+its hash and single-run cached startup timing are in the updated launcher
+record. It is engineering evidence, not a narrated investor presentation.
 
 ## Reproduce the correctness smoke test
 

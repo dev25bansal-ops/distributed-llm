@@ -8,7 +8,25 @@ from types import SimpleNamespace
 import grpc
 import pytest
 
-from scripts.verify_launch import Verification
+from scripts.verify_launch import Verification, free_port
+from distllm.dist.node_service import NodeServer
+
+
+def test_node_server_defaults_to_a_live_loopback_listener(tmp_path):
+    with socket.socket() as api:
+        api.bind(("127.0.0.1", 0))
+        api.listen()
+        worker = NodeServer(
+            SimpleNamespace(node_id="default-listener"), port=free_port()
+        )
+        worker.start(use_tls=False)
+        try:
+            check = Verification(SimpleNamespace(), "default-listener", tmp_path)
+            check.api_port, check.grpc_port = api.getsockname()[1], worker._port
+            check.processes = [SimpleNamespace(pid=os.getpid())]
+            check.check_loopback_listeners()
+        finally:
+            worker.stop()
 
 
 @pytest.mark.parametrize("rpc_host", ("127.0.0.1", "0.0.0.0"))

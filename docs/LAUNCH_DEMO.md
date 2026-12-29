@@ -33,13 +33,17 @@ With Node.js 24 installed, run from the checkout:
 
 ~~~sh
 npm ci --prefix tauri
-python scripts/run_demo.py --ui
+python scripts/build_demo_ui.py
+python scripts/run_demo.py --built-ui tauri/dist
 ~~~
 
 The launcher uses SmolLM2-135M-Instruct at revision
 12fd25f77366fa6b3b4b768ec3050bf629380bac. Its two CPU workers own layers 0–14
 and 15–29. It waits for complete inference readiness, then prints the API and
-browser addresses. Copy the credential from .distllm/demo/api-key into browser
+browser addresses. The built client uses /app/ on the API's port; no Vite
+process runs during the demo. Node.js is needed for the build step. Keep the
+build directory and Python installation to run it later.
+Copy the credential from .distllm/demo/api-key into browser
 Settings and leave API Endpoint empty. Keep that credential out of recordings.
 Click Save Settings and wait for Connected to coordinator. A wrong key shows
 a connection error; correct it and save again to reconnect immediately.
@@ -51,12 +55,14 @@ The expected answer is: The capital of France is Paris.
 
 Stop with Ctrl+C. Add --offline after caching the checkpoint. Use --local to
 run one full model process, or --api-port 0 if another application uses port
-8000. Port 1420 must be available when --ui is requested. Process logs and a
+8000. Use --ui for the development frontend on port 1420 instead of --built-ui;
+that mode requires Node.js, installed frontend dependencies and an available
+port 1420. Process logs and a
 session.json status record are saved under .distllm/demo/. An existing
 credential file blocks reuse of that output directory; choose a fresh
 --output directory after an interrupted session.
 
-This is a development browser frontend. The launcher binds its API and RPC
+The launcher binds its API and RPC
 listeners to loopback and uses random cluster keys. Its gRPC connections are
 unencrypted. [TLS verification and configuration](TLS_DEPLOYMENT.md) cover a
 separate HTTPS and worker-TLS path. The model loader can load the full checkpoint before
@@ -65,6 +71,20 @@ extracting a worker's layers; this demo does not establish larger-model capacity
 The launcher opens a focused demo navigation with Chat, Cluster and Settings.
 Cluster shows each worker ID, layer range and reported health. The regular
 frontend navigation remains available when running npm run dev directly.
+
+To verify built assets, fresh API-key entry, authentication recovery and real
+instruction-model streaming through the API listener:
+
+~~~sh
+python scripts/verify_launch_ui.py --built-ui --model HuggingFaceTB/SmolLM2-135M-Instruct --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac --layers 30 --max-tokens 32 --prompt "What is the capital of France? Answer in one sentence." --expected-text "The capital of France is Paris."
+~~~
+
+The optional API flag --ui-dir points to a trusted build directory and serves
+it publicly at /app/. Build assets with base /app/ and configure
+DISTLLM_CSRF_ALLOWED_ORIGINS with the API's exact browser origin when running
+the API directly; the demo launcher sets its loopback origin. Model and admin
+requests continue to require API keys. Network hosting and reverse-proxy
+deployment have separate validation gates.
 
 ## Single-GPU validation
 
@@ -152,9 +172,9 @@ Terminal 3 starts the second worker:
 python -m distllm.dist.worker --config examples/launch/config.yaml --node-id demo-1 --model roneneldan/TinyStories-1M --start-layer 4 --end-layer 7 --total-layers 8 --device cpu --dtype float32 --port 50052 --coordinator-host 127.0.0.1 --coordinator-port 50050 --insecure
 ~~~
 
-The loopback-only demonstration uses unencrypted gRPC via --insecure. The
-worker listener binds all interfaces, so use an isolated development machine
-or firewall its ports. Configure and verify TLS before a network deployment.
+The loopback-only demonstration uses unencrypted gRPC via --insecure. Workers
+bind to 127.0.0.1 by default. For remote peers, explicitly set --host to the
+intended reachable interface and configure and verify TLS.
 
 In a client terminal, check readiness and send a request. PowerShell:
 

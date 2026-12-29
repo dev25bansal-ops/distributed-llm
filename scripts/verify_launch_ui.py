@@ -25,22 +25,27 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=16)
     parser.add_argument("--expected-text", help="Optional additional exact answer assertion")
     parser.add_argument("--demo-layout", action="store_true")
+    parser.add_argument("--built-ui", action="store_true", help="Serve the production build from the API instead of Vite")
+    parser.add_argument("--record-video", action="store_true", help="Save a silent browser walkthrough as demo.webm")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--frontend-dir", type=Path, default=root / "tauri")
     parser.add_argument("--browser-channel", help="Use an installed browser, e.g. chrome")
     parser.add_argument("--output", type=Path, default=Path(".distllm/validation/ui"))
     args = parser.parse_args()
+    if args.built_ui:
+        args.demo_layout = True
     if args.startup_timeout <= 0:
         parser.error("startup-timeout must be positive")
     if args.layers < 2 or not args.prompt.strip() or not 1 <= args.max_tokens <= 8192:
         parser.error("Require at least two layers, a nonempty prompt and 1 <= max-tokens <= 8192")
     frontend, output = args.frontend_dir.resolve(), args.output.resolve()
     # Fail before starting anything if another application owns the UI port.
-    with socket.socket() as listener:
-        if os.name != "nt":
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", 1420))
+    if not args.built_ui:
+        with socket.socket() as listener:
+            if os.name != "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 1420))
     output.mkdir(parents=True, exist_ok=True)
     report_path = output / "report.json"
     report_path.write_text(json.dumps({
@@ -70,6 +75,10 @@ def main():
         "DISTLLM_UI_OUTPUT": str(output),
         "DISTLLM_UI_FRONTEND_DIR": str(frontend),
         "DISTLLM_UI_BROWSER_CHANNEL": args.browser_channel or "",
+        "DISTLLM_CSRF_ALLOWED_ORIGINS": verification.base,
+        "DISTLLM_UI_URL": verification.base + "/app/" if args.built_ui else "http://127.0.0.1:1420",
+        "DISTLLM_UI_SERVING": "api" if args.built_ui else "vite",
+        "DISTLLM_UI_RECORD_VIDEO": "1" if args.record_video else "0",
     })
     for name in ("API_KEYS", "API_KEYS_FILE"):
         env.pop(name, None)
@@ -79,17 +88,24 @@ def main():
         browser_script = root / "tauri/scripts/verify-live.mjs"
         subprocess.run(["node", "--check", str(browser_script)], check=True, timeout=30)
         vite_script = frontend / "node_modules/vite/bin/vite.js"
+        build_dir = output / "web"
+        build_command = ["node", str(vite_script), "build"]
+        if args.built_ui:
+            build_command.extend(["--base", "/app/", "--outDir", str(build_dir)])
         with (output / "build.log").open("w", encoding="utf-8") as build_log:
-            subprocess.run(["node", str(vite_script), "build"], cwd=frontend, env=env,
+            subprocess.run(build_command, cwd=frontend, env=env,
                            stdout=build_log, stderr=subprocess.STDOUT, check=True, timeout=120)
         env["DISTLLM_UI_BUILD_VERIFIED"] = "1"
         config = Path(workspace.name) / "config.yaml"
         config.write_text("nodes: []\n", encoding="utf-8")
-        verification.spawn("server", "distllm.api.server", [
+        server_args = [
             "--config", str(config), "--model", args.model, "--dtype", "float32",
             "--host", "127.0.0.1", "--port", str(verification.api_port),
             "--coordinator-port", str(verification.grpc_port),
-        ], env, workspace.name)
+        ]
+        if args.built_ui:
+            server_args.extend(["--ui-dir", str(build_dir)])
+        verification.spawn("server", "distllm.api.server", server_args, env, workspace.name)
         verification.wait_for("server", lambda: verification.status("/health") == 200)
         for index in range(2):
             node_id = f"ui-{index}"
@@ -107,11 +123,12 @@ def main():
                 for node in verification.get("/admin/v1/nodes")["nodes"]
             ))
         verification.wait_for("readiness", lambda: verification.status("/ready") == 200)
-        vite_log = verification.logs.enter_context((output / "vite.log").open("w", encoding="utf-8"))
-        vite = subprocess.Popen(["node", str(vite_script), "--host", "127.0.0.1"],
-                                cwd=frontend, env=env, stdout=vite_log, stderr=subprocess.STDOUT)
-        verification.processes.append(vite)
-        verification.wait_for("UI", lambda: verification.http.open("http://127.0.0.1:1420").status == 200)
+        if not args.built_ui:
+            vite_log = verification.logs.enter_context((output / "vite.log").open("w", encoding="utf-8"))
+            vite = subprocess.Popen(["node", str(vite_script), "--host", "127.0.0.1"],
+                                    cwd=frontend, env=env, stdout=vite_log, stderr=subprocess.STDOUT)
+            verification.processes.append(vite)
+        verification.wait_for("UI", lambda: verification.http.open(env["DISTLLM_UI_URL"]).status == 200)
         subprocess.run(["node", str(browser_script)],
                        env=env, check=True, timeout=150)
         report = json.loads(report_path.read_text(encoding="utf-8"))

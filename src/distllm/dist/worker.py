@@ -94,7 +94,7 @@ class WorkerNode:
         compression_config=None,
         privacy_config: PrivacySplitConfig | None = None,
         vram_gb: float | None = None,
-        host: str = "0.0.0.0",
+        host: str = "127.0.0.1",
         coordinator_api_url: str | None = None,
     ):
         self.node_id = node_id
@@ -608,7 +608,8 @@ class WorkerNode:
         coordinator host.
         """
         import socket
-        if self.host not in ("0.0.0.0", "::", ""):
+        # Recognizing a wildcard value here does not bind a listening socket.
+        if self.host not in ("0.0.0.0", "::", ""):  # nosec B104
             return self.host
 
         def _is_bad(ip: str) -> bool:
