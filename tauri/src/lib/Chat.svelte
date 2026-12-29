@@ -5,6 +5,10 @@
   import InferenceMetrics from "./InferenceMetrics.svelte";
   import type { ChatMessage, ChatOptions, InferenceMetrics as Metrics } from "./types";
 
+  let { onOpenSettings }: { onOpenSettings?: () => void } = $props();
+  const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
+  let connected = $state(false);
+
   let messages = $state<ChatMessage[]>([]);
   let options = $state<ChatOptions>({
     temperature: 0.7,
@@ -21,19 +25,24 @@
   let messagesEl = $state<HTMLDivElement | null>(null);
   let inputEl = $state<HTMLTextAreaElement | null>(null);
 
-  let unsubscribe: (() => void) | undefined;
-
   onMount(() => {
-    unsubscribe = chatStore.subscribe((d) => {
+    const unsubscribeChat = chatStore.subscribe((d) => {
       messages = d.messages;
       streaming = d.streaming;
       metrics = d.metrics;
       error = d.error;
     });
+    const unsubscribeCluster = clusterStore.subscribe((d) => {
+      connected = !!d.cluster?.running && !!d.cluster.coordinator_addr;
+    });
     // Load saved options
     const saved = chatStore.getOptions();
     options = { ...saved };
     chatStore.updateOptions(saved);
+    return () => {
+      unsubscribeChat();
+      unsubscribeCluster();
+    };
   });
 
   // afterUpdate() was removed in runes mode. An $effect that reads `messages`
@@ -51,7 +60,9 @@
     const snap = clusterStore.getSnapshot();
     const addr = snap.cluster?.coordinator_addr;
     if (!addr) {
-      error = "No cluster running. Start or join a cluster first.";
+      error = demoMode
+        ? "Demo unavailable. Check the API key in Settings and keep the demo terminal running."
+        : "No cluster running. Start or join a cluster first.";
       return;
     }
     logStore.info("chat", `Inference request sent (${inputText.length} chars)`);
@@ -156,8 +167,14 @@
     {#if messages.length === 0}
       <div class="empty-chat">
         <div class="empty-icon">💬</div>
-        <p class="empty-title">Start a conversation</p>
-        <p class="empty-hint">Send a message to begin chatting with your distributed model.</p>
+        {#if demoMode && !connected}
+          <p class="empty-title">Connect to your demo</p>
+          <p class="empty-hint">Open Settings and enter the temporary API key from the credential file shown in your demo terminal.</p>
+          <button class="connection-btn" onclick={onOpenSettings}>Open connection settings</button>
+        {:else}
+          <p class="empty-title">Start a conversation</p>
+          <p class="empty-hint">Send a message to begin chatting with your distributed model.</p>
+        {/if}
       </div>
     {:else}
       {#each messages as msg (msg.id)}
@@ -183,7 +200,7 @@
       rows="1"
       bind:value={inputText}
       onkeydown={handleKeydown}
-      disabled={streaming}
+      disabled={streaming || (demoMode && !connected)}
     ></textarea>
     {#if streaming}
       <button class="send-btn stop" onclick={handleStop} title="Stop generating">■</button>
@@ -191,7 +208,7 @@
       <button
         class="send-btn"
         onclick={handleSend}
-        disabled={!inputText.trim()}
+        disabled={!inputText.trim() || (demoMode && !connected)}
         title="Send message"
       >➤</button>
     {/if}
@@ -199,6 +216,19 @@
 </div>
 
 <style>
+  .connection-btn {
+    margin-top: 16px;
+    padding: 10px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .connection-btn:hover {
+    border-color: var(--accent);
+  }
+
   .chat-page {
     display: flex;
     flex-direction: column;

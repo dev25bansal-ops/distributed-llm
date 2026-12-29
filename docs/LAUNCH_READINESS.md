@@ -194,6 +194,22 @@ restores it. The six-role matrix passes over HTTPS. This run did not include
 the browser, sustained load or peak-memory profiling. See
 [the GPU instruction record](validation/launch-gpu-instruction.json).
 
+Hosted run 52603871686 at c9bd5032 passes on Windows and Ubuntu 24.04:
+the installed wheel runs HTTPS/worker TLS, the role and short reliability
+checks, restart recovery, both checkpoints and consecutive browser checks.
+Each platform passes 283 serving regressions. This confirms both the POSIX
+port-reuse and mapped-loopback verifier fixes. The hosted record above now
+identifies this run; general repository CI remains a separate delivery gate.
+
+The browser checks now begin without a saved credential. Entering a wrong
+key through Settings shows a connection error and no running cluster;
+correcting it reconnects immediately, survives a reload and produces the
+expected streamed answer. Public health alone no longer marks a browser
+connection authenticated. The demo offers a connection prompt and limits
+Settings to browser-supported controls. The updated UI records capture
+Windows checks with both checkpoints; hosted confirmation of this UI change
+remains required. The desktop onboarding tour is bypassed by these checks.
+
 ## Reproduce the correctness smoke test
 
 From a checkout with Python 3.11 and the CLI/self-hosted extras installed:

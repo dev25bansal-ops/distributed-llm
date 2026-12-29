@@ -274,7 +274,7 @@
     {:else if currentPage === "cluster"}
       <Cluster initialAction={traySource} {connectAddr} />
     {:else if currentPage === "chat"}
-      <Chat />
+      <Chat onOpenSettings={() => navigate("settings")} />
     {:else if currentPage === "models"}
       <Models />
     {:else if currentPage === "benchmark"}

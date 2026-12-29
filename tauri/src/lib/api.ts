@@ -149,13 +149,17 @@ export async function getClusterStatus(): Promise<ClusterStatus> {
     return invoke<ClusterStatus>("get_cluster_status");
   }
 
-  // Browser: the coordinator's /health endpoint is the liveness signal.
+  // Browser: public liveness alone does not validate the saved credential.
+  // Model listing is available to authenticated users, including non-admins.
   // Never throw — cluster-store polls this every 3 s and expects a value.
   const base = apiBaseUrl();
   let running = false;
   try {
-    const res = await fetch(`${base}/health`);
-    running = res.ok;
+    const [health, models] = await Promise.all([
+      fetch(`${base}/health`),
+      fetch(`${base}/v1/models`, { headers: authHeaders() }),
+    ]);
+    running = health.ok && models.ok;
   } catch {
     running = false;
   }

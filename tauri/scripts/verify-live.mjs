@@ -22,17 +22,45 @@ const browser = await chromium.launch({
 let page;
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
-  await context.addInitScript(({ key }) => {
+  // Bypass the desktop tour, but start with no saved endpoint or credential.
+  await context.addInitScript(() => {
     localStorage.setItem("distllm_onboarded", "true");
-    localStorage.setItem("distllm_settings", JSON.stringify({ apiKey: key, apiEndpoint: "" }));
-  }, { key });
+  });
   page = await context.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  const missingKeyResponse = page.waitForResponse(r => r.url().endsWith("/v1/models") && r.request().method() === "GET");
   await page.goto("http://127.0.0.1:1420", { waitUntil: "networkidle" });
+  assert.equal((await missingKeyResponse).status(), 401, "Fresh browser must require a credential");
   if (process.env.DISTLLM_UI_DEMO === "1") {
     await expect(page.locator(".nav-item")).toHaveCount(3);
+    await expect(page.getByText("Connect to your demo", { exact: true })).toBeVisible();
+    await expect(page.getByPlaceholder("Type a message...")).toBeDisabled();
+    await page.getByRole("button", { name: "Open connection settings", exact: true }).click();
+    for (const title of ["Cluster", "Downloads", "Notifications", "Software Updates"]) {
+      await expect(page.getByRole("heading", { name: title, exact: true })).toHaveCount(0);
+    }
+  } else {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
   }
+  const credentialInput = page.getByLabel("API Key", { exact: true });
+  await expect(credentialInput).toHaveAttribute("type", "password");
+  await credentialInput.fill("distllm-ui-invalid-key");
+  const wrongKeyResponse = page.waitForResponse(r => r.url().endsWith("/v1/models") && r.request().method() === "GET");
+  await page.getByRole("button", { name: "Save Settings", exact: true }).click();
+  assert.equal((await wrongKeyResponse).status(), 401, "Invalid credential must be rejected");
+  await expect(page.getByText("Could not connect. Check the API endpoint and key, then save again.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cluster", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Cluster Running", exact: true })).toHaveCount(0);
+  await expect(page.locator(".worker-row")).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await credentialInput.fill(key);
+  await page.getByRole("button", { name: "Save Settings", exact: true }).click();
+  await expect(page.getByText("Connected to coordinator", { exact: true })).toBeVisible({ timeout: 10000 });
+  // Reload proves settings persist without an injected credential or endpoint.
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "Cluster", exact: true }).click();
+  await expect(page.locator(".worker-row")).toHaveCount(2, { timeout: 10000 });
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByTitle("Settings", { exact: true }).click();
   await page.getByLabel("System Prompt", { exact: true }).fill("");
@@ -79,14 +107,17 @@ try {
     completion: answer, worker_layers: expectedRanges, demo_layout: process.env.DISTLLM_UI_DEMO === "1",
     scope: "Svelte UI in Vite browser mode with two real CPU workers on one host",
     checks: [...(process.env.DISTLLM_UI_BUILD_VERIFIED === "1" ? ["production UI build"] : []),
-      "configured API key", "real model resolution",
+      "fresh browser requires API key", "invalid key rejected without displaying a running cluster",
+      "API key entered through Settings", "credential correction reconnects immediately",
+      "saved credential survives page reload", "real model resolution",
       "zero temperature preserved", "empty system prompt omitted", "real SSE completion",
       "greedy UI/HTTP equality", "two workers and their layer ranges displayed", "no unhandled browser errors"],
   }, null, 2) + "\n");
   console.log("Real-model UI streaming verification passed");
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(output, "failure.png"), fullPage: true }).catch(() => {});
-  throw error;
+  // Playwright can include fill arguments in its errors; never emit the key.
+  throw new Error(String(error.stack || error).replaceAll(key, "[redacted]"));
 } finally {
   await browser.close();
 }

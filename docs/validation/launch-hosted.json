@@ -1,235 +1,465 @@
 {
   "status": "completed",
   "conclusion": "success",
-  "headSha": "62d73107a1e5c3f4a644a6a3be67e9974d81c5ea",
-  "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52582141242",
-  "run_id": 52582141242,
+  "headSha": "c9bd5032e7e38d390912b3055a17160db8b5b865",
+  "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52603871686",
+  "run_id": 52603871686,
   "scope": "Hosted CPU runners; each uses two worker processes on one host",
   "jobs": [
     {
       "name": "wheel-inference (ubuntu-24.04)",
       "conclusion": "success",
-      "completed_at": "2026-12-29T18:10:25Z",
-      "steps": [
+      "completed_at": "2026-12-29T20:14:15Z",
+      "serving_regressions_passed": 283,
+      "scenarios": [
         {
-          "name": "Set up job",
-          "conclusion": "success"
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "versions": {
+            "distributed-llm": "0.7.0",
+            "torch": "2.16.0+cpu",
+            "transformers": "5.13.1",
+            "grpcio": "1.86.1",
+            "protobuf": "7.37.1"
+          },
+          "local_distributed_greedy_match": true,
+          "results": [
+            {
+              "mode": "local",
+              "passed": true,
+              "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
+              "completion": {
+                "id": "chatcmpl-b766f9a577fc",
+                "object": "chat.completion",
+                "created": 1798575057,
+                "model": "roneneldan/TinyStories-1M",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": ", there was a little girl named Lily. She loved to play outside and explore",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 6,
+                  "completion_tokens": 16,
+                  "total_tokens": 22
+                },
+                "generation_time": 0.06
+              }
+            },
+            {
+              "mode": "distributed",
+              "passed": true,
+              "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
+              "completion": {
+                "id": "chatcmpl-03d2e041c323",
+                "object": "chat.completion",
+                "created": 1798575080,
+                "model": "roneneldan/TinyStories-1M",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": ", there was a little girl named Lily. She loved to play outside and explore",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 6,
+                  "completion_tokens": 16,
+                  "total_tokens": 22
+                },
+                "generation_time": 3.414
+              }
+            }
+          ]
         },
         {
-          "name": "Run actions/checkout@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run actions/setup-python@v5",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run ./.github/actions/generate-protobuf",
-          "conclusion": "success"
-        },
-        {
-          "name": "Build wheel through source distribution",
-          "conclusion": "success"
-        },
-        {
-          "name": "Install core and CLI from wheel",
-          "conclusion": "success"
-        },
-        {
-          "name": "Verify serving imports without the ML stack",
-          "conclusion": "success"
-        },
-        {
-          "name": "Install CPU inference dependencies",
-          "conclusion": "success"
-        },
-        {
-          "name": "Exercise real local and distributed inference",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run serving regressions against the installed wheel",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run actions/setup-node@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Install browser verification dependencies",
-          "conclusion": "success"
-        },
-        {
-          "name": "Exercise real browser streaming",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run actions/upload-artifact@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Post Run actions/setup-node@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Post Run actions/setup-python@v5",
-          "conclusion": "success"
-        },
-        {
-          "name": "Post Run actions/checkout@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Complete job",
-          "conclusion": "success"
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "versions": {
+            "distributed-llm": "0.7.0",
+            "torch": "2.16.0+cpu",
+            "transformers": "5.13.1",
+            "grpcio": "1.86.1",
+            "protobuf": "7.37.1"
+          },
+          "local_distributed_greedy_match": true,
+          "results": [
+            {
+              "mode": "local",
+              "passed": true,
+              "completion": {
+                "id": "chatcmpl-7404ab47465b",
+                "object": "chat.completion",
+                "created": 1798575123,
+                "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": "The capital of France is Paris.",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 42,
+                  "completion_tokens": 7,
+                  "total_tokens": 49
+                },
+                "generation_time": 0.505
+              }
+            },
+            {
+              "mode": "distributed",
+              "passed": true,
+              "completion": {
+                "id": "chatcmpl-c840b64be228",
+                "object": "chat.completion",
+                "created": 1798575142,
+                "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": "The capital of France is Paris.",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 42,
+                  "completion_tokens": 7,
+                  "total_tokens": 49
+                },
+                "generation_time": 2.289
+              }
+            }
+          ]
         }
       ],
-      "versions": {
-        "distributed-llm": "0.7.0",
-        "torch": "2.16.0+cpu",
-        "transformers": "5.13.1",
-        "grpcio": "1.86.1",
-        "protobuf": "7.37.1"
-      },
-      "model": "roneneldan/TinyStories-1M",
-      "revision": "77f1b168e219585646439073245fe87e56b3023e",
-      "local_distributed_greedy_match": true,
-      "browser": {
-        "passed": true,
-        "created_at": "2026-12-29T18:10:18.667Z",
-        "errors": [],
-        "browser": "148.0.7778.96",
-        "model": "roneneldan/TinyStories-1M",
-        "revision": "77f1b168e219585646439073245fe87e56b3023e",
-        "completion": ", there was a little girl named Lily. She loved to play outside and explore",
-        "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
-        "checks": [
-          "production UI build",
-          "configured API key",
-          "real model resolution",
-          "zero temperature preserved",
-          "empty system prompt omitted",
-          "real SSE completion",
-          "greedy UI/HTTP equality",
-          "two workers displayed",
-          "no unhandled browser errors"
-        ]
-      }
+      "browser": [
+        {
+          "passed": true,
+          "created_at": "2026-12-29T20:13:42.297Z",
+          "errors": [],
+          "browser": "148.0.7778.96",
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "prompt": "Once upon a time",
+          "max_tokens": 16,
+          "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+          "worker_layers": [
+            "0-3",
+            "4-7"
+          ],
+          "demo_layout": false,
+          "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+          "checks": [
+            "production UI build",
+            "configured API key",
+            "real model resolution",
+            "zero temperature preserved",
+            "empty system prompt omitted",
+            "real SSE completion",
+            "greedy UI/HTTP equality",
+            "two workers and their layer ranges displayed",
+            "no unhandled browser errors"
+          ]
+        },
+        {
+          "passed": true,
+          "created_at": "2026-12-29T20:14:08.306Z",
+          "errors": [],
+          "browser": "148.0.7778.96",
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "prompt": "What is the capital of France? Answer in one sentence.",
+          "max_tokens": 32,
+          "completion": "The capital of France is Paris.",
+          "worker_layers": [
+            "0-14",
+            "15-29"
+          ],
+          "demo_layout": true,
+          "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+          "checks": [
+            "production UI build",
+            "configured API key",
+            "real model resolution",
+            "zero temperature preserved",
+            "empty system prompt omitted",
+            "real SSE completion",
+            "greedy UI/HTTP equality",
+            "two workers and their layer ranges displayed",
+            "no unhandled browser errors"
+          ]
+        }
+      ]
     },
     {
       "name": "wheel-inference (windows-latest)",
       "conclusion": "success",
-      "completed_at": "2026-12-29T18:15:58Z",
-      "steps": [
+      "completed_at": "2026-12-29T20:16:18Z",
+      "serving_regressions_passed": 283,
+      "scenarios": [
         {
-          "name": "Set up job",
-          "conclusion": "success"
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "versions": {
+            "distributed-llm": "0.7.0",
+            "torch": "2.16.0+cpu",
+            "transformers": "5.13.1",
+            "grpcio": "1.86.1",
+            "protobuf": "7.37.1"
+          },
+          "local_distributed_greedy_match": true,
+          "results": [
+            {
+              "mode": "local",
+              "passed": true,
+              "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
+              "completion": {
+                "id": "chatcmpl-dc547d1f1f7f",
+                "object": "chat.completion",
+                "created": 1798575097,
+                "model": "roneneldan/TinyStories-1M",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": ", there was a little girl named Lily. She loved to play outside and explore",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 6,
+                  "completion_tokens": 16,
+                  "total_tokens": 22
+                },
+                "generation_time": 0.047
+              }
+            },
+            {
+              "mode": "distributed",
+              "passed": true,
+              "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
+              "completion": {
+                "id": "chatcmpl-9a1560d4bb95",
+                "object": "chat.completion",
+                "created": 1798575114,
+                "model": "roneneldan/TinyStories-1M",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": ", there was a little girl named Lily. She loved to play outside and explore",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 6,
+                  "completion_tokens": 16,
+                  "total_tokens": 22
+                },
+                "generation_time": 0.537
+              }
+            }
+          ]
         },
         {
-          "name": "Run actions/checkout@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run actions/setup-python@v5",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run ./.github/actions/generate-protobuf",
-          "conclusion": "success"
-        },
-        {
-          "name": "Build wheel through source distribution",
-          "conclusion": "success"
-        },
-        {
-          "name": "Install core and CLI from wheel",
-          "conclusion": "success"
-        },
-        {
-          "name": "Verify serving imports without the ML stack",
-          "conclusion": "success"
-        },
-        {
-          "name": "Install CPU inference dependencies",
-          "conclusion": "success"
-        },
-        {
-          "name": "Exercise real local and distributed inference",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run serving regressions against the installed wheel",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run actions/setup-node@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Install browser verification dependencies",
-          "conclusion": "success"
-        },
-        {
-          "name": "Exercise real browser streaming",
-          "conclusion": "success"
-        },
-        {
-          "name": "Run actions/upload-artifact@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Post Run actions/setup-node@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Post Run actions/setup-python@v5",
-          "conclusion": "success"
-        },
-        {
-          "name": "Post Run actions/checkout@v4",
-          "conclusion": "success"
-        },
-        {
-          "name": "Complete job",
-          "conclusion": "success"
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "versions": {
+            "distributed-llm": "0.7.0",
+            "torch": "2.16.0+cpu",
+            "transformers": "5.13.1",
+            "grpcio": "1.86.1",
+            "protobuf": "7.37.1"
+          },
+          "local_distributed_greedy_match": true,
+          "results": [
+            {
+              "mode": "local",
+              "passed": true,
+              "completion": {
+                "id": "chatcmpl-02622092df3b",
+                "object": "chat.completion",
+                "created": 1798575152,
+                "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": "The capital of France is Paris.",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 42,
+                  "completion_tokens": 7,
+                  "total_tokens": 49
+                },
+                "generation_time": 0.321
+              }
+            },
+            {
+              "mode": "distributed",
+              "passed": true,
+              "completion": {
+                "id": "chatcmpl-d07cf87acacb",
+                "object": "chat.completion",
+                "created": 1798575169,
+                "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+                "choices": [
+                  {
+                    "index": 0,
+                    "message": {
+                      "role": "assistant",
+                      "content": "The capital of France is Paris.",
+                      "name": null,
+                      "tool_calls": null,
+                      "tool_call_id": null,
+                      "function_call": null
+                    },
+                    "delta": null,
+                    "finish_reason": "stop"
+                  }
+                ],
+                "usage": {
+                  "prompt_tokens": 42,
+                  "completion_tokens": 7,
+                  "total_tokens": 49
+                },
+                "generation_time": 2.433
+              }
+            }
+          ]
         }
       ],
-      "versions": {
-        "distributed-llm": "0.7.0",
-        "torch": "2.16.0+cpu",
-        "transformers": "5.13.1",
-        "grpcio": "1.86.1",
-        "protobuf": "7.37.1"
-      },
-      "model": "roneneldan/TinyStories-1M",
-      "revision": "77f1b168e219585646439073245fe87e56b3023e",
-      "local_distributed_greedy_match": true,
-      "browser": {
-        "passed": true,
-        "created_at": "2026-12-29T18:15:51.530Z",
-        "errors": [],
-        "browser": "148.0.7778.96",
-        "model": "roneneldan/TinyStories-1M",
-        "revision": "77f1b168e219585646439073245fe87e56b3023e",
-        "completion": ", there was a little girl named Lily. She loved to play outside and explore",
-        "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
-        "checks": [
-          "production UI build",
-          "configured API key",
-          "real model resolution",
-          "zero temperature preserved",
-          "empty system prompt omitted",
-          "real SSE completion",
-          "greedy UI/HTTP equality",
-          "two workers displayed",
-          "no unhandled browser errors"
-        ]
-      }
+      "browser": [
+        {
+          "passed": true,
+          "created_at": "2026-12-29T20:15:54.675Z",
+          "errors": [],
+          "browser": "148.0.7778.96",
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "prompt": "Once upon a time",
+          "max_tokens": 16,
+          "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+          "worker_layers": [
+            "0-3",
+            "4-7"
+          ],
+          "demo_layout": false,
+          "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+          "checks": [
+            "production UI build",
+            "configured API key",
+            "real model resolution",
+            "zero temperature preserved",
+            "empty system prompt omitted",
+            "real SSE completion",
+            "greedy UI/HTTP equality",
+            "two workers and their layer ranges displayed",
+            "no unhandled browser errors"
+          ]
+        },
+        {
+          "passed": true,
+          "created_at": "2026-12-29T20:16:14.338Z",
+          "errors": [],
+          "browser": "148.0.7778.96",
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "prompt": "What is the capital of France? Answer in one sentence.",
+          "max_tokens": 32,
+          "completion": "The capital of France is Paris.",
+          "worker_layers": [
+            "0-14",
+            "15-29"
+          ],
+          "demo_layout": true,
+          "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
+          "checks": [
+            "production UI build",
+            "configured API key",
+            "real model resolution",
+            "zero temperature preserved",
+            "empty system prompt omitted",
+            "real SSE completion",
+            "greedy UI/HTTP equality",
+            "two workers and their layer ranges displayed",
+            "no unhandled browser errors"
+          ]
+        }
+      ]
     }
   ],
+  "checks": [
+    "sdist-to-wheel build and isolated installation",
+    "core imports without ML stack",
+    "HTTPS and worker TLS with trust/hostname refusal checks",
+    "six-role access-control matrix",
+    "short mixed-load and disconnect cleanup",
+    "worker loss and restart recovery",
+    "loopback listener validation on both operating systems",
+    "consecutive real-model browser checks"
+  ],
   "limits": [
-    "Predates the later live concurrency/disconnect extension",
     "No GPU or multiple physical machines in this workflow",
-    "General repository CI is separate and must be reviewed before merge"
+    "General repository CI is separate and must be reviewed before merge",
+    "UI credential was preloaded at this hosted revision; fresh Settings-entry evidence is recorded separately"
   ]
 }

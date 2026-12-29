@@ -41,6 +41,8 @@ The launcher uses SmolLM2-135M-Instruct at revision
 and 15–29. It waits for complete inference readiness, then prints the API and
 browser addresses. Copy the credential from .distllm/demo/api-key into browser
 Settings and leave API Endpoint empty. Keep that credential out of recordings.
+Click Save Settings and wait for Connected to coordinator. A wrong key shows
+a connection error; correct it and save again to reconnect immediately.
 The key is removed when the launcher stops.
 
 In Chat, clear System Prompt, set Temperature to 0 and Max Tokens to 32, and

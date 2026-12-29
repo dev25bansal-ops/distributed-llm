@@ -1,37 +1,51 @@
 {
   "passed": true,
-  "created_at": "2026-12-29T17:53:55.038Z",
+  "created_at": "2026-12-29T20:18:52.759Z",
   "errors": [],
   "browser": "159.0.8154.113",
   "model": "roneneldan/TinyStories-1M",
   "revision": "77f1b168e219585646439073245fe87e56b3023e",
+  "prompt": "Once upon a time",
+  "max_tokens": 16,
   "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+  "worker_layers": [
+    "0-3",
+    "4-7"
+  ],
+  "demo_layout": false,
   "scope": "Svelte UI in Vite browser mode with two real CPU workers on one host",
   "checks": [
     "production UI build",
-    "configured API key",
+    "fresh browser requires API key",
+    "invalid key rejected without displaying a running cluster",
+    "API key entered through Settings",
+    "credential correction reconnects immediately",
+    "saved credential survives page reload",
     "real model resolution",
     "zero temperature preserved",
     "empty system prompt omitted",
     "real SSE completion",
     "greedy UI/HTTP equality",
-    "two workers displayed",
+    "two workers and their layer ranges displayed",
     "no unhandled browser errors"
   ],
   "platform": "Windows",
   "python": "3.11.9",
   "installed_wheel": true,
-  "frontend_dependency_audit": {
-    "info": 0,
-    "low": 0,
-    "moderate": 0,
-    "high": 0,
-    "critical": 0,
-    "total": 0
-  },
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "sha256": "21732ea701acc6fef0e14d6f78717c0c400db64246d8452b3f8cc5fd2ae2f578"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "sha256": "1f883050e3478f942571232c81924347985348cd5409e9babe5f2249d37a366d"
+    }
+  ],
   "limits": [
     "Vite development proxy; production web deployment unverified",
-    "desktop binary and other UI workflows unverified",
-    "one host using CPU workers and a story-completion checkpoint"
+    "Desktop binary and other UI workflows unverified",
+    "One host using two CPU layer workers",
+    "Desktop onboarding tour bypassed; API credential entered through the visible Settings form"
   ]
 }
