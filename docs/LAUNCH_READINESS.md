@@ -19,7 +19,7 @@ release. Published release tags must remain fixed. Changes go through PRs.
 | Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Installed wheel verified with TinyStories-1M and SmolLM2-135M-Instruct; see validation records below |
 | Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers and with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
 | Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Peak-memory profiling and independent physical devices pending |
-| Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Eight mixed requests with four clients and six early disconnects pass in each mode; sustained load and capacity limits pending |
+| Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Four-client mixed traffic passes three minutes per mode with owned-tree RSS sampling; long-term load, saturation and runtime capacity limits pending |
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
 | Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Built browser client passes fresh key entry, invalid-key recovery, reload and real instruction streaming through the Python API; broader UI/error flows and standalone SDK distributions pending |
 | Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Built-client launcher passes real browser inference and cleanup; silent automated walkthrough recorded. A narrated investor presentation remains pending |
@@ -224,7 +224,8 @@ directly by Python, without Vite, including same-origin requests with Origin
 intact. This is local browser delivery evidence; public hosting and reverse
 proxies remain unverified. See [the built-client record](validation/launch-web.json).
 The new commands in the runbook build once with Node.js, then run the browser
-client with the Python API. Hosted confirmation of this addition is pending.
+client with the Python API. Hosted run 52617303466 at a2ed77ea confirms the
+built-client flow on Windows and Ubuntu, with 290 serving tests per platform.
 Workers now default to 127.0.0.1 in the CLI and runtime. Container recipes
 select their network bind explicitly; cluster join passes the address it
 registers. A live-socket regression checks the default bind. The broader CI
@@ -239,6 +240,23 @@ credential removal and exit of all three owned processes. A silent automated
 walkthrough captures Settings entry, actual inference and the worker table;
 its hash and single-run cached startup timing are in the updated launcher
 record. It is engineering evidence, not a narrated investor presentation.
+
+The extended CPU probe passes three minutes of mixed JSON/SSE traffic with
+four clients in each mode: 461 local completions and 295 distributed
+completions. Every answer matches the greedy baseline. One-second sampling
+includes each owned launcher and all its descendants; sampled RSS growth
+stays below 24 MiB per owned tree in this run, within a declared 256 MiB
+test envelope. Readiness, a fresh completion and worker restart pass afterward.
+This does not enforce an allocation cap or establish transient peak memory,
+long-term leak absence, saturation capacity or larger-model behavior. See
+[load evidence](validation/launch-load.json) and scripts/verify_launch_load.py.
+
+General CI at a2ed77ea found that the separate integration Compose recipe
+still used worker loopback defaults. Its worker commands now select a network
+bind, and four recipe regressions cover the regular and integration Compose
+stacks. Integration workflows wait for authenticated /ready instead of public
+health before testing inference. The installed serving selection now passes
+294 tests locally. Hosted confirmation of these follow-ups remains required.
 
 ## Reproduce the correctness smoke test
 

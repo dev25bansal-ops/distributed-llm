@@ -86,6 +86,24 @@ the API directly; the demo launcher sets its loopback origin. Model and admin
 requests continue to require API keys. Network hosting and reverse-proxy
 deployment have separate validation gates.
 
+## Extended CPU load probe
+
+After the short correctness check passes, run:
+
+~~~sh
+python scripts/verify_launch_load.py --offline --tls --revision 77f1b168e219585646439073245fe87e56b3023e --output .distllm/validation/load
+~~~
+
+This runs four clients mixing JSON and SSE for three minutes in each mode,
+using distinct seeds to bypass response deduplication. It checks greedy
+output, response IDs, readiness and a fresh request afterward. It samples
+each owned process and its descendants once per second and fails if an
+owned tree's sampled RSS grows more than 256 MiB from its warmed baseline.
+RSS sums can count shared pages more than once and miss short allocation
+peaks. The probe does not enforce a runtime memory limit or establish
+long-term leak absence, large-model capacity or production throughput.
+See extended-load.json in each mode's output directory.
+
 ## Single-GPU validation
 
 The clean Windows CUDA check uses Torch 2.14.1+cu130, Transformers 5.13.1 and
