@@ -15,6 +15,9 @@ with private conversations, explicit shared chats and API access. See the
 [privacy model](docs/PRIVACY_MODEL.md) for trust boundaries. The current
 preview uses one physical computer; ordinary worker execution requires
 trust in the administrators of participating machines.
+Admin-managed [API keys](docs/API_KEYS.md) now use durable verification
+storage by default in the server, with optional expiry and restart-safe
+revocation. Personal accounts and conversation permissions remain open work.
 
 ## Start with a reproducible check
 

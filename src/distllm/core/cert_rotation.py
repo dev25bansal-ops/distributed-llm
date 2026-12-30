@@ -267,60 +267,23 @@ class ApiKeyRotator:
         Returns:
             New key string, or None if key_id not found.
         """
-        import hashlib
         import secrets
 
         if self._key_store is None:
             return None
 
-        # Find the existing key
-        keys = self._key_store.list_keys()
-        target = None
-        for k in keys:
-            if k.get("key_id") == key_id:
-                target = k
-                break
-
-        if target is None:
-            logger.warning(f"Key '{key_id}' not found for rotation")
-            return None
-
         # Generate new key
         new_key = secrets.token_urlsafe(self._key_length)
-
-        # SECURITY FIX: list_keys() exposes only key_id/role/label, so the old
-        # key's HASH must come from the store directly; and the new key must be
-        # REGISTERED so it actually authenticates.  Previously the old hash was
-        # recorded as "" (never matching) and the new key was never added, so
-        # rotation was a no-op that kept the compromised key valid forever.
-        #
-        # The read-retire-add sequence runs under _lock so two concurrent
-        # rotates of the same key_id serialize: otherwise both would read the
-        # same old hash, both retire it, and each would add an unreired
-        # replacement — leaving an intermediate key valid forever.
+        # The store transaction also serializes sibling API processes and
+        # preserves user expiry. A failed write cannot retire only the old
+        # credential or leave an untracked replacement in memory.
         with self._lock:
-            old_hash = self._key_store.get_latest_key_hash(key_id) or ""
             retire_at = time.time() + self._grace_period_s
-
-            # Store old key (hash) with expiry — it stays valid for the grace
-            # period because its entry remains in the store.
+            old_hash = self._key_store.rotate_key(key_id, new_key, retire_at)
+            if old_hash is None:
+                logger.warning(f"Key '{key_id}' not found or expired for rotation")
+                return None
             self._rotated_keys[key_id] = (old_hash, retire_at)
-
-            # SECURITY: mark the OLD key as expiring at the end of the grace
-            # period, so the store's auth boundary stops accepting it once the
-            # grace elapses.  Previously nothing ever retired the old entry.
-            if old_hash:
-                self._key_store.retire_key_hash(old_hash, retire_at)
-
-            # Register the replacement key (same key_id, so the identity
-            # persists).  Added under the same lock, after the old key is
-            # marked, so it is never accidentally retired.
-            self._key_store.add_key(
-                new_key,
-                role=target.get("role", "admin"),
-                label=target.get("label", "") or key_id,
-                key_id=key_id,
-            )
 
         # Ensure the cleanup thread actually retires old keys on schedule.
         self._ensure_cleanup_thread()

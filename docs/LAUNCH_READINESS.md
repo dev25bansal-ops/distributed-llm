@@ -13,6 +13,16 @@ product capabilities require their own validation and are not implied by
 the existing serving checks. The [review deck](DistLLM-Pitch-Deck.pdf) now
 uses measured scope and replaces the historical unsupported claims.
 
+The current source also adds [durable admin-managed keys](API_KEYS.md):
+default local verification storage, optional expiry, atomic rotation,
+cross-store cache invalidation, last-admin protection and explicit storage
+failure responses. Settings now offers creation, masked one-time display,
+expiry, listing and confirmed revocation. Source and installed-wheel
+regressions, real three-start API-process probes and real-model inference
+checks pass; see [the key record](validation/launch-api-keys.json) for exact
+scope and browser results. Hosted confirmation of this new change is
+pending; user identity and conversation ACLs remain incomplete.
+
 ## Implementation baseline
 
 Work starts from release commit 6e41f34a (0.7.0), on branch launch/readiness.
@@ -39,8 +49,10 @@ These sequential observations are not concurrent capacity or memory bounds.
 See [the loading record](validation/launch-selective-loading.json).
 At e55a9112, installed-package run 52734036137 passes both Windows and Ubuntu,
 including the newer evaluator/loader regressions and real-model inference.
-Container API run 52734035992 also passes. Broad CI run 52734036054 is still
-running at the time of this update; its finished jobs have no failures.
+Container API run 52734035992 also passes. Broad CI run 52734036054 now
+passes all 35 jobs, including the CUDA builds/scans and dependent load test.
+The [hosted record](validation/launch-hosted-e55a9112.json) retains those
+results; they precede the durable-key change.
 
 Earlier retained evidence follows.
 
@@ -125,7 +137,8 @@ Benchmark loading no longer substitutes toy data, and judge failures no
 longer become answer-length scores. MMLU choices/reference labels and GSM8K
 final-answer parsing are preserved. HumanEval, MT-Bench and Arena return
 explicit unavailable reports pending their actual protocols. The new
-evaluation workflow checks still need hosted confirmation.
+evaluation workflow checks passed the later installed-package hosted run
+52734036137 at e55a9112.
 
 The first implementation pass reproduced and fixed these integration failures:
 

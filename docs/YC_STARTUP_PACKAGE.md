@@ -58,6 +58,7 @@ general assistant quality or a customer workflow succeeding.
 | Custom JSONL evaluator | Real local/two-worker execution, workload hash, saved predictions and failure exits; fictional triage scores 0/6 with SmolLM2 and 3/6 with Qwen, both failing the illustrative gate |
 | Selective stage loading | Common dense safetensors checkpoints avoid full model loading; isolated Qwen CPU observations show about 2.17 GiB peak process RSS versus 3.17 GiB full extraction |
 | Bounded Qwen GPU probe | Four clients, 175 accepted short requests in 183.359 s; p95 4.734 s; one shared GPU, not a production throughput result |
+| Durable admin-managed API keys | Salted verification records, optional expiry and real API-process restart/revocation checks; account/workspace/model scopes remain planned |
 
 Read [launch readiness](LAUNCH_READINESS.md) and its linked JSON records for
 exact tested commits, artifact hashes, dependency versions and remaining gates.

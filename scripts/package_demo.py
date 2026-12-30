@@ -57,6 +57,7 @@ def main() -> int:
         "scripts/verify_launch_load.py",
         "scripts/verify_launch_resources.py",
         "scripts/verify_model_loading.py",
+        "scripts/verify_key_persistence.py",
         "scripts/verify_launch_proxy.py",
         "scripts/verify_launch_ui.py",
         "scripts/launch_tls.py",
@@ -71,6 +72,11 @@ def main() -> int:
         "docs/YC_STARTUP_PACKAGE.md",
         "docs/demo-script.md",
         "docs/EVALUATION.md",
+        "docs/API_KEYS.md",
+        "docs/PRODUCT_ROADMAP.md",
+        "docs/PRIVACY_MODEL.md",
+        "docs/DistLLM-Pitch-Deck.pptx",
+        "docs/DistLLM-Pitch-Deck.pdf",
         "examples/evaluation/support-triage.jsonl",
     ]
     include += [

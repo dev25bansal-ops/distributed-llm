@@ -51,10 +51,18 @@ validated on the available RTX 5060 Laptop GPU.
 - `src/distllm/api/routes/api_keys.py` restricts management to admin, returns
   a generated raw key once and delegates salted verification storage to
   `src/distllm/core/api_key_store.py`. Its request has label and role, not
-  account, workspace/model scope, user-selected expiry or budget.
-- The reviewed `add_key`/`remove_key` mutate the in-memory store. Persistence
-  and restart-safe revocation must be designed for user key management; the
-  bootstrap credential file serves a different purpose.
+  account, workspace/model scope or budget. Creation now accepts an optional
+  future timezone-aware expiry.
+- The initial audit found memory-only mutations. The new server default uses
+  an authoritative local SQLite key database with transactional changes,
+  expiry and restart-safe revocation checks. Raw keys are returned once;
+  verification records are persisted. The bootstrap credential file serves a
+  different purpose. See [key operations](API_KEYS.md); user-owned key
+  management still requires account/workspace identity and scope enforcement.
+- Settings now manages admin-issued keys. Newly generated secrets are masked,
+  cleared on dismissal/navigation/connection changes, and are not automatically
+  saved in browser storage. Explicitly saving a key as the active connection
+  credential still uses the existing localStorage setting described above.
 - HTTPS/worker-TLS and negative credential checks pass in the retained
   single-computer verifier. This is transport evidence, not host-admin
   confidentiality or production certificate-operation evidence.

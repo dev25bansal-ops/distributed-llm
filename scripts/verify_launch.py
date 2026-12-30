@@ -269,6 +269,32 @@ class Verification:
             disconnect_requests=6, disconnect_cleanup_seconds=cleanup_seconds, rss_after_bytes=owned_memory(),
         )
 
+    def check_delegated_key(self, payload, expected):
+        """A newly issued restricted credential must execute real inference."""
+        expiry = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)).isoformat()
+        with self.request("/v1/api-keys", {
+            "label": "launch-inference-check", "role": "inference-only", "expires_at": expiry,
+        }) as response:
+            created = json.load(response)
+        self.check("API issues a durable inference credential", created["persistent"] is True)
+        delegated = created["key"]
+        try:
+            with self.request("/v1/chat/completions", payload, auth=delegated) as response:
+                answer = json.load(response)
+            self.check("generated inference key returns matching real output",
+                       answer["choices"][0]["message"]["content"] == expected)
+            self.check("generated inference key cannot manage credentials",
+                       self.status("/v1/api-keys", auth=delegated) == 403)
+        finally:
+            request = urllib.request.Request(
+                self.base + f"/v1/api-keys/{created['id']}", method="DELETE",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+            )
+            with self.http.open(request, timeout=30) as response:
+                self.check("generated inference key is revoked", response.status == 200)
+        self.check("revoked generated key cannot invoke inference",
+                   self.status("/v1/chat/completions", payload, auth=delegated) == 401)
+
     def stop(self, proc):
         """Stop only this runner's child and its descendants."""
         if proc.poll() is not None:
@@ -414,6 +440,7 @@ class Verification:
                 "DISTLLM_COORDINATOR_API_URL": self.base,
                 "DISTLLM_PIPELINE_TLS": "1" if self.tls_paths else "0",
                 "DISTLLM_DATA_DIR": str(Path(temp) / "data"),
+                "DISTLLM_API_KEYS_DB": str(Path(temp) / "data/api-keys.sqlite3"),
                 "CUDA_VISIBLE_DEVICES": "0" if getattr(self.args, "device", "cpu") == "cuda:0" else "-1",
                 "OMP_NUM_THREADS": "2",
                 "MKL_NUM_THREADS": "2", "TOKENIZERS_PARALLELISM": "false",
@@ -509,6 +536,8 @@ class Verification:
             self.check("OpenAI completion envelope", answer["object"] == "chat.completion" and bool(answer["id"]))
             self.check("token usage recorded", answer["usage"]["completion_tokens"] > 0)
             self.result["completion"] = answer
+            if getattr(self.args, "access_control", False):
+                self.check_delegated_key(payload, text)
 
             chunks, done, streamed, terminal = [], False, "", False
             with self.request("/v1/chat/completions", {**payload, "stream": True}) as response:

@@ -6,6 +6,7 @@
   import type { AppSettings } from "./stores/settings-store";
   import { checkForUpdates, installUpdate, initNotifications, notify } from "./api";
   import type { UpdateCheckResult } from "./api";
+  import ApiKeyManager from "./ApiKeyManager.svelte";
 
   const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
 
@@ -355,11 +356,16 @@
     <button class="btn btn-ghost" onclick={resetDefaults} disabled={saving}>Reset to Defaults</button>
   </div>
   {#if connectionStatus}<p class="update-status update-ok" role="status">{connectionStatus}</p>{/if}
+
+  <div class="api-access-section"><ApiKeyManager /></div>
 </div>
 
 <style>
   .settings-page {
     max-width: 600px;
+  }
+  .api-access-section {
+    margin-top: 24px;
   }
   .form-row {
     margin-bottom: 16px;

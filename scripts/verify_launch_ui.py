@@ -60,6 +60,7 @@ def main():
         "DISTLLM_CLUSTER_KEY": verification.cluster_key,
         "DISTLLM_API_PORT": str(verification.api_port),
         "DISTLLM_DATA_DIR": str(Path(workspace.name) / "data"),
+        "DISTLLM_API_KEYS_DB": str(Path(workspace.name) / "data/api-keys.sqlite3"),
         "CUDA_VISIBLE_DEVICES": "-1", "OMP_NUM_THREADS": "2",
         "MKL_NUM_THREADS": "2", "TOKENIZERS_PARALLELISM": "false",
         "DISTLLM_MODEL_REVISION": args.revision,

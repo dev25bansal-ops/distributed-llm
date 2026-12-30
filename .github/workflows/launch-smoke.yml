@@ -68,10 +68,13 @@ jobs:
           python -m pip install pytest pytest-asyncio pytest-timeout
           python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/core/test_serving_readiness.py tests/core/test_registration_tokenizer.py tests/api/test_circuit_breaker.py tests/api/test_circuit_breaker_feature_503.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/api/test_completion_roles.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/dist/pipeline/test_drain_filter.py tests/regression_high/test_packaging_artifacts.py tests/security/test_serving_tls.py tests/regression_high/test_launch_listeners.py tests/api/test_web_ui.py tests/api/test_telemetry_headers.py tests/security/test_proxy_client_identity.py tests/api/test_streaming.py tests/regression_high/test_m2_xff_trust.py tests/regression_high/test_c15_ratelimit_keying.py
           python -m pytest -q --timeout=90 tests/models/test_selective_checkpoint_loading.py
+          python -m pytest -q --timeout=90 tests/core/test_api_key_persistence.py tests/core/test_api_key_store.py tests/core/test_api_key_store_reuse.py tests/core/test_api_key_rotation.py tests/core/test_auth_cache.py tests/api/test_api_key_persistence.py tests/api/test_api_keys_routes.py
           # Integration conftest installs synthetic packages; isolate its process.
           python -m pytest -q --timeout=90 tests/integration/test_rate_limiter_backpressure.py
           python -m pytest --noconftest -q --timeout=45 tests/regression_high/test_verifier_process_cleanup.py
           python -m pytest -q --timeout=90 tests/core/test_evaluation_execution.py tests/core/test_evaluation_harness.py tests/api/test_eval.py tests/cli/test_prompt_eval_json.py
+      - name: Verify durable keys across real API restarts
+        run: python scripts/verify_key_persistence.py --output .distllm/validation/ci/api-keys
       - name: Exercise a pinned instruction model
         run: >-
           python scripts/verify_launch.py

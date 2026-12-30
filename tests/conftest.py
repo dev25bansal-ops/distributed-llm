@@ -118,6 +118,16 @@ except ImportError:
 # --- Tokenizer Fixtures ---
 
 
+@pytest.fixture(autouse=True)
+def _isolate_api_key_database(monkeypatch):
+    """Unit fixtures bootstrap their own credentials, without writing a server DB.
+
+    Persistence tests opt into a tmp_path database. Real-launch verifiers
+    explicitly assign their own database under the owned temporary data dir.
+    """
+    monkeypatch.setenv("DISTLLM_API_KEYS_DB", ":memory:")
+
+
 @pytest.fixture
 def mock_tokenizer():
     """Create a mock tokenizer that behaves like a HuggingFace tokenizer."""

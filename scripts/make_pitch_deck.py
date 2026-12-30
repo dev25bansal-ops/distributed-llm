@@ -323,9 +323,9 @@ def build(out: Path) -> Path:
         "Application roadmap",
         "One product, four essential controls.",
         "A working inference endpoint is the foundation; account and collaboration controls follow.",
-        "PRODUCT_ROADMAP.md, PRIVACY_MODEL.md. Admin key creation/list/revocation exists "
-        "with salted verification hashes. Reviewed dynamic operations are in memory. "
-        "User ownership, durable storage, expiry and scopes remain planned.",
+        "PRODUCT_ROADMAP.md, PRIVACY_MODEL.md, API_KEYS.md. Admin key creation/list/revocation "
+        "now uses durable salted verification records by default, with optional expiry and "
+        "restart/revocation checks. User ownership, workspace/model scopes and quotas remain planned.",
     )
     four_cards(
         s,

@@ -40,15 +40,18 @@ Demand, savings, performance and willingness to pay still need evidence.
 | Performance | A bounded Qwen GPU probe completed 175 accepted requests in 183.359 s, four clients, fixed short question | This is one observation on one GPU, not production throughput or pooling speedup |
 | Client history | `tauri/src/lib/stores/chat-store.ts` saves the last 100 messages as JSON in localStorage | Plaintext browser storage; no account namespace or conversation ACL in this store |
 | Shared chats | No reviewed multi-user conversation service in the launch path | Account identity, conversation ownership, explicit membership and enforcement |
-| API keys | Admin-only create/list/revoke routes; random key returned once; salted verification hashes | User-owned durable keys, scopes, expiry, quotas, restart/revocation guarantees |
+| API keys | Admin create/list/revoke in Settings and HTTP; durable salted verification records, optional expiry, transactional rotation and restart/revocation checks | User ownership, workspace/model scopes, quotas and full multi-user application integration |
 | Training | Fine-tuning API, adapter training CLI, federated orchestration and merge components exist | No retained complete training-to-evaluation-to-serving proof for this launch |
 | Model usefulness | Transport and evaluator correctness are tested | The fictional example is not customer validation; SmolLM2 scores 0/6 and Qwen 3/6 against its illustrative threshold |
 
-`ApiKeyStore.add_key` and `remove_key` currently mutate the in-memory key table;
-the reviewed management route does not persist those changes. The separate
-auto-generated bootstrap key file is not durable user-key management. The
-presence of `expires_at` for rotation grace does not establish user-configurable
-expiry or workspace scopes in the key-creation API.
+The initial audit at 806d2e32 found in-memory-only key changes. The newer
+implementation makes the server's local key database authoritative after
+first bootstrap. API creation accepts a future timezone-aware expiry;
+rotation preserves it. Source tests and a three-start real API probe cover
+persistence and revocation. The browser workflow also checks masked one-time
+display, real inference with the issued key and confirmed revocation.
+See [key operations](API_KEYS.md) for configuration
+and recovery. This does not yet establish user/workspace/model scopes.
 
 Evidence: [readiness](LAUNCH_READINESS.md),
 [selective loading](validation/launch-selective-loading.json),

@@ -1,0 +1,991 @@
+{
+  "observed_at": "2026-12-30T12:19:55.677202+00:00",
+  "base_commit": "806d2e32",
+  "scope": "Durable admin API credentials, Settings management, real installed CPU serving and browser workflow on one Windows computer",
+  "implementation": [
+    "Local SQLite verification hashes and metadata; raw generated secrets excluded",
+    "Bootstrap once; initialized empty database and revoked bootstrap credentials remain authoritative after restart",
+    "BEGIN IMMEDIATE serializes mutations; memory state published after commit; sibling auth caches refresh committed state",
+    "Optional future timezone-aware expiry; exact-deadline cache rejection; rotation preserves expiry",
+    "Last-active-admin guard; unavailable storage fails closed with sanitized HTTP 503; liveness remains available",
+    "Settings creates, lists and revokes keys with confirmation; generated secret starts masked and stays in view memory"
+  ],
+  "regression": {
+    "pre_fix_installed_selection": {
+      "passed": 61,
+      "failed": 1,
+      "failure": "simultaneous initialization: sqlite3.OperationalError invalid uri authority: %3F"
+    },
+    "reproduction": "Concurrent Windows Path.resolve() retained extended local-drive prefix; as_uri produced file://%3F/C%3A/...; reproduced within two trials",
+    "fix": "Normalize extended local-drive prefix for SQLite URI only; retain rw refusal of removed files and URI escaping",
+    "additional_cleanup": "Close failed connection setup handles; wrap path-resolution I/O failure as storage error",
+    "post_fix_stress": {
+      "databases": 200,
+      "simultaneous_stores_per_database": 4,
+      "stores": 800,
+      "result": "one consistent bootstrap per database"
+    },
+    "deterministic_cases": [
+      "extended Windows drive URI",
+      "percent/hash/Unicode paths",
+      "failed connection setup closes handle",
+      "path resolution permission failure"
+    ]
+  },
+  "tests": [
+    {
+      "mode": "source",
+      "collected": 264,
+      "passed": 262,
+      "skipped": 2,
+      "seconds": 51.079,
+      "skipped_cases": [
+        "test_real_app_records_metrics_on_request",
+        "test_key_file_permissions_tightened_when_pre_existing"
+      ],
+      "test_classes": [
+        "tests.api.test_api_key_not_logged",
+        "tests.api.test_api_key_persistence",
+        "tests.api.test_api_keys_routes.TestCreateAPIKey",
+        "tests.api.test_api_keys_routes.TestListAPIKeys",
+        "tests.api.test_api_keys_routes.TestRealAppMounting",
+        "tests.api.test_api_keys_routes.TestRevokeAPIKey",
+        "tests.api.test_auth_middleware.TestBackpressureQueueFull",
+        "tests.api.test_auth_middleware.TestBackpressureShutdown",
+        "tests.api.test_auth_middleware.TestBruteForceRateLimiting",
+        "tests.api.test_auth_middleware.TestDevBypass",
+        "tests.api.test_auth_middleware.TestDevBypassSingleFlag",
+        "tests.api.test_auth_middleware.TestErrorResponseFormat",
+        "tests.api.test_auth_middleware.TestInvalidApiKey",
+        "tests.api.test_auth_middleware.TestObservabilityAnomalyDetection",
+        "tests.api.test_auth_middleware.TestObservabilityCostTracking",
+        "tests.api.test_auth_middleware.TestObservabilityErrorTracking",
+        "tests.api.test_auth_middleware.TestObservabilityMiddlewareMounted",
+        "tests.api.test_auth_middleware.TestObservabilityREDMetrics",
+        "tests.api.test_auth_middleware.TestObservabilityREDMetricsRegression",
+        "tests.api.test_auth_middleware.TestObservabilitySpanCreation",
+        "tests.api.test_auth_middleware.TestRateLimitBasic",
+        "tests.api.test_auth_middleware.TestRateLimitRetryAfter",
+        "tests.api.test_auth_middleware.TestRequestIDCustom",
+        "tests.api.test_auth_middleware.TestRequestIDUUID",
+        "tests.api.test_auth_middleware.TestRequestPriority",
+        "tests.api.test_auth_middleware.TestRequestSizeLimit",
+        "tests.api.test_auth_middleware.TestRequestTimeout",
+        "tests.api.test_auth_middleware.TestSecurityHSTS",
+        "tests.api.test_auth_middleware.TestSecurityHeaders",
+        "tests.api.test_auth_middleware.TestTimeoutHeaderOverride",
+        "tests.api.test_auth_middleware.TestTimeoutMiddlewareDefault",
+        "tests.api.test_auth_middleware.TestValidApiKey",
+        "tests.core.test_api_key_persistence",
+        "tests.core.test_api_key_rotation.TestApiKeyRotator",
+        "tests.core.test_api_key_rotation.TestStoreRetirement",
+        "tests.core.test_api_key_store.TestApiKeyFallback",
+        "tests.core.test_api_key_store.TestApiKeysEnvVar",
+        "tests.core.test_api_key_store.TestApiKeysFile",
+        "tests.core.test_api_key_store.TestDistllmApiKeyEnvVar",
+        "tests.core.test_api_key_store.TestResolveApiKey",
+        "tests.core.test_api_key_store.TestRoleSatisfies",
+        "tests.core.test_api_key_store_reuse",
+        "tests.core.test_auth_cache.TestCacheHitPath",
+        "tests.core.test_auth_cache.TestConcurrency",
+        "tests.core.test_auth_cache.TestFailedAuthCaching",
+        "tests.core.test_auth_cache.TestInvalidationOnMutation",
+        "tests.core.test_auth_cache.TestTTLExpiry",
+        "tests.core.test_cert_rotation.TestCertRotation"
+      ],
+      "local_report": ".distllm/validation/keys-final-source.xml",
+      "sha256": "cd16a153449a2f6c18ff2c59171cdd1131990a5fa27e108959fe537ba2b542d7"
+    },
+    {
+      "mode": "installed wheel",
+      "collected": 293,
+      "passed": 291,
+      "skipped": 2,
+      "seconds": 50.688,
+      "skipped_cases": [
+        "test_real_app_records_metrics_on_request",
+        "test_key_file_permissions_tightened_when_pre_existing"
+      ],
+      "test_classes": [
+        "tests.api.test_api_key_not_logged",
+        "tests.api.test_api_key_persistence",
+        "tests.api.test_api_keys_routes.TestCreateAPIKey",
+        "tests.api.test_api_keys_routes.TestListAPIKeys",
+        "tests.api.test_api_keys_routes.TestRealAppMounting",
+        "tests.api.test_api_keys_routes.TestRevokeAPIKey",
+        "tests.api.test_auth_middleware.TestBackpressureQueueFull",
+        "tests.api.test_auth_middleware.TestBackpressureShutdown",
+        "tests.api.test_auth_middleware.TestBruteForceRateLimiting",
+        "tests.api.test_auth_middleware.TestDevBypass",
+        "tests.api.test_auth_middleware.TestDevBypassSingleFlag",
+        "tests.api.test_auth_middleware.TestErrorResponseFormat",
+        "tests.api.test_auth_middleware.TestInvalidApiKey",
+        "tests.api.test_auth_middleware.TestObservabilityAnomalyDetection",
+        "tests.api.test_auth_middleware.TestObservabilityCostTracking",
+        "tests.api.test_auth_middleware.TestObservabilityErrorTracking",
+        "tests.api.test_auth_middleware.TestObservabilityMiddlewareMounted",
+        "tests.api.test_auth_middleware.TestObservabilityREDMetrics",
+        "tests.api.test_auth_middleware.TestObservabilityREDMetricsRegression",
+        "tests.api.test_auth_middleware.TestObservabilitySpanCreation",
+        "tests.api.test_auth_middleware.TestRateLimitBasic",
+        "tests.api.test_auth_middleware.TestRateLimitRetryAfter",
+        "tests.api.test_auth_middleware.TestRequestIDCustom",
+        "tests.api.test_auth_middleware.TestRequestIDUUID",
+        "tests.api.test_auth_middleware.TestRequestPriority",
+        "tests.api.test_auth_middleware.TestRequestSizeLimit",
+        "tests.api.test_auth_middleware.TestRequestTimeout",
+        "tests.api.test_auth_middleware.TestSecurityHSTS",
+        "tests.api.test_auth_middleware.TestSecurityHeaders",
+        "tests.api.test_auth_middleware.TestTimeoutHeaderOverride",
+        "tests.api.test_auth_middleware.TestTimeoutMiddlewareDefault",
+        "tests.api.test_auth_middleware.TestValidApiKey",
+        "tests.api.test_server_entrypoint_lifecycle",
+        "tests.core.test_api_key_persistence",
+        "tests.core.test_api_key_rotation.TestApiKeyRotator",
+        "tests.core.test_api_key_rotation.TestStoreRetirement",
+        "tests.core.test_api_key_store.TestApiKeyFallback",
+        "tests.core.test_api_key_store.TestApiKeysEnvVar",
+        "tests.core.test_api_key_store.TestApiKeysFile",
+        "tests.core.test_api_key_store.TestDistllmApiKeyEnvVar",
+        "tests.core.test_api_key_store.TestResolveApiKey",
+        "tests.core.test_api_key_store.TestRoleSatisfies",
+        "tests.core.test_api_key_store_reuse",
+        "tests.core.test_auth_cache.TestCacheHitPath",
+        "tests.core.test_auth_cache.TestConcurrency",
+        "tests.core.test_auth_cache.TestFailedAuthCaching",
+        "tests.core.test_auth_cache.TestInvalidationOnMutation",
+        "tests.core.test_auth_cache.TestTTLExpiry",
+        "tests.core.test_cert_rotation.TestCertRotation",
+        "tests.regression_high.test_launch_listeners",
+        "tests.regression_high.test_packaging_artifacts"
+      ],
+      "local_report": ".distllm/validation/keys-final2-installed.xml",
+      "sha256": "b3318f7a813738689b501dedde9f327029172488cf9a3e0c749c08b847e545a5"
+    }
+  ],
+  "counts_note": "Source/wheel selections overlap; do not sum their counts as distinct tests. Installed selection adds entrypoint/listener/packaging cases.",
+  "packages": {
+    "built_wheel_through_sdist": true,
+    "matched_package_files": 746,
+    "normalization": ".py/.proto CRLF to LF only",
+    "artifacts": [
+      {
+        "name": "distributed_llm-0.7.0-py3-none-any.whl",
+        "bytes": 2879544,
+        "sha256": "8c8e2cdd40640c8dbe25f8ecb92700d61d8803143ab3e0ae7fca8ff5b7146774"
+      },
+      {
+        "name": "distributed_llm-0.7.0.tar.gz",
+        "bytes": 2502995,
+        "sha256": "5b16cf6ad8ca162761fdea0ccf7808f5677c7c76395773977a18be0119c9fa78"
+      }
+    ],
+    "installed_without_torch_imports": "Serving and key database passed in isolated core environment"
+  },
+  "real_api_restarts": [
+    {
+      "local_report": ".distllm/validation/key-persistence-final2-source/report.json",
+      "sha256": "d12080eb23649c1e0ed2b2a82438b2ebf500d65b6cc4251cc67b3a6d30cc2634",
+      "result": {
+        "mode": "key-persistence",
+        "passed": true,
+        "checks": [
+          "create delegated durably",
+          "create backup-admin durably",
+          "create short-lived durably",
+          "delegated credential authenticates",
+          "delegated credential cannot manage keys",
+          "expiring credential warms authentication cache",
+          "expired credential rejected after cached authentication",
+          "alternate admin revokes bootstrap credential",
+          "created key survives API process restart",
+          "unchanged bootstrap environment cannot restore revoked key",
+          "list retains expiry metadata after restart",
+          "list never exposes raw credentials",
+          "admin revokes delegated key",
+          "revoked delegated key stays rejected after another restart",
+          "backup administrator remains available",
+          "database and logs exclude generated raw credentials",
+          "owned API listener closes"
+        ],
+        "observed_at": "2026-12-30T12:16:18.080582+00:00",
+        "package_location": "F:\\distributed-llm-launch\\src\\distllm\\__init__.py",
+        "scope": "Real HTTP API processes and SQLite; no inference or external-machine claim",
+        "server_starts": 3,
+        "temporary_database_removed": true
+      }
+    },
+    {
+      "local_report": ".distllm/validation/key-persistence-final2-installed/report.json",
+      "sha256": "0447f6849cd6cb5eb286932faf0ed393856052d88fe2e4a4c8aaea2359614137",
+      "result": {
+        "mode": "key-persistence",
+        "passed": true,
+        "checks": [
+          "create delegated durably",
+          "create backup-admin durably",
+          "create short-lived durably",
+          "delegated credential authenticates",
+          "delegated credential cannot manage keys",
+          "expiring credential warms authentication cache",
+          "expired credential rejected after cached authentication",
+          "alternate admin revokes bootstrap credential",
+          "created key survives API process restart",
+          "unchanged bootstrap environment cannot restore revoked key",
+          "list retains expiry metadata after restart",
+          "list never exposes raw credentials",
+          "admin revokes delegated key",
+          "revoked delegated key stays rejected after another restart",
+          "backup administrator remains available",
+          "database and logs exclude generated raw credentials",
+          "owned API listener closes"
+        ],
+        "observed_at": "2026-12-30T12:18:02.867225+00:00",
+        "package_location": "C:\\Users\\dev25\\.codex\\scratch\\distllm-launch-cpu\\Lib\\site-packages\\distllm\\__init__.py",
+        "scope": "Real HTTP API processes and SQLite; no inference or external-machine claim",
+        "server_starts": 3,
+        "temporary_database_removed": true
+      }
+    }
+  ],
+  "installed_real_inference": {
+    "local_report": ".distllm/validation/keys-final2-installed-inference/report.json",
+    "sha256": "dcb9dc5a8789910eb505d21913ca04b053421f5c2d5405302ec1bcc22a29ad08",
+    "result": {
+      "created_at": "2026-12-30T12:18:28.698552+00:00",
+      "model": "roneneldan/TinyStories-1M",
+      "revision": "77f1b168e219585646439073245fe87e56b3023e",
+      "prompt": "Once upon a time",
+      "max_tokens": 16,
+      "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+      "platform": "win32",
+      "package_location": "C:\\Users\\dev25\\.codex\\scratch\\distllm-launch-cpu\\Lib\\site-packages\\distllm\\__init__.py",
+      "versions": {
+        "distributed-llm": "0.7.0",
+        "torch": "2.16.0+cpu",
+        "transformers": "5.13.1",
+        "grpcio": "1.86.1",
+        "protobuf": "7.37.1"
+      },
+      "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
+      "hardware": {
+        "requested_device": "cpu"
+      },
+      "results": [
+        {
+          "mode": "local",
+          "passed": true,
+          "checks": [
+            "server starts",
+            "HTTPS rejects an untrusted CA",
+            "HTTPS rejects a wrong hostname",
+            "inference readiness",
+            "API and RPC listeners are bound to loopback",
+            "requested model listed",
+            "API rejects missing credentials",
+            "admin: /v1/models returns 200",
+            "admin: /admin/v1/nodes returns 200",
+            "admin: /v1/chat/completions stream=False returns 200",
+            "admin: /v1/completions stream=False returns 200",
+            "admin: /v1/chat/completions stream=True returns 200",
+            "admin: /v1/completions stream=True returns 200",
+            "user-admin: /v1/models returns 200",
+            "user-admin: /admin/v1/nodes returns 403",
+            "user-admin: /v1/chat/completions stream=False returns 403",
+            "user-admin: /v1/completions stream=False returns 403",
+            "user-admin: /v1/chat/completions stream=True returns 403",
+            "user-admin: /v1/completions stream=True returns 403",
+            "model-admin: /v1/models returns 200",
+            "model-admin: /admin/v1/nodes returns 200",
+            "model-admin: /v1/chat/completions stream=False returns 200",
+            "model-admin: /v1/completions stream=False returns 200",
+            "model-admin: /v1/chat/completions stream=True returns 200",
+            "model-admin: /v1/completions stream=True returns 200",
+            "auditor: /v1/models returns 200",
+            "auditor: /admin/v1/nodes returns 403",
+            "auditor: /v1/chat/completions stream=False returns 403",
+            "auditor: /v1/completions stream=False returns 403",
+            "auditor: /v1/chat/completions stream=True returns 403",
+            "auditor: /v1/completions stream=True returns 403",
+            "inference-only: /v1/models returns 200",
+            "inference-only: /admin/v1/nodes returns 403",
+            "inference-only: /v1/chat/completions stream=False returns 200",
+            "inference-only: /v1/completions stream=False returns 200",
+            "inference-only: /v1/chat/completions stream=True returns 200",
+            "inference-only: /v1/completions stream=True returns 200",
+            "read-only: /v1/models returns 200",
+            "read-only: /admin/v1/nodes returns 403",
+            "read-only: /v1/chat/completions stream=False returns 403",
+            "read-only: /v1/completions stream=False returns 403",
+            "read-only: /v1/chat/completions stream=True returns 403",
+            "read-only: /v1/completions stream=True returns 403",
+            "real chat produces text",
+            "OpenAI completion envelope",
+            "token usage recorded",
+            "API issues a durable inference credential",
+            "generated inference key returns matching real output",
+            "generated inference key cannot manage credentials",
+            "generated inference key is revoked",
+            "revoked generated key cannot invoke inference",
+            "SSE content type",
+            "real stream produces text",
+            "greedy streaming matches non-streaming",
+            "stream has terminal event and DONE",
+            "OpenAI stream envelope",
+            "Python SDK completion matches HTTP",
+            "Python SDK stream matches HTTP",
+            "eight mixed requests with four concurrent clients preserve greedy output",
+            "concurrent requests have distinct response IDs",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "fresh inference after disconnects matches baseline",
+            "service remains ready after disconnects"
+          ],
+          "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
+          "listener_addresses": [
+            {
+              "ip": "127.0.0.1",
+              "port": 59477
+            },
+            {
+              "ip": "127.0.0.1",
+              "port": 59476
+            }
+          ],
+          "expected_listener_ports": [
+            59476,
+            59477
+          ],
+          "access_control": {
+            "admin": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 200,
+              "/v1/chat/completions stream=False": 200,
+              "/v1/completions stream=False": 200,
+              "/v1/chat/completions stream=True": 200,
+              "/v1/completions stream=True": 200
+            },
+            "user-admin": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 403,
+              "/v1/completions stream=False": 403,
+              "/v1/chat/completions stream=True": 403,
+              "/v1/completions stream=True": 403
+            },
+            "model-admin": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 200,
+              "/v1/chat/completions stream=False": 200,
+              "/v1/completions stream=False": 200,
+              "/v1/chat/completions stream=True": 200,
+              "/v1/completions stream=True": 200
+            },
+            "auditor": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 403,
+              "/v1/completions stream=False": 403,
+              "/v1/chat/completions stream=True": 403,
+              "/v1/completions stream=True": 403
+            },
+            "inference-only": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 200,
+              "/v1/completions stream=False": 200,
+              "/v1/chat/completions stream=True": 200,
+              "/v1/completions stream=True": 200
+            },
+            "read-only": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 403,
+              "/v1/completions stream=False": 403,
+              "/v1/chat/completions stream=True": 403,
+              "/v1/completions stream=True": 403
+            }
+          },
+          "completion_seconds": 0.297,
+          "completion": {
+            "id": "chatcmpl-48afcf5833e4",
+            "object": "chat.completion",
+            "created": 1798633115,
+            "model": "roneneldan/TinyStories-1M",
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": ", there was a little girl named Lily. She loved to play outside and explore",
+                  "name": null,
+                  "tool_calls": null,
+                  "tool_call_id": null,
+                  "function_call": null
+                },
+                "delta": null,
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 6,
+              "completion_tokens": 16,
+              "total_tokens": 22
+            },
+            "generation_time": 0.279
+          },
+          "stream_text": ", there was a little girl named Lily. She loved to play outside and explore",
+          "reliability": {
+            "requests": 8,
+            "client_workers": 4,
+            "seed_offset": 0,
+            "elapsed_seconds": 0.875,
+            "request_seconds": [
+              0.421,
+              0.421,
+              0.421,
+              0.421,
+              0.454,
+              0.454,
+              0.454,
+              0.454
+            ],
+            "rss_before_bytes": [
+              568344576
+            ],
+            "disconnect_requests": 6,
+            "disconnect_cleanup_seconds": [
+              0.031,
+              0.015,
+              0.015,
+              0.016,
+              0.032,
+              0.015
+            ],
+            "rss_after_bytes": [
+              577982464
+            ]
+          },
+          "elapsed_seconds": 9.75
+        },
+        {
+          "mode": "distributed",
+          "passed": true,
+          "checks": [
+            "server starts",
+            "HTTPS rejects an untrusted CA",
+            "HTTPS rejects a wrong hostname",
+            "empty cluster: /ready rejects traffic",
+            "empty cluster: /v1/health/readiness rejects traffic",
+            "empty cluster: /readyz rejects traffic",
+            "empty cluster: stream=False returns HTTP 503",
+            "empty cluster: stream=True returns HTTP 503",
+            "partial cluster: /ready rejects traffic",
+            "partial cluster: /v1/health/readiness rejects traffic",
+            "partial cluster: /readyz rejects traffic",
+            "partial cluster: stream=False returns HTTP 503",
+            "partial cluster: stream=True returns HTTP 503",
+            "all workers registered and healthy",
+            "TLS worker rejects plaintext",
+            "TLS worker rejects untrusted CA",
+            "TLS worker rejects wrong hostname",
+            "worker rejects unauthorized health probe",
+            "worker rejects unauthorized forward",
+            "worker rejects unauthorized health probe",
+            "worker rejects unauthorized forward",
+            "worker accepts authenticated health probe",
+            "TLS worker rejects plaintext",
+            "TLS worker rejects untrusted CA",
+            "TLS worker rejects wrong hostname",
+            "worker rejects unauthorized health probe",
+            "worker rejects unauthorized forward",
+            "worker rejects unauthorized health probe",
+            "worker rejects unauthorized forward",
+            "worker accepts authenticated health probe",
+            "inference readiness",
+            "API and RPC listeners are bound to loopback",
+            "requested model listed",
+            "API rejects missing credentials",
+            "admin: /v1/models returns 200",
+            "admin: /admin/v1/nodes returns 200",
+            "admin: /v1/chat/completions stream=False returns 200",
+            "admin: /v1/completions stream=False returns 200",
+            "admin: /v1/chat/completions stream=True returns 200",
+            "admin: /v1/completions stream=True returns 200",
+            "user-admin: /v1/models returns 200",
+            "user-admin: /admin/v1/nodes returns 403",
+            "user-admin: /v1/chat/completions stream=False returns 403",
+            "user-admin: /v1/completions stream=False returns 403",
+            "user-admin: /v1/chat/completions stream=True returns 403",
+            "user-admin: /v1/completions stream=True returns 403",
+            "model-admin: /v1/models returns 200",
+            "model-admin: /admin/v1/nodes returns 200",
+            "model-admin: /v1/chat/completions stream=False returns 200",
+            "model-admin: /v1/completions stream=False returns 200",
+            "model-admin: /v1/chat/completions stream=True returns 200",
+            "model-admin: /v1/completions stream=True returns 200",
+            "auditor: /v1/models returns 200",
+            "auditor: /admin/v1/nodes returns 403",
+            "auditor: /v1/chat/completions stream=False returns 403",
+            "auditor: /v1/completions stream=False returns 403",
+            "auditor: /v1/chat/completions stream=True returns 403",
+            "auditor: /v1/completions stream=True returns 403",
+            "inference-only: /v1/models returns 200",
+            "inference-only: /admin/v1/nodes returns 403",
+            "inference-only: /v1/chat/completions stream=False returns 200",
+            "inference-only: /v1/completions stream=False returns 200",
+            "inference-only: /v1/chat/completions stream=True returns 200",
+            "inference-only: /v1/completions stream=True returns 200",
+            "read-only: /v1/models returns 200",
+            "read-only: /admin/v1/nodes returns 403",
+            "read-only: /v1/chat/completions stream=False returns 403",
+            "read-only: /v1/completions stream=False returns 403",
+            "read-only: /v1/chat/completions stream=True returns 403",
+            "read-only: /v1/completions stream=True returns 403",
+            "real chat produces text",
+            "OpenAI completion envelope",
+            "token usage recorded",
+            "API issues a durable inference credential",
+            "generated inference key returns matching real output",
+            "generated inference key cannot manage credentials",
+            "generated inference key is revoked",
+            "revoked generated key cannot invoke inference",
+            "SSE content type",
+            "real stream produces text",
+            "greedy streaming matches non-streaming",
+            "stream has terminal event and DONE",
+            "OpenAI stream envelope",
+            "Python SDK completion matches HTTP",
+            "Python SDK stream matches HTTP",
+            "eight mixed requests with four concurrent clients preserve greedy output",
+            "concurrent requests have distinct response IDs",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "fresh inference after disconnects matches baseline",
+            "service remains ready after disconnects",
+            "worker stopped: /ready rejects traffic",
+            "worker stopped: /v1/health/readiness rejects traffic",
+            "worker stopped: /readyz rejects traffic",
+            "worker stopped: stream=False returns HTTP 503",
+            "worker stopped: stream=True returns HTTP 503",
+            "worker restart restores identical greedy output"
+          ],
+          "transport": "HTTPS and server-authenticated worker TLS; generated one-day local test CA",
+          "nodes": [
+            {
+              "node_id": "verify-worker-0",
+              "host": "127.0.0.1",
+              "port": 52709,
+              "healthy": true,
+              "draining": false,
+              "state": "healthy",
+              "start_layer": 0,
+              "end_layer": 3,
+              "gpu_name": "",
+              "gpu_memory_free": 0,
+              "gpu_memory_total": 0,
+              "gpu_memory_util_pct": 0.0,
+              "gpu_sm_count": 0,
+              "role": "auto",
+              "cluster_id": "default",
+              "last_health_time": 0.0
+            },
+            {
+              "node_id": "verify-worker-1",
+              "host": "127.0.0.1",
+              "port": 52722,
+              "healthy": true,
+              "draining": false,
+              "state": "healthy",
+              "start_layer": 4,
+              "end_layer": 7,
+              "gpu_name": "",
+              "gpu_memory_free": 0,
+              "gpu_memory_total": 0,
+              "gpu_memory_util_pct": 0.0,
+              "gpu_sm_count": 0,
+              "role": "auto",
+              "cluster_id": "default",
+              "last_health_time": 0.0
+            }
+          ],
+          "listener_addresses": [
+            {
+              "ip": "127.0.0.1",
+              "port": 52694
+            },
+            {
+              "ip": "127.0.0.1",
+              "port": 52693
+            },
+            {
+              "ip": "127.0.0.1",
+              "port": 52709
+            },
+            {
+              "ip": "127.0.0.1",
+              "port": 52722
+            }
+          ],
+          "expected_listener_ports": [
+            52693,
+            52694,
+            52709,
+            52722
+          ],
+          "access_control": {
+            "admin": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 200,
+              "/v1/chat/completions stream=False": 200,
+              "/v1/completions stream=False": 200,
+              "/v1/chat/completions stream=True": 200,
+              "/v1/completions stream=True": 200
+            },
+            "user-admin": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 403,
+              "/v1/completions stream=False": 403,
+              "/v1/chat/completions stream=True": 403,
+              "/v1/completions stream=True": 403
+            },
+            "model-admin": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 200,
+              "/v1/chat/completions stream=False": 200,
+              "/v1/completions stream=False": 200,
+              "/v1/chat/completions stream=True": 200,
+              "/v1/completions stream=True": 200
+            },
+            "auditor": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 403,
+              "/v1/completions stream=False": 403,
+              "/v1/chat/completions stream=True": 403,
+              "/v1/completions stream=True": 403
+            },
+            "inference-only": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 200,
+              "/v1/completions stream=False": 200,
+              "/v1/chat/completions stream=True": 200,
+              "/v1/completions stream=True": 200
+            },
+            "read-only": {
+              "/v1/models": 200,
+              "/admin/v1/nodes": 403,
+              "/v1/chat/completions stream=False": 403,
+              "/v1/completions stream=False": 403,
+              "/v1/chat/completions stream=True": 403,
+              "/v1/completions stream=True": 403
+            }
+          },
+          "completion_seconds": 0.5,
+          "completion": {
+            "id": "chatcmpl-812bd1f35330",
+            "object": "chat.completion",
+            "created": 1798633133,
+            "model": "roneneldan/TinyStories-1M",
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": ", there was a little girl named Lily. She loved to play outside and explore",
+                  "name": null,
+                  "tool_calls": null,
+                  "tool_call_id": null,
+                  "function_call": null
+                },
+                "delta": null,
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 6,
+              "completion_tokens": 16,
+              "total_tokens": 22
+            },
+            "generation_time": 0.481
+          },
+          "stream_text": ", there was a little girl named Lily. She loved to play outside and explore",
+          "reliability": {
+            "requests": 8,
+            "client_workers": 4,
+            "seed_offset": 0,
+            "elapsed_seconds": 2.719,
+            "request_seconds": [
+              1.156,
+              1.203,
+              1.281,
+              1.281,
+              1.344,
+              1.375,
+              1.422,
+              1.438
+            ],
+            "rss_before_bytes": [
+              478674944,
+              442650624,
+              502181888
+            ],
+            "disconnect_requests": 6,
+            "disconnect_cleanup_seconds": [
+              0.015,
+              0.047,
+              0.016,
+              0.031,
+              0.047,
+              0.016
+            ],
+            "rss_after_bytes": [
+              483299328,
+              450818048,
+              509308928
+            ]
+          },
+          "elapsed_seconds": 32.0
+        }
+      ],
+      "local_distributed_greedy_match": true
+    }
+  },
+  "browser": {
+    "final_recorded_run": {
+      "local_report": ".distllm/validation/keys-final2-ui/report.json",
+      "sha256": "71bee4e0e9ca457b97de51094cb389643217e1f75979c1bbfcfc7673d3d1c9f7",
+      "result": {
+        "passed": true,
+        "created_at": "2026-12-30T12:17:41.968Z",
+        "errors": [],
+        "browser": "148.0.7778.96",
+        "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+        "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+        "prompt": "What is the capital of France? Answer in one sentence.",
+        "max_tokens": 32,
+        "completion": "The capital of France is Paris.",
+        "worker_layers": [
+          "0-14",
+          "15-29"
+        ],
+        "demo_layout": true,
+        "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+        "ui_serving": "api",
+        "verification_phases": [
+          {
+            "phase": "launching browser",
+            "at": "2026-12-30T12:17:26.330Z"
+          },
+          {
+            "phase": "browser started",
+            "at": "2026-12-30T12:17:26.409Z"
+          },
+          {
+            "phase": "browser assertions passed",
+            "at": "2026-12-30T12:17:41.644Z"
+          },
+          {
+            "phase": "closing recorded page",
+            "at": "2026-12-30T12:17:41.644Z"
+          },
+          {
+            "phase": "saving recording",
+            "at": "2026-12-30T12:17:41.917Z"
+          },
+          {
+            "phase": "deleting temporary recording",
+            "at": "2026-12-30T12:17:41.967Z"
+          },
+          {
+            "phase": "recording finalized",
+            "at": "2026-12-30T12:17:41.968Z"
+          },
+          {
+            "phase": "closing browser",
+            "at": "2026-12-30T12:17:41.968Z"
+          },
+          {
+            "phase": "browser closed",
+            "at": "2026-12-30T12:17:42.012Z"
+          }
+        ],
+        "recording": "demo.webm",
+        "checks": [
+          "production UI build",
+          "built assets served from the API without Vite",
+          "same-origin browser POST accepted with Origin header",
+          "fresh browser requires API key",
+          "invalid key rejected without displaying a running cluster",
+          "API key entered through Settings",
+          "credential correction reconnects immediately",
+          "saved credential survives page reload",
+          "real model resolution",
+          "admin creates expiring inference key through Settings",
+          "generated key is masked and dismissed",
+          "newly issued key absent from browser storage",
+          "issued key cannot manage credentials",
+          "leaving Settings clears the generated secret",
+          "issued key executes matching real inference",
+          "revocation requires confirmation and can be canceled",
+          "revoked key cannot invoke inference",
+          "zero temperature preserved",
+          "empty system prompt omitted",
+          "real SSE completion",
+          "greedy UI/HTTP equality",
+          "two workers and their layer ranges displayed",
+          "no unhandled browser errors"
+        ]
+      }
+    },
+    "prior_unrecorded_run": {
+      "local_report": ".distllm/validation/keys-final-ui/report.json",
+      "sha256": "62be8ef09a1e73131750353955f9fd7c9389b46a9c74a74329f194de14cf594c",
+      "result": {
+        "passed": true,
+        "created_at": "2026-12-30T12:12:13.322Z",
+        "errors": [],
+        "browser": "148.0.7778.96",
+        "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+        "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+        "prompt": "What is the capital of France? Answer in one sentence.",
+        "max_tokens": 32,
+        "completion": "The capital of France is Paris.",
+        "worker_layers": [
+          "0-14",
+          "15-29"
+        ],
+        "demo_layout": true,
+        "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+        "ui_serving": "api",
+        "verification_phases": [
+          {
+            "phase": "launching browser",
+            "at": "2026-12-30T12:12:06.333Z"
+          },
+          {
+            "phase": "browser started",
+            "at": "2026-12-30T12:12:06.495Z"
+          },
+          {
+            "phase": "browser assertions passed",
+            "at": "2026-12-30T12:12:13.322Z"
+          },
+          {
+            "phase": "closing browser",
+            "at": "2026-12-30T12:12:13.322Z"
+          },
+          {
+            "phase": "browser closed",
+            "at": "2026-12-30T12:12:13.393Z"
+          }
+        ],
+        "checks": [
+          "production UI build",
+          "built assets served from the API without Vite",
+          "same-origin browser POST accepted with Origin header",
+          "fresh browser requires API key",
+          "invalid key rejected without displaying a running cluster",
+          "API key entered through Settings",
+          "credential correction reconnects immediately",
+          "saved credential survives page reload",
+          "real model resolution",
+          "admin creates expiring inference key through Settings",
+          "generated key is masked and dismissed",
+          "key reveal/hide controls",
+          "newly issued key absent from browser storage",
+          "issued key cannot manage credentials",
+          "issued key executes matching real inference",
+          "revocation requires confirmation and can be canceled",
+          "revoked key cannot invoke inference",
+          "zero temperature preserved",
+          "empty system prompt omitted",
+          "real SSE completion",
+          "greedy UI/HTTP equality",
+          "two workers and their layer ranges displayed",
+          "no unhandled browser errors"
+        ]
+      }
+    },
+    "ui_assets": [
+      {
+        "path": ".distllm/validation/keys-final2-ui/web/assets/index-BsrF7xaQ.js",
+        "bytes": 173793,
+        "sha256": "c4d136fcb40b283890162b5ddca14b445547fdda5d4c33bffaaccb04062496ea"
+      },
+      {
+        "path": ".distllm/validation/keys-final2-ui/web/assets/index-CQLBTkxv.css",
+        "bytes": 45730,
+        "sha256": "fcee1fad94254edb9fe0593dfbc56c91b26dc1bb55959753845fe9417e972d44"
+      },
+      {
+        "path": ".distllm/validation/keys-final2-ui/web/favicon.png",
+        "bytes": 307,
+        "sha256": "93ed4f6c2fdb71de6a2ca67854e30835f9f22ac3ab3061361a92e2b09a0448d9"
+      },
+      {
+        "path": ".distllm/validation/keys-final2-ui/web/index.html",
+        "bytes": 1028,
+        "sha256": "61209bfa72d22aa8b2fc251e21b45e0a75abddadf05cece6d8c3895943503cea"
+      }
+    ],
+    "recording": {
+      "local_path": ".distllm/validation/keys-final2-ui/demo.webm",
+      "sha256": "a2c2134b09ab0b58e2286619a0d59a09651c3c8c07f9b10b148d1807e4ca704b",
+      "bytes": 795130
+    },
+    "handling": "New secrets clear on dismissal/navigation/saved connection changes; recorded mode skips reveal; failure screenshots mask generated field",
+    "visual_review": "Settings API access panel inspected from captured screenshot; existing styling retained",
+    "static_checks": [
+      "Vite production build",
+      "TypeScript tsc --noEmit",
+      "node --check verify-live.mjs",
+      "npm audit: zero vulnerabilities"
+    ]
+  },
+  "quality": {
+    "ruff": "370 versus baseline 396; ratchet passes",
+    "bandit": "257 findings; none new HIGH/MEDIUM; baseline unchanged",
+    "new_files": "Ruff check/format pass",
+    "secrets": "No new secrets detected; scanner/baseline retained",
+    "workflow": "actionlint launch-smoke.yml passes",
+    "docs": "15 package references, zero unresolved; targeted command audit zero invocations"
+  },
+  "hosted": {
+    "preceding_head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+    "preceding_result": "All 35 broad jobs and both installed-package platforms passed; launch-hosted-e55a9112.json",
+    "new_change": "pending hosted confirmation after push"
+  },
+  "limits": [
+    "Admin-managed keys; user/workspace/model scopes and budgets remain open",
+    "Explicitly saved active connection credentials still use browser localStorage",
+    "Conversation ownership, accounts and shared-chat ACLs remain incomplete",
+    "One protected local SQLite DB; cross-host HA and network filesystems not established",
+    "Demo database is temporary and removed at shutdown",
+    "Admitted requests can finish after revocation; restored old backups need revocation reconciliation",
+    "Worker/coordinator administrators remain trusted; no host-admin confidentiality proof",
+    "One computer; independent-machine and larger-than-one-device capacity unproven; no production-readiness claim"
+  ]
+}

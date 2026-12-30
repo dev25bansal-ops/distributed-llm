@@ -26,6 +26,7 @@ from distllm.api.ip_utils import get_client_ip
 # revoke-by-token-possession), so requiring an API key would make the
 # documented SSO flow unusable for the users who need it.
 from distllm.api.sso_middleware import AUTH_ROUTES as _SSO_AUTH_ROUTES
+from distllm.core.api_key_database import ApiKeyStorageError
 from distllm.core.api_key_store import get_api_key_store, role_satisfies
 
 
@@ -444,8 +445,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        store = get_api_key_store()
-
         # AUTH BYPASS REMOVED — CRITICAL SECURITY FIX
         # DISTLLM_NO_AUTH and DISABLE_AUTH env vars are no longer supported.
         # Authentication is always required. Dev mode bypass was a security risk
@@ -558,7 +557,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # The cold path is still PBKDF2-100k (~30 ms per stored key), so run
         # it on a worker thread: cache hits cost one cheap thread hop, and
         # cache misses no longer stall the event loop for every request.
-        result = await asyncio.to_thread(store.authenticate, token)
+        try:
+            store = await asyncio.to_thread(get_api_key_store)
+            result = await asyncio.to_thread(store.authenticate, token)
+        except ApiKeyStorageError:
+            logger.error("Authoritative API-key storage unavailable; rejecting request")
+            return error_response(
+                status_code=503,
+                error="Service Unavailable",
+                message="Authentication storage unavailable",
+                type="service_unavailable",
+                request_id=getattr(request.state, "request_id", None),
+            )
         if result is None:
             failed_key = _safe_key_id(token)
             if _rate_limiter.is_rate_limited(client_ip, failed_key):

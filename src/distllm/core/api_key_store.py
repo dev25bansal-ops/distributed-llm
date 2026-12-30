@@ -1,6 +1,6 @@
 """Multi-role API key authentication store.
 
-Supports loading API keys from:
+Supports bootstrapping API keys from:
 1. ``API_KEYS`` env var — inline JSON string
 2. ``API_KEYS_FILE`` env var — path to JSON or YAML file
 3. ``API_KEY`` env var — single key (backward compatible, admin role)
@@ -9,7 +9,9 @@ Supports loading API keys from:
    either name authenticates
 5. Auto-generated fallback — single admin key (legacy behavior)
 
-Each key has a ``role``: ``admin``, ``read-only``, or ``inference-only``.
+The API singleton persists verification records in a local SQLite database
+after first bootstrap. See docs/API_KEYS.md for authority, expiry and recovery.
+Each key has one of the six roles in ``VALID_ROLES``.
 
 Usage::
 
@@ -23,16 +25,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
 from hmac import compare_digest
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+from distllm.core.api_key_database import ApiKeyDatabase
 
 # ── Authentication result cache ─────────────────────────────────────────────
 #
@@ -219,12 +227,18 @@ def resolve_api_key() -> str | None:
 
 
 class ApiKeyStore:
-    """In-memory store of API keys with role assignments.
+    """Thread-safe verification store with optional authoritative persistence.
 
-    Thread-safe for reads (writes only happen during init).
+    Direct construction is in-memory unless a database path (or
+    DISTLLM_API_KEYS_DB) is supplied. The API singleton defaults to a local
+    database under DISTLLM_DATA_DIR. Use :memory: for an ephemeral store.
+    Environment/file credentials bootstrap a database once; they never
+    resurrect keys after a revocation or replace existing database state.
     """
 
-    def __init__(self) -> None:
+    _database: ApiKeyDatabase | None = None
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
         self._keys: list[StoredKey] = []
         self._lock = threading.Lock()  # guards dynamic add/remove during rotation
         # Memoized authentication verdicts: sha256(token).digest() ->
@@ -233,7 +247,45 @@ class ApiKeyStore:
         # its own lock; never nested with ``_lock``.
         self._auth_cache: OrderedDict[bytes, tuple] = OrderedDict()
         self._cache_lock = threading.Lock()
-        self._load()
+        self._database: ApiKeyDatabase | None = None
+        path = db_path if db_path is not None else os.environ.get("DISTLLM_API_KEYS_DB")
+        if path and str(path) != ":memory:":
+            def bootstrap():
+                self._load()
+                return [asdict(k) for k in self._keys]
+
+            self._database = ApiKeyDatabase(path, bootstrap)
+            self._snapshot_keys()
+        else:
+            self._load()
+
+    @property
+    def persistent(self) -> bool:
+        return self._database is not None
+
+    def _snapshot_keys(self) -> list[StoredKey]:
+        with self._lock:
+            if self._database is not None:
+                # Refresh BEFORE consulting the cache, so revocations by
+                # another API process take effect on its next request.
+                self._keys = [StoredKey(**row) for row in self._database.snapshot()]
+            return list(self._keys)
+
+    @contextmanager
+    def _mutate_keys(self) -> Iterator[list[StoredKey]]:
+        with self._lock:
+            if self._database is None:
+                updated = [replace(key) for key in self._keys]
+                yield updated
+            else:
+                with self._database.transaction() as records:
+                    updated = [StoredKey(**row) for row in records]
+                    yield updated
+                    records[:] = [asdict(key) for key in updated]
+            # Publish only after a successful commit. A failed durable write
+            # must not create a memory-only key or claim a successful revoke.
+            self._keys = updated
+            self._invalidate_auth_cache()
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -254,7 +306,7 @@ class ApiKeyStore:
         """Return a hex-encoded 16-byte random salt."""
         return secrets.token_hex(16)
 
-    def _key_table_fingerprint(self) -> tuple:
+    def _key_table_fingerprint(self, keys: list[StoredKey] | None = None) -> tuple:
         """Cheap structural fingerprint of the key table.
 
         Any change to the set/order/content of stored keys — including
@@ -263,7 +315,8 @@ class ApiKeyStore:
         (they simply miss and re-verify).
         """
         return tuple(
-            (k.key, k.key_id, k.role, k.expires_at) for k in self._keys
+            (k.key, k.salt, k.key_id, k.role, k.expires_at)
+            for k in (self._keys if keys is None else keys)
         )
 
     def _invalidate_auth_cache(self) -> None:
@@ -298,12 +351,13 @@ class ApiKeyStore:
         cache outright, so the cache can only ever memoize a verdict the
         authoritative path would have produced.
         """
+        keys_snapshot = self._snapshot_keys()
         now = time.time()
 
         # ── Fast path: memoized verdict lookup (constant-time-safe dict get
         #    on a fixed-length digest; no branch on secret material).
         cache = getattr(self, "_auth_cache", None)
-        fingerprint = self._key_table_fingerprint()
+        fingerprint = self._key_table_fingerprint(keys_snapshot)
         if cache is not None:
             digest = self._cache_token_digest(token)
             with self._cache_lock:
@@ -328,12 +382,11 @@ class ApiKeyStore:
         # Iterate a shallow copy so concurrent rotations cannot mutate the
         # list mid-loop; per-entry ``expires_at`` writes are atomic under
         # the GIL and additionally bounded by the hard-deadline guard.
-        keys_snapshot = list(self._keys)
         result: tuple[str, str] | None = None
         for k in keys_snapshot:
             # A retired (rotated) key stops authenticating once its grace
             # deadline passes — this is the authoritative retirement boundary.
-            if k.expires_at is not None and now > k.expires_at:
+            if k.expires_at is not None and now >= k.expires_at:
                 continue
             token_hash = self._hash_key(token, k.salt)
             if compare_digest(token_hash, k.key):
@@ -366,6 +419,7 @@ class ApiKeyStore:
         role: str = "admin",
         label: str = "",
         key_id: str | None = None,
+        expires_at: float | None = None,
     ) -> str:
         """Register a new API key and return its ``key_id``.
 
@@ -380,26 +434,54 @@ class ApiKeyStore:
             raise ValueError(
                 f"Invalid API key role '{role}'. Must be one of {VALID_ROLES}"
             )
+        if expires_at is not None and (not math.isfinite(expires_at) or expires_at <= time.time()):
+            raise ValueError("expires_at must be a finite future timestamp")
         key_id = key_id or f"key-{secrets.token_hex(8)}"
         salt = self._generate_salt()
-        with self._lock:
-            self._keys.append(StoredKey(
+        with self._mutate_keys() as keys:
+            keys.append(StoredKey(
                 key=self._hash_key(key_str, salt),
                 role=role,
                 label=label or key_id,
                 key_id=key_id,
                 salt=salt,
                 created_at=time.time(),
+                expires_at=expires_at,
             ))
-        self._invalidate_auth_cache()
         return key_id
 
     def get_key_hash(self, key_id: str) -> str | None:
         """Return the stored hash of the first key with *key_id*, or None."""
-        for k in self._keys:
+        for k in self._snapshot_keys():
             if k.key_id == key_id:
                 return k.key
         return None
+
+    def rotate_key(self, key_id: str, replacement: str, retire_at: float) -> str | None:
+        """Atomically replace the latest active key and retire its old hash.
+
+        Preserve a configured expiry on the replacement. The transaction
+        serializes rotations from different store instances/API processes,
+        and rolls back retirement if the replacement cannot be committed.
+        """
+        if not replacement or not math.isfinite(retire_at):
+            raise ValueError("A replacement key and finite retirement deadline are required")
+        salt = self._generate_salt()
+        digest = self._hash_key(replacement, salt)
+        with self._mutate_keys() as keys:
+            now = time.time()
+            target = next((key for key in reversed(keys) if key.key_id == key_id
+                           and (key.expires_at is None or key.expires_at > now)), None)
+            if target is None:
+                return None
+            expiry = target.expires_at
+            old_hash = target.key
+            target.expires_at = min(expiry, retire_at) if expiry is not None else retire_at
+            keys.append(StoredKey(
+                key=digest, salt=salt, role=target.role, label=target.label,
+                key_id=key_id, created_at=now, expires_at=expiry,
+            ))
+            return old_hash
 
     def get_latest_key_hash(self, key_id: str) -> str | None:
         """Return the stored hash of the most recently added key with *key_id*.
@@ -408,18 +490,17 @@ class ApiKeyStore:
         id (an earlier entry may already be retired from a prior rotation).
         """
         found: str | None = None
-        for k in self._keys:
+        for k in self._snapshot_keys():
             if k.key_id == key_id:
                 found = k.key
         return found
 
     def remove_key_hash(self, key_hash: str) -> bool:
         """Remove the key entry whose stored hash equals *key_hash*."""
-        with self._lock:
-            for i, k in enumerate(self._keys):
+        with self._mutate_keys() as keys:
+            for i, k in enumerate(keys):
                 if k.key == key_hash:
-                    del self._keys[i]
-                    self._invalidate_auth_cache()
+                    del keys[i]
                     return True
         return False
 
@@ -430,11 +511,12 @@ class ApiKeyStore:
         never the replacement (which has a different hash).  Returns True if a
         matching entry was marked.
         """
-        with self._lock:
-            for k in self._keys:
+        if not math.isfinite(expires_at):
+            raise ValueError("expires_at must be finite")
+        with self._mutate_keys() as keys:
+            for k in keys:
                 if k.key == key_hash:
-                    k.expires_at = expires_at
-                    self._invalidate_auth_cache()
+                    k.expires_at = min(k.expires_at, expires_at) if k.expires_at is not None else expires_at
                     return True
         return False
 
@@ -445,14 +527,14 @@ class ApiKeyStore:
         grace period passes, while the replacement (added separately) stays
         valid.  Returns the number of entries marked.
         """
-        with self._lock:
+        if not math.isfinite(expires_at):
+            raise ValueError("expires_at must be finite")
+        with self._mutate_keys() as keys:
             marked = 0
-            for k in self._keys:
+            for k in keys:
                 if k.key_id == key_id:
-                    k.expires_at = expires_at
+                    k.expires_at = min(k.expires_at, expires_at) if k.expires_at is not None else expires_at
                     marked += 1
-            if marked:
-                self._invalidate_auth_cache()
             return marked
 
     def remove_expired(self, now: float | None = None) -> int:
@@ -461,29 +543,35 @@ class ApiKeyStore:
         Returns the number of entries removed.
         """
         now = time.time() if now is None else now
-        with self._lock:
-            before = len(self._keys)
-            self._keys = [
-                k for k in self._keys
-                if not (k.expires_at is not None and now > k.expires_at)
+        with self._mutate_keys() as keys:
+            before = len(keys)
+            keys[:] = [
+                k for k in keys
+                if not (k.expires_at is not None and now >= k.expires_at)
             ]
-            removed = before - len(self._keys)
-            if removed:
-                self._invalidate_auth_cache()
+            removed = before - len(keys)
             return removed
 
-    def remove_key(self, key_id: str) -> bool:
+    def remove_key(self, key_id: str, *, preserve_admin: bool = False) -> bool:
         """Remove every key entry with *key_id*."""
-        with self._lock:
-            before = len(self._keys)
-            self._keys = [k for k in self._keys if k.key_id != key_id]
-            changed = len(self._keys) < before
-            if changed:
-                self._invalidate_auth_cache()
+        with self._mutate_keys() as keys:
+            before = len(keys)
+            remaining = [k for k in keys if k.key_id != key_id]
+            now = time.time()
+            if preserve_admin and any(
+                k.key_id == key_id and k.role == "admin"
+                and (k.expires_at is None or k.expires_at > now) for k in keys
+            ) and not any(
+                k.role == "admin" and (k.expires_at is None or k.expires_at > now)
+                for k in remaining
+            ):
+                raise ValueError("Cannot revoke the last active admin API key")
+            keys[:] = remaining
+            changed = len(keys) < before
             return changed
 
     def get_key_count(self) -> int:
-        return len(self._keys)
+        return len(self._snapshot_keys())
 
     def list_keys(self) -> list[dict[str, Any]]:
         """Return metadata for all stored keys (excluding the key value itself)."""
@@ -496,13 +584,14 @@ class ApiKeyStore:
                 # list route can show genuine created_at values instead of a
                 # fabricated epoch-0 fallback. Metadata only: never key material.
                 "created_at": k.created_at,
+                "expires_at": k.expires_at,
             }
-            for k in self._keys
+            for k in self._snapshot_keys()
         ]
 
     def has_role(self, role: str) -> bool:
         """Return True if at least one key has the given role."""
-        return any(k.role == role for k in self._keys)
+        return any(k.role == role for k in self._snapshot_keys())
 
     # ── Loading ─────────────────────────────────────────────────────────────
 
@@ -818,7 +907,10 @@ def get_api_key_store() -> ApiKeyStore:
     if _store is None:
         with _store_lock:
             if _store is None:
-                _store = ApiKeyStore()
+                database = os.environ.get("DISTLLM_API_KEYS_DB") or str(
+                    Path(os.environ.get("DISTLLM_DATA_DIR", ".distllm")) / "api-keys.sqlite3"
+                )
+                _store = ApiKeyStore(db_path=database)
     return _store
 
 

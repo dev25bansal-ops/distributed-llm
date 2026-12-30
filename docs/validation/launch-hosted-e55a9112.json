@@ -1,0 +1,265 @@
+{
+  "source_commit": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+  "observed_at": "2026-12-30T11:53:58.521120+00:00",
+  "runs": [
+    {
+      "name": "general",
+      "run_id": 52734036054,
+      "head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "lint (ubuntu-latest)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-macos",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "docker-compose-integration",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "chaos-tests",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-sast",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-terraform",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (ubuntu-latest, 3.11)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (windows-latest, 3.11)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-dist",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "real-import-gate",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "validate-k8s",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (ubuntu-latest, 3.12)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-container",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "mutation-testing",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "vscode-extension",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "fuzz-test",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-secrets",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (windows-latest, 3.12)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-deps",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (autogen)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (ollama_compat)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (haystack)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (crewai)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (litellm)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (langchain)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (llamaindex)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (semantic_kernel)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (fastapi_middleware)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (grpc_client)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "build-docker (12.6)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "benchmark",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "build-docker (12.1)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "build-docker (12.8)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "load-test",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "performance-report",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "installed",
+      "run_id": 52734036137,
+      "head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "Installed wheel (ubuntu-24.04)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Installed wheel (windows-latest)",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "container-api",
+      "run_id": 52734035992,
+      "head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "integration",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "website",
+      "run_id": 52734035954,
+      "head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "preview",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Chaos Engineering Results",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "quality",
+      "run_id": 52734036036,
+      "head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "Bandit no-new-violation ratchet",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Coverage ratchet (per-module floors)",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "limits": [
+    "Precedes resource-probe docs, product roadmap/deck and durable-key implementation",
+    "These results do not verify later commits or production capacity"
+  ]
+}
