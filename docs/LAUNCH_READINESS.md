@@ -11,6 +11,29 @@ The older, modified checkout is preserved at F:/distributed-llm; changes in
 that checkout still need reconciliation before they can be included in a
 release. Published release tags must remain fixed. Changes go through PRs.
 
+## Current verified snapshot
+
+On December 30, 2026, general CI run 52641286537 at eb0fde33 passed all
+35 jobs, including the Windows/Linux Python matrix, real two-worker Compose
+integration, benchmark, three CUDA image builds/scans and dependent load test.
+Installed-package run 52641286513 passed on Windows and Ubuntu: 353 serving
+regressions, 25 isolated rate-limit cases and one process-ownership regression
+per platform. Both checkpoints preserve local/distributed greedy output.
+The full instruction-model HTTPS proxy stress and recording scenario passes
+on both platforms, including video finalization and browser shutdown.
+See [CI results](validation/launch-hosted-ci.json) and
+[hosted lifecycle evidence](validation/launch-hosted-lifecycle.json).
+
+The separate container API run 52641286492 exceeded its 30-minute build-job
+limit while uploading the image; its API tests did not run. The follow-up
+builds and tests on one runner, removing the multi-gigabyte image transfer,
+and waits for authenticated inference readiness. Its name now describes
+its actual local-API scope. Hosted validation of that workflow edit is pending.
+
+These results establish the recorded engineering scope. Independent hardware,
+representative customer workload quality, production capacity and the other
+launch gates below still require evidence.
+
 ## Required evidence
 
 | Gate | Evidence needed | State |
@@ -374,8 +397,8 @@ longer overwrite the primary verification error.
 
 The revised built-client recording passes with TinyStories on Windows,
 including actual inference and browser exit. The deadline remains 150
-seconds. The full instruction-model proxy stress/recording scenario remains
-unverified: a further attempt hit an HTTP read timeout after disconnect
+seconds. At that point, the full instruction-model proxy stress/recording
+scenario was unverified: a further local attempt hit an HTTP read timeout after disconnect
 probes, before the browser opened. A later resource sample showed 506 MiB
 free out of 16,092 MiB with substantial memory compression; that observation
 does not prove the cause of every timeout. Unrelated workloads were preserved.
@@ -383,4 +406,5 @@ does not prove the cause of every timeout. Unrelated workloads were preserved.
 failed cases and exact successful scope. CI now includes a recording and
 the process-ownership regression. It also exercises the full instruction-model
 HTTPS proxy scenario with recording, using the same deadlines. Hosted
-confirmation of this follow-up is still required.
+confirmation later passed at eb0fde33 on both platforms, as recorded in
+the current snapshot above. The earlier local failures remain failures.

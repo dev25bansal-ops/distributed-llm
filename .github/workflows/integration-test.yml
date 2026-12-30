@@ -1,17 +1,8 @@
-# Distributed Pipeline Integration Test
-#
-# Spins up a real multi-node cluster using Docker Compose and runs
-# end-to-end tests against it. This catches bugs that thread-based
-# tests miss: real gRPC, real network, real container orchestration.
-#
-# Tests:
-# - Multi-node model loading and inference
-# - Node failure recovery
-# - Health check propagation
-# - API endpoint correctness
-# - Streaming responses
+# Container API integration. The separate docker-compose-integration job
+# in ci.yml covers the two-worker cluster; this workflow checks the built
+# image's local API, authentication, JSON, streaming and error responses.
 
-name: Distributed Integration Test
+name: Container API Integration Test
 
 on:
   push:
@@ -20,23 +11,24 @@ on:
       - "src/distllm/**"
       - "docker-compose*.yml"
       - "Dockerfile*"
+      - ".github/workflows/integration-test.yml"
   pull_request:
     branches: [main, master]
     paths:
       - "src/distllm/**"
       - "docker-compose*.yml"
+      - "Dockerfile*"
+      - ".github/workflows/integration-test.yml"
   workflow_dispatch:
 
 env:
   MODEL_NAME: "roneneldan/TinyStories-1M"
-  TOTAL_LAYERS: "8"
   DOCKER_BUILDKIT: 1
 
 jobs:
-  # ── Build Docker images ────────────────────────────────────────
-  build:
+  integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,32 +45,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Save image
-        run: docker save distllm:coordinator | gzip > distllm-image.tar.gz
-
-      - name: Upload image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: docker-image
-          path: distllm-image.tar.gz
-          retention-days: 1
-
-  # ── Integration tests against real cluster ─────────────────────
-  integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs: build
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download Docker image
-        uses: actions/download-artifact@v4
-        with:
-          name: docker-image
-
-      - name: Load Docker image
-        run: docker load < distllm-image.tar.gz
+      # Keep the loaded image on this runner. Saving and transferring its
+      # multi-gigabyte CUDA layers consumed the old build job's deadline
+      # before any API check ran.
 
       - name: Create test network
         run: docker network create distllm-test-net || true
@@ -104,8 +73,9 @@ jobs:
       - name: Wait for coordinator to be ready
         run: |
           for i in $(seq 1 60); do
-            if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
-              echo "Coordinator ready after ${i}s"
+            if API_KEY=$(docker exec distllm-coordinator cat /app/.distllm/api_key 2>/dev/null) &&
+               curl -sf -H "Authorization: Bearer ${API_KEY}" http://localhost:8000/ready > /dev/null 2>&1; then
+              echo "Coordinator inference ready on attempt ${i}"
               exit 0
             fi
             echo "Waiting... ($i/60)"

@@ -124,10 +124,15 @@
     "causal_limit": "This sample does not prove why each timeout occurred"
   },
   "limits": [
-    "The successful recording follow-up uses TinyStories-1M on one Windows computer",
-    "The complete instruction-model proxy stress/recording scenario has not passed",
-    "The 150-second browser deadline remains unchanged; earlier timeouts are retained as failures",
-    "Hosted confirmation of the new lifecycle changes remains required",
+    "The local successful recording uses TinyStories-1M on one Windows computer",
+    "New hosted run 52641286513 passes the full instruction-model proxy stress/recording scenario on Windows and Ubuntu; see launch-hosted-lifecycle.json",
+    "The 150-second browser deadline remains unchanged; earlier local timeouts remain failures",
     "This is not capacity, public-hosting or independent pilot validation"
-  ]
+  ],
+  "hosted_follow_up": {
+    "run_id": 52641286513,
+    "source_commit": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+    "status": "passed",
+    "evidence": "launch-hosted-lifecycle.json"
+  }
 }
