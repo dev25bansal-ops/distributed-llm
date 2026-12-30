@@ -54,6 +54,7 @@ def main() -> int:
         "LICENSE",
         "scripts/run_demo.py",
         "scripts/verify_launch.py",
+        "scripts/verify_model_loading.py",
         "scripts/verify_launch_proxy.py",
         "scripts/verify_launch_ui.py",
         "scripts/launch_tls.py",

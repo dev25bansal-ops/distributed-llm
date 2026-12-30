@@ -325,6 +325,8 @@ class ModelPartitioner:
         Tries selective safetensors loading first (download only needed shard
         files), falling back to full-model load + extract for legacy models.
         """
+        if not 0 <= start_layer <= end_layer < total_layers:
+            raise ValueError("Require 0 <= start_layer <= end_layer < total_layers")
         torch, _ = _get_torch()
         logger.info(f"Loading layers {start_layer}-{end_layer} of {total_layers} for {self.model_name}")
         trust = _should_trust_remote_code(self.model_name, self.trust_remote_code)
@@ -344,8 +346,9 @@ class ModelPartitioner:
         device = device or self.device
         torch_dtype = _dtype_map().get(self.dtype, torch.float16)
 
-        # Try selective safetensors loading first
-        if self._try_load_selective(start_layer, end_layer, total_layers, device, torch_dtype, trust):
+        # The dense selective loader must not silently bypass quantization.
+        selective = not self.quantization_config or self.quantization_config.method == "none"
+        if selective and self._try_load_selective(start_layer, end_layer, total_layers, device, torch_dtype, trust):
             logger.info(f"Selectively loaded layers {start_layer}-{end_layer} on {device}")
             return
 
@@ -381,68 +384,63 @@ class ModelPartitioner:
         self, start_layer: int, end_layer: int, total_layers: int,
         device: str, torch_dtype: torch.dtype, trust: bool,
     ) -> bool:
-        """Try to load only the needed shards using safetensors index.
+        """Materialize assigned safetensors layers, then retain only the stage.
 
-        Uses :class:`SafetensorsIndex` to map layers to shard files and
-        :class:`ModelHub.download_layer_subset` to fetch only those
-        shards.  Falls back to the full-model loading path on failure.
-
-        Returns:
-            ``True`` on success, ``False`` to trigger the full-model fallback.
+        Local directories and Hub checkpoints share the same loading path.
+        Nonlayer tensors are included to support tied embeddings. Unsupported
+        formats or architectures fall back to the Transformers loader.
         """
         torch, _ = _get_torch()
         try:
             from accelerate import init_empty_weights
+            from huggingface_hub import hf_hub_download
+            from huggingface_hub.errors import EntryNotFoundError
             from safetensors import safe_open
         except ImportError:
             return False
 
         from transformers import AutoModelForCausalLM as ModelBuilder
 
-        from distllm.models.model_hub import ModelHub
         from distllm.models.safetensors_index import SafetensorsIndex
 
         try:
-            target_device = torch.device(device)
+            from pathlib import Path
 
-            # Step 1: resolve the index (from cache or Hub)
-            #         and determine which shards / keys are needed.
-            hub = ModelHub()
-            index = SafetensorsIndex.from_hub(
-                self.model_name, revision=self.model_revision,
-            )
+            local_dir = Path(os.path.abspath(self.model_name))
+
+            def resolve(filename: str) -> str:
+                if local_dir.is_dir():
+                    # Hub snapshot symlinks point into a sibling blob cache.
+                    # Check the filename without rejecting those valid links.
+                    path = Path(os.path.abspath(local_dir / filename))
+                    if not path.is_relative_to(local_dir):
+                        raise ValueError("Checkpoint shard escapes its model directory")
+                    if not path.is_file():
+                        raise FileNotFoundError(path)
+                    return str(path)
+                return hf_hub_download(
+                    repo_id=self.model_name, filename=filename,
+                    revision=self.model_revision, cache_dir=self.cache_dir,
+                )
+
+            try:
+                index = SafetensorsIndex.from_file(resolve("model.safetensors.index.json"))
+            except (OSError, EntryNotFoundError):
+                # Single-file checkpoints legitimately have no index. Read
+                # the header to select keys before any tensors are loaded.
+                path = resolve("model.safetensors")
+                with safe_open(path, framework="pt", device="cpu") as f:
+                    index = SafetensorsIndex({
+                        "weight_map": dict.fromkeys(f.keys(), "model.safetensors"),
+                    })
 
             needed_keys = index.get_keys_for_layer_range(start_layer, end_layer)
-            needed_shards = index.get_shards_for_layer_range(start_layer, end_layer)
-
-            # Single-file model → use the single-safetensors loader
-            if len(needed_shards) <= 1 and not needed_keys:
-                return self._try_load_single_safetensors(
-                    None, needed_keys, device, target_device,
-                    torch_dtype, trust=trust,
-                )
-
-            # Step 2: download only the needed shard files into the
-            #         layer-scoped ModelHub cache directory; the returned
-            #         path contains the index + every needed shard.
-            layer_dir = os.fspath(
-                hub.download_layer_subset(
-                    self.model_name, start_layer, end_layer,
-                    revision=self.model_revision,
-                )
-            )
-
-            # Step 3: resolve shard paths inside the returned layer dir.
-            shard_paths: dict[str, str] = {}
-            for shard in sorted(needed_shards):
-                if shard == "model.safetensors.index.json":
-                    continue
-                path = os.path.join(layer_dir, shard)
-                if not os.path.isfile(path):
-                    raise FileNotFoundError(
-                        f"Shard {shard} missing from layer dir {layer_dir}"
-                    )
-                shard_paths[shard] = path
+            if not needed_keys:
+                raise ValueError("No tensors match the requested layer range")
+            shard_paths = {
+                shard: resolve(shard)
+                for shard in sorted({index.weight_map[key] for key in needed_keys})
+            }
 
             # Step 4: create model skeleton on meta device (no memory allocated)
             with init_empty_weights():
@@ -461,14 +459,17 @@ class ModelPartitioner:
                     tensor_keys = f.keys()
                     for key in tensor_keys:
                         if key in needed_keys:
-                            state_dict[key] = f.get_tensor(key)
+                            tensor = f.get_tensor(key)
+                            state_dict[key] = tensor.to(dtype=torch_dtype) if tensor.is_floating_point() else tensor
 
-            if not state_dict:
-                logger.warning("No tensors loaded from safetensors shards")
-                return False
+            if needed_keys - state_dict.keys():
+                raise ValueError("Checkpoint shards are missing required tensors")
 
             # Step 6: apply weights (only needed keys, rest stay on meta device)
             partial_model.load_state_dict(state_dict, strict=False, assign=True)
+            # assign=True replaces Parameters and can break aliases created
+            # by from_config. Safetensors saves tied weights only once.
+            partial_model.tie_weights()
             del state_dict
 
             # Step 7: extract subset and move to target device
@@ -483,55 +484,6 @@ class ModelPartitioner:
 
         except Exception as e:
             logger.warning(f"Selective safetensors loading failed: {e}")
-            return False
-
-    def _try_load_single_safetensors(
-        self, partial_model: Any, needed_keys: set[str] | None, device: str, target_device: torch.device, torch_dtype: torch.dtype,
-        trust: bool = False,
-    ) -> bool:
-        """Fallback: load from a single ``model.safetensors`` file."""
-        try:
-            from accelerate import init_empty_weights
-            from huggingface_hub import hf_hub_download
-            from safetensors import safe_open
-            from transformers import AutoModelForCausalLM as ModelBuilder
-
-            safetensors_path = hf_hub_download(
-                self.model_name, "model.safetensors",
-                revision=self.model_revision,
-            )
-
-            # Determine keys to load (all if needed_keys is empty/None)
-            with safe_open(safetensors_path, framework="pt", device="cpu") as f:
-                available_keys = set(f.keys())
-                load_keys = needed_keys if needed_keys else available_keys
-
-            # Create model skeleton on meta device
-            with init_empty_weights():
-                if partial_model is None:
-                    partial_model = ModelBuilder.from_config(
-                        self.config,
-                        trust_remote_code=trust,
-                        torch_dtype=torch_dtype,
-                    )
-                partial_model.eval()
-
-            # Load only the needed tensors
-            state_dict = {}
-            with safe_open(safetensors_path, framework="pt", device="cpu") as f:
-                # safe_open is not iterable; its keys() returns a plain list.
-                tensor_keys = f.keys()
-                for key in tensor_keys:
-                    if key in load_keys:
-                        state_dict[key] = f.get_tensor(key)
-
-            if not state_dict:
-                return False
-
-            partial_model.load_state_dict(state_dict, strict=False, assign=True)
-            return True
-        except Exception:
-            # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
             return False
 
     def _extract_subset(self, full_model: Any, start_layer: int, end_layer: int, total_layers: int, device: str) -> None:
