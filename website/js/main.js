@@ -23,7 +23,6 @@ const LAZY_MODULES = [
     { name: 'deployWizard', loader: () => import('./deploy-wizard.js'), init: 'initDeployWizard' },
     { name: 'clusterViz', loader: () => import('./cluster-viz.js'), init: 'initClusterViz' },
     { name: 'modelRec', loader: () => import('./model-rec.js'), init: 'initModelRec' },
-    { name: 'apiPlayground', loader: () => import('./api-playground.js'), init: 'initApiPlayground' },
     { name: 'benchDashboard', loader: () => import('./bench-dashboard.js'), init: 'initBenchDashboard' },
     { name: 'communityHub', loader: () => import('./community-hub.js'), init: 'initCommunityHub' },
     { name: 'calculator', loader: () => import('./calculator.js'), init: 'initCalculator' },

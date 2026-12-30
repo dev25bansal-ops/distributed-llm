@@ -31,7 +31,10 @@ and waits for authenticated inference readiness. Its name now describes
 its actual local-API scope. Run 52709394858 at eca7cdbe now passes the built
 image's local API, authenticated readiness, health, models, JSON, streaming
 and invalid-model refusal. Installed-package run 52709394818 also passes on
-Windows and Ubuntu at that commit. Broad CI at eca7cdbe is separate.
+Windows and Ubuntu at that commit. Broad CI run
+52709394795 at eca7cdbe also passes all 35 jobs, including the real
+two-worker Compose integration, all three CUDA image builds/scans and the
+dependent load check. Later website-only changes require their own hosted checks.
 
 These results establish the recorded engineering scope. Independent hardware,
 representative customer workload quality, production capacity and the other
@@ -49,7 +52,7 @@ launch gates below still require evidence.
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
 | Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Built browser client passes fresh key entry, invalid-key recovery, reload and real instruction streaming through the Python API; broader UI/error flows and standalone SDK distributions pending |
 | Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Built-client launcher passes real browser inference and cleanup; silent automated walkthrough recorded. A narrated investor presentation remains pending |
-| Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Homepage, preview docs, benchmark/comparison/budget pages and founder brief aligned to recorded scope; remaining pages/translations and historical collateral pending; website not deployed |
+| Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Homepage, preview docs, API/learning pages, benchmark/comparison/budget pages and founder brief aligned to recorded scope; remaining pages/translations and historical collateral pending; website not deployed |
 | Delivery | Focused regressions and required CI pass; reviewed PR; release artifacts match tested source; rollback instructions | Pending |
 | External validation | A pilot user can follow the instructions and reproduce the intended use case on independent hardware | Pending |
 
@@ -441,3 +444,16 @@ the process-ownership regression. It also exercises the full instruction-model
 HTTPS proxy scenario with recording, using the same deadlines. Hosted
 confirmation later passed at eb0fde33 on both platforms, as recorded in
 the current snapshot above. The earlier local failures remain failures.
+
+The preview API reference now uses the same authenticated request generator
+as the terminal request builder. The legacy browser sender, which omitted a
+credential, and the duplicate SDK generator have been removed from public
+entry points. The learning page follows the pinned instruction-model demo,
+credential recovery, both layer ranges and shutdown, and removes illustrative
+large-model logs and nonfunctional video cards. Twelve Chromium desktop/mobile
+cases pass across the reference pages and builder, including local links,
+anchors, copy/refusal behavior and viewport/header checks. These overlap the
+previous builder cases. Forty-two workflow target checks and actionlint pass.
+See [the page record](validation/launch-preview-reference.json). These static
+checks do not add model or performance evidence; hosted website confirmation
+and deployment remain separate.
