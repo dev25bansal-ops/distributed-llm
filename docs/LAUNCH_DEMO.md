@@ -53,6 +53,13 @@ In Chat, clear System Prompt, set Temperature to 0 and Max Tokens to 32, and
 send: What is the capital of France? Answer in one sentence.
 The expected answer is: The capital of France is Paris.
 
+For a personal/shared-chat walkthrough, use [Team accounts](TEAM_ACCOUNTS.md).
+Create an initial admin person in Settings, sign in with its invitation, and
+create an owner-only conversation in Chat. Use a second browser profile for
+a member, then demonstrate explicit viewer/editor sharing. Demo accounts and
+histories are deleted when the launcher stops. Ordinary service-key chat stays
+in tab memory; old unowned localStorage history is not imported.
+
 Stop with Ctrl+C. Add --offline after caching the checkpoint. Use --local to
 run one full model process, or --api-port 0 if another application uses port
 8000. Use --ui for the development frontend on port 1420 instead of --built-ui;

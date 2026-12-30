@@ -7,6 +7,7 @@
   import { checkForUpdates, installUpdate, initNotifications, notify } from "./api";
   import type { UpdateCheckResult } from "./api";
   import ApiKeyManager from "./ApiKeyManager.svelte";
+  import TeamAccount from "./TeamAccount.svelte";
 
   const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
 
@@ -357,7 +358,7 @@
   </div>
   {#if connectionStatus}<p class="update-status update-ok" role="status">{connectionStatus}</p>{/if}
 
-  <div class="api-access-section"><ApiKeyManager /></div>
+  <div class="api-access-section"><TeamAccount /><ApiKeyManager /></div>
 </div>
 
 <style>

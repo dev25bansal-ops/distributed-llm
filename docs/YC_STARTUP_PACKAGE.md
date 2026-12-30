@@ -59,9 +59,15 @@ general assistant quality or a customer workflow succeeding.
 | Selective stage loading | Common dense safetensors checkpoints avoid full model loading; isolated Qwen CPU observations show about 2.17 GiB peak process RSS versus 3.17 GiB full extraction |
 | Bounded Qwen GPU probe | Four clients, 175 accepted short requests in 183.359 s; p95 4.734 s; one shared GPU, not a production throughput result |
 | Durable admin-managed API keys | Salted verification records, optional expiry and real API-process restart/revocation checks; account/workspace/model scopes remain planned |
+| Personal and shared conversations | Invite-only accounts, server history and explicit viewer/editor sharing; real two-user browser inference, removal, disconnect and API restart on one computer |
 
 Read [launch readiness](LAUNCH_READINESS.md) and its linked JSON records for
 exact tested commits, artifact hashes, dependency versions and remaining gates.
+Use [the account walkthrough](TEAM_ACCOUNTS.md) to demonstrate personal chats
+and deliberate collaboration. State that machine administrators remain trusted.
+Team admins also control replacement account invitations and must be trusted
+as identity administrators. Do not present ordinary user ACLs as protection
+from an identity administrator who impersonates an account through recovery.
 The preview lives in draft PR #36 on launch/readiness; it is not a new published
 release. Use the specific run status for the commit you present.
 

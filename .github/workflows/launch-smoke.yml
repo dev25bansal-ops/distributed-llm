@@ -75,6 +75,11 @@ jobs:
           python -m pytest -q --timeout=90 tests/core/test_evaluation_execution.py tests/core/test_evaluation_harness.py tests/api/test_eval.py tests/cli/test_prompt_eval_json.py
       - name: Verify durable keys across real API restarts
         run: python scripts/verify_key_persistence.py --output .distllm/validation/ci/api-keys
+      - name: Verify team accounts and conversation permissions in the installed wheel
+        run: >-
+          python -m pytest -q --timeout=90
+          tests/core/test_team_store.py tests/api/test_team_conversations.py
+          tests/regression_high/test_m3_api_key_argon2.py
       - name: Exercise a pinned instruction model
         run: >-
           python scripts/verify_launch.py
@@ -106,6 +111,15 @@ jobs:
           --prompt "What is the capital of France? Answer in one sentence."
           --expected-text "The capital of France is Paris."
           --output .distllm/validation/ci/ui-instruction
+      - name: Exercise personal and shared chats with two real browser users
+        run: >-
+          python scripts/verify_launch_ui.py --offline --built-ui --team-accounts
+          --model HuggingFaceTB/SmolLM2-135M-Instruct
+          --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+          --layers 30 --max-tokens 32
+          --prompt "What is the capital of France? Answer in one sentence."
+          --expected-text "The capital of France is Paris."
+          --output .distllm/validation/ci/ui-team
       - name: Fetch the pinned Caddy test proxy and verify its archive digest
         env:
           CADDY_ARCHIVE: ${{ matrix.caddy_archive }}

@@ -70,6 +70,7 @@ AUTH_ROUTES: frozenset[str] = frozenset({
     "/v1/auth/token",
     "/v1/auth/refresh",
     "/v1/auth/revoke",
+    "/v1/auth/invitation",
 })
 
 # Local-JWT issuer claim (SEC-API-05-JWT).  Overridable through

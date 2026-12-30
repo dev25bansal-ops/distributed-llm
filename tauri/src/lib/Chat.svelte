@@ -3,11 +3,14 @@
   import { chatStore, clusterStore, logStore } from "./stores";
   import { ErrorBanner } from "./ui";
   import InferenceMetrics from "./InferenceMetrics.svelte";
+  import TeamChat from "./TeamChat.svelte";
+  import { teamSession } from "./team-session";
   import type { ChatMessage, ChatOptions, InferenceMetrics as Metrics } from "./types";
 
   let { onOpenSettings }: { onOpenSettings?: () => void } = $props();
   const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
   let connected = $state(false);
+  let personalSession = $state(teamSession.get());
 
   let messages = $state<ChatMessage[]>([]);
   let options = $state<ChatOptions>({
@@ -26,6 +29,7 @@
   let inputEl = $state<HTMLTextAreaElement | null>(null);
 
   onMount(() => {
+    const unsubscribeSession = teamSession.subscribe((value) => personalSession = value);
     const unsubscribeChat = chatStore.subscribe((d) => {
       messages = d.messages;
       streaming = d.streaming;
@@ -40,6 +44,7 @@
     options = { ...saved };
     chatStore.updateOptions(saved);
     return () => {
+      unsubscribeSession();
       unsubscribeChat();
       unsubscribeCluster();
     };
@@ -95,6 +100,9 @@
   }
 </script>
 
+{#if personalSession}
+  {#key personalSession.access_token}<TeamChat {onOpenSettings} />{/key}
+{:else}
 <div class="chat-page">
   <div class="chat-header">
     <h1 class="page-title">Chat</h1>
@@ -109,6 +117,7 @@
   </div>
 
   <ErrorBanner message={error ?? ""} ondismiss={() => error = null} />
+  <p class="empty-hint">Service-key chat stays in this tab. Sign in to a team account in Settings for saved personal and shared conversations.</p>
 
   {#if showSettings}
     <div class="settings-panel">
@@ -214,6 +223,8 @@
     {/if}
   </div>
 </div>
+
+{/if}
 
 <style>
   .connection-btn {

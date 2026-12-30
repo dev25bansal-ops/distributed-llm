@@ -83,6 +83,7 @@ def main():
             "DISTLLM_API_KEY": runner.api_key,
             "DISTLLM_API_KEYS_DB": str(database),
             "DISTLLM_DATA_DIR": str(root / "data"),
+            "DISTLLM_TEAM_DB": str(root / "data/team.sqlite3"),
             "DISTLLM_CLUSTER_KEY": runner.cluster_key,
             "CUDA_VISIBLE_DEVICES": "-1",
             "PYTHONIOENCODING": "utf-8",

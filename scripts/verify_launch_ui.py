@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--demo-layout", action="store_true")
     parser.add_argument("--built-ui", action="store_true", help="Serve the production build from the API instead of Vite")
     parser.add_argument("--record-video", action="store_true", help="Save a silent browser walkthrough as demo.webm")
+    parser.add_argument("--team-accounts", action="store_true", help="Exercise two real users, personal histories and explicit sharing")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--frontend-dir", type=Path, default=root / "tauri")
@@ -60,6 +61,7 @@ def main():
         "DISTLLM_CLUSTER_KEY": verification.cluster_key,
         "DISTLLM_API_PORT": str(verification.api_port),
         "DISTLLM_DATA_DIR": str(Path(workspace.name) / "data"),
+        "DISTLLM_TEAM_DB": str(Path(workspace.name) / "data/team.sqlite3"),
         "DISTLLM_API_KEYS_DB": str(Path(workspace.name) / "data/api-keys.sqlite3"),
         "CUDA_VISIBLE_DEVICES": "-1", "OMP_NUM_THREADS": "2",
         "MKL_NUM_THREADS": "2", "TOKENIZERS_PARALLELISM": "false",
@@ -86,7 +88,7 @@ def main():
     if args.offline:
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     try:
-        browser_script = root / "tauri/scripts/verify-live.mjs"
+        browser_script = root / "tauri/scripts" / ("verify-team.mjs" if args.team_accounts else "verify-live.mjs")
         subprocess.run(["node", "--check", str(browser_script)], check=True, timeout=30)
         vite_script = frontend / "node_modules/vite/bin/vite.js"
         build_dir = output / "web"
@@ -106,7 +108,7 @@ def main():
         ]
         if args.built_ui:
             server_args.extend(["--ui-dir", str(build_dir)])
-        verification.spawn("server", "distllm.api.server", server_args, env, workspace.name)
+        server = verification.spawn("server", "distllm.api.server", server_args, env, workspace.name)
         verification.wait_for("server", lambda: verification.status("/health") == 200)
         for index in range(2):
             node_id = f"ui-{index}"
@@ -134,9 +136,23 @@ def main():
         verification.processes.append(browser)
         if browser.wait(timeout=150):
             raise subprocess.CalledProcessError(browser.returncode, browser.args)
+        verification.processes.remove(browser)
         report = json.loads(report_path.read_text(encoding="utf-8"))
         if not report["passed"]:
             raise RuntimeError("Browser verification failed; inspect report.json")
+        if args.team_accounts:
+            from verify_team_persistence import verify_team_restart
+
+            report["browser_passed"] = report["passed"]
+            report["passed"] = False
+            report["error"] = "Team process-restart verification has not completed"
+            report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            report["restart_verification"] = verify_team_restart(
+                verification, server, server_args, env, Path(workspace.name),
+            )
+            report["passed"] = True
+            report.pop("error", None)
+            report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"UI verification passed. Report: {output / 'report.json'}")
     finally:
         try:

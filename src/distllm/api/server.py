@@ -317,6 +317,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         # API versioning: tag versioned paths with the API version
         path = request.url.path
+        if path.startswith(("/v1/account", "/v1/team/", "/v1/conversations", "/v1/auth/invitation")):
+            # Include authentication/validation/storage rejections as well as
+            # successful responses; personal history and bearer exchanges
+            # must not enter a shared browser/proxy cache.
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
         for ver_prefix, ver_date in _API_VERSIONS.items():
             if path.startswith(f"/{ver_prefix}/"):
                 response.headers[_API_VERSION_HEADER] = ver_date
@@ -857,6 +863,12 @@ app.include_router(metrics_history_router)
 # prior regression left the router defined but never included, so every
 # /v1/api-keys request 404'd on the real server.
 app.include_router(api_keys_router)
+from .routes.team import router as team_router
+
+app.include_router(team_router)
+from .routes.conversation_generation import router as conversation_generation_router
+
+app.include_router(conversation_generation_router)
 
 # ── Routers mounted after the 2026-11-05 API-audit reconciliation ─────────
 # Each of these was previously defined in routes/ but never passed to

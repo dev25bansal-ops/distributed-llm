@@ -1,0 +1,497 @@
+{
+  "observed_at": "2026-12-30T13:38:44.353561+00:00",
+  "base_commit": "f4fd91209851c20940d4fb1ca365d1efd92e17b2",
+  "scope": "Invite-only team accounts, personal and explicitly shared text conversations; real installed-package inference on one Windows computer",
+  "implementation": [
+    "Local authoritative SQLite accounts, conversation history and viewer/editor memberships; transactions serialize mutations and commit complete pairs atomically",
+    "Single-use one-hour invitations and revocable seven-day sessions with only random-token digests stored",
+    "Owner-only sharing/deletion; editors may send/rename; inaccessible identities return not found; service keys and uninvited team-admin identities cannot read personal histories",
+    "Server-owned history and author, expected-version checks, renewable persisted turn lease, bounded response and timeout; session/ACL checks before delivery and final commit",
+    "Invitation, account and chat responses include no-store, including full-server errors; saved generation uses the existing streaming inference path without stateless JSON prompt replay",
+    "Settings invitation/session management and chat selection/sharing UI; sign-in clears the saved service key, session uses tab sessionStorage, service-key chat remains in memory",
+    "Installed-wheel Windows/Ubuntu workflow adds account/ACL regressions and real two-user browser/API-restart proof"
+  ],
+  "tests": [
+    {
+      "mode": "source feature and fixture regressions",
+      "collected": 90,
+      "passed": 90,
+      "skipped": 0,
+      "seconds": 14.81,
+      "test_classes": [
+        "tests.api.test_quota_middleware",
+        "tests.api.test_quota_middleware.TestDisabledAndUntracked",
+        "tests.api.test_quota_middleware.TestEnvGate",
+        "tests.api.test_quota_middleware.TestEstimateTokenCount",
+        "tests.api.test_quota_middleware.TestOverLimitRejection",
+        "tests.api.test_quota_middleware.TestQuotaEndToEndRealApp",
+        "tests.api.test_quota_middleware.TestQuotaMountConformance",
+        "tests.api.test_quota_middleware.TestUnderLimitFlow",
+        "tests.api.test_quota_streaming_meter",
+        "tests.api.test_team_conversations",
+        "tests.core.test_team_store",
+        "tests.regression_high.test_m3_api_key_argon2"
+      ],
+      "local_path": ".distllm/validation/team-final-source.xml",
+      "bytes": 12132,
+      "sha256": "a750db6f9efc3f5f3312aa63cb1a52dc1f16b939cbaafbb5e928c9eec11a34fc"
+    },
+    {
+      "mode": "installed final wheel feature/authentication/packaging regressions",
+      "collected": 297,
+      "passed": 297,
+      "skipped": 0,
+      "seconds": 57.012,
+      "test_classes": [
+        "tests.api.test_api_key_persistence",
+        "tests.api.test_api_keys_routes.TestCreateAPIKey",
+        "tests.api.test_api_keys_routes.TestListAPIKeys",
+        "tests.api.test_api_keys_routes.TestRealAppMounting",
+        "tests.api.test_api_keys_routes.TestRevokeAPIKey",
+        "tests.api.test_middleware_order",
+        "tests.api.test_middleware_order_assertion",
+        "tests.api.test_quota_middleware",
+        "tests.api.test_quota_middleware.TestDisabledAndUntracked",
+        "tests.api.test_quota_middleware.TestEnvGate",
+        "tests.api.test_quota_middleware.TestEstimateTokenCount",
+        "tests.api.test_quota_middleware.TestOverLimitRejection",
+        "tests.api.test_quota_middleware.TestQuotaEndToEndRealApp",
+        "tests.api.test_quota_middleware.TestQuotaMountConformance",
+        "tests.api.test_quota_middleware.TestUnderLimitFlow",
+        "tests.api.test_quota_streaming_meter",
+        "tests.api.test_sso_middleware",
+        "tests.api.test_team_conversations",
+        "tests.api.test_web_ui",
+        "tests.core.test_api_key_persistence",
+        "tests.core.test_api_key_rotation.TestApiKeyRotator",
+        "tests.core.test_api_key_rotation.TestStoreRetirement",
+        "tests.core.test_api_key_store.TestApiKeyFallback",
+        "tests.core.test_api_key_store.TestApiKeysEnvVar",
+        "tests.core.test_api_key_store.TestApiKeysFile",
+        "tests.core.test_api_key_store.TestDistllmApiKeyEnvVar",
+        "tests.core.test_api_key_store.TestResolveApiKey",
+        "tests.core.test_api_key_store.TestRoleSatisfies",
+        "tests.core.test_api_key_store_reuse",
+        "tests.core.test_auth_cache.TestCacheHitPath",
+        "tests.core.test_auth_cache.TestConcurrency",
+        "tests.core.test_auth_cache.TestFailedAuthCaching",
+        "tests.core.test_auth_cache.TestInvalidationOnMutation",
+        "tests.core.test_auth_cache.TestTTLExpiry",
+        "tests.core.test_team_store",
+        "tests.regression_high.test_m3_api_key_argon2",
+        "tests.regression_high.test_packaging_artifacts",
+        "tests.security.test_jwt_auth.TestAuthPluginJWT",
+        "tests.security.test_jwt_auth.TestJWTValidation"
+      ],
+      "local_path": ".distllm/validation/team-final-installed.xml",
+      "bytes": 38924,
+      "sha256": "fe02d5fa7a79df8cb2d1aa62692e01c4482220f2790cfe2f80538ec2c47cbad9"
+    },
+    {
+      "mode": "source serving regressions",
+      "collected": 149,
+      "passed": 149,
+      "skipped": 0,
+      "seconds": 20.513,
+      "test_classes": [
+        "tests.api.test_completion_roles",
+        "tests.api.test_streaming.TestBuildChunk",
+        "tests.api.test_streaming.TestGetClientId",
+        "tests.api.test_streaming.TestStreamChunkFormat",
+        "tests.api.test_streaming_cost_leak",
+        "tests.api.test_streaming_no_backend",
+        "tests.api.test_streaming_no_backend.TestEnsureStreamingAvailable",
+        "tests.api.test_streaming_no_backend.TestGeneralExceptionHandlerMessage",
+        "tests.api.test_streaming_no_backend.TestStreamingWithNoBackend",
+        "tests.core.test_serving_readiness",
+        "tests.regression_high.test_workflow_recipe_parity",
+        "tests.security.test_serving_tls"
+      ],
+      "local_path": ".distllm/validation/team-serving-regressions.xml",
+      "bytes": 21466,
+      "sha256": "491af9c6e1ea5fc4c6dd1f472dc3a58df14ee485c3a5da8fc0975eabb8cf46dc"
+    }
+  ],
+  "counts_note": "Selections overlap, including source/installed account cases; do not sum counts as distinct tests.",
+  "packages": {
+    "built_wheel_through_sdist": true,
+    "matched_package_files": 750,
+    "normalization": ".py/.proto CRLF to LF only",
+    "artifacts": [
+      {
+        "name": "distributed_llm-0.7.0-py3-none-any.whl",
+        "bytes": 2891827,
+        "sha256": "484a91fc58391f4ce8454d1dfc9c117474fb6040c4ffef3d26c6fbbda230cf2d"
+      },
+      {
+        "name": "distributed_llm-0.7.0.tar.gz",
+        "bytes": 2514033,
+        "sha256": "1c27be5d052b30fc972d40f195e8e38b6b35e596bc1e0ede8ffcbf4db51a6401"
+      }
+    ],
+    "no_torch_core_imports": "Final installed wheel serving, TeamStore and ConversationStore import without Torch in the isolated core environment"
+  },
+  "real_model_team_browser_and_restart": {
+    "local_path": ".distllm/validation/team-final-ui/report.json",
+    "bytes": 4350,
+    "sha256": "35a83e2faee88e771b1d03497221a42d10b8aba47c1bf71c5a3fe47023c23f00",
+    "result": {
+      "passed": true,
+      "observed_at": "2026-12-30T13:32:29.857Z",
+      "scope": "Two isolated browser contexts and two real CPU workers on one computer",
+      "browser": "159.0.8154.113",
+      "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+      "completion": "The capital of France is Paris.",
+      "checks": [
+        "admin issues a masked invitation through Settings",
+        "invitation is absent from browser storage",
+        "Alice session is kept out of localStorage",
+        "personal sign-in removes the saved service key",
+        "Bob session is kept out of localStorage",
+        "invitation is single-use over HTTP",
+        "owned conversation uses real SSE inference",
+        "browser sends version and message without supplying history or owner",
+        "complete user and assistant pair is saved",
+        "saved assistant answer is nonempty",
+        "instruction answer matches expected text",
+        "new chat contents are absent from localStorage",
+        "uninvited user cannot fetch a known conversation ID",
+        "service admin key cannot fetch personal chat",
+        "team admin cannot open another user's unshared chat",
+        "tab session and server chat survive reload",
+        "owner explicitly acknowledges full history sharing",
+        "viewer sees shared history without composer or sharing controls",
+        "viewer cannot invoke owned generation directly",
+        "editor can rename but cannot change sharing",
+        "removal clears inaccessible chat after refresh",
+        "logout revokes the server session",
+        "logout clears tab session",
+        "no unhandled browser errors"
+      ],
+      "errors": [],
+      "screenshots": [
+        "team-shared-editor.png",
+        "team-personal-owner.png"
+      ],
+      "browser_passed": true,
+      "restart_verification": {
+        "passed": true,
+        "scope": "Real HTTP, real model inference, socket disconnect and API-process restart on one computer",
+        "checks": [
+          "team response is not cacheable",
+          "create invited Restart owner",
+          "team response is not cacheable",
+          "redeem Restart owner",
+          "team response is not cacheable",
+          "create invited Restart editor",
+          "team response is not cacheable",
+          "redeem Restart editor",
+          "team response is not cacheable",
+          "create invited Uninvited admin",
+          "team response is not cacheable",
+          "redeem Uninvited admin",
+          "team response is not cacheable",
+          "create personal history before restart",
+          "team response is not cacheable",
+          "real JSON generation saves an owned turn",
+          "team response is not cacheable",
+          "saved pair matches real inference",
+          "team response is not cacheable",
+          "explicit editor membership before restart",
+          "real SSE socket opens",
+          "real SSE begins with an event",
+          "team response is not cacheable",
+          "socket disconnect releases the turn without partial history",
+          "team response is not cacheable",
+          "owner session survives API restart",
+          "team response is not cacheable",
+          "editor session survives API restart",
+          "team response is not cacheable",
+          "outsider session survives API restart",
+          "team response is not cacheable",
+          "owner can read persisted complete history",
+          "team response is not cacheable",
+          "editor can read persisted complete history",
+          "team response is not cacheable",
+          "uninvited team admin stays outside history after restart",
+          "team response is not cacheable",
+          "service admin stays outside history after restart",
+          "team response is not cacheable",
+          "persisted sharing can be removed",
+          "team response is not cacheable",
+          "removed editor rejected after restart",
+          "team response is not cacheable",
+          "team response is not cacheable",
+          "logout revokes persisted session",
+          "no raw invitation/session secret in team.sqlite3",
+          "no raw invitation/session secret in build.log",
+          "no raw invitation/session secret in server-team-restarted.log",
+          "no raw invitation/session secret in server.log",
+          "no raw invitation/session secret in ui-0.log",
+          "no raw invitation/session secret in ui-1.log"
+        ],
+        "completion": "The capital of France is Paris.",
+        "server_restart_pid": 20764
+      }
+    }
+  },
+  "existing_service_key_browser_regression": {
+    "local_path": ".distllm/validation/team-service-ui/report.json",
+    "bytes": 2103,
+    "sha256": "405b0819eea69cf1b05532f56cea033b86e6330276bbe6aae76c1cde7a19b822",
+    "result": {
+      "passed": true,
+      "created_at": "2026-12-30T13:35:20.562Z",
+      "errors": [],
+      "browser": "159.0.8154.113",
+      "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+      "prompt": "What is the capital of France? Answer in one sentence.",
+      "max_tokens": 32,
+      "completion": "The capital of France is Paris.",
+      "worker_layers": [
+        "0-14",
+        "15-29"
+      ],
+      "demo_layout": true,
+      "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+      "ui_serving": "api",
+      "verification_phases": [
+        {
+          "phase": "launching browser",
+          "at": "2026-12-30T13:35:13.916Z"
+        },
+        {
+          "phase": "browser started",
+          "at": "2026-12-30T13:35:14.210Z"
+        },
+        {
+          "phase": "browser assertions passed",
+          "at": "2026-12-30T13:35:20.562Z"
+        },
+        {
+          "phase": "closing browser",
+          "at": "2026-12-30T13:35:20.562Z"
+        },
+        {
+          "phase": "browser closed",
+          "at": "2026-12-30T13:35:20.689Z"
+        }
+      ],
+      "checks": [
+        "production UI build",
+        "built assets served from the API without Vite",
+        "same-origin browser POST accepted with Origin header",
+        "fresh browser requires API key",
+        "invalid key rejected without displaying a running cluster",
+        "API key entered through Settings",
+        "credential correction reconnects immediately",
+        "saved credential survives page reload",
+        "real model resolution",
+        "admin creates expiring inference key through Settings",
+        "generated key is masked and dismissed",
+        "key reveal/hide controls",
+        "newly issued key absent from browser storage",
+        "issued key cannot manage credentials",
+        "leaving Settings clears the generated secret",
+        "issued key executes matching real inference",
+        "revocation requires confirmation and can be canceled",
+        "revoked key cannot invoke inference",
+        "zero temperature preserved",
+        "empty system prompt omitted",
+        "real SSE completion",
+        "greedy UI/HTTP equality",
+        "two workers and their layer ranges displayed",
+        "no unhandled browser errors"
+      ]
+    }
+  },
+  "ui": {
+    "team_behavior_build": "team-final-ui ran before a final explanatory-copy-only update; source file fingerprints identify that tested code",
+    "final_build": {
+      "local_path": ".distllm/validation/team-final-ui-build.log",
+      "bytes": 338,
+      "sha256": "ce70d05dc52dcfacac1d2eef4e788b77280a3f6b68545f6cf26544db0e978dc1"
+    },
+    "final_service_browser": "team-service-ui uses the final explanatory copy",
+    "screenshots": [
+      {
+        "local_path": ".distllm/validation/team-final-ui/team-shared-editor.png",
+        "bytes": 66127,
+        "sha256": "c001b071bbb918af01a7cb3eda790b85a9f5c52f28966e09ba12669d72151e3d"
+      },
+      {
+        "local_path": ".distllm/validation/team-final-ui/team-personal-owner.png",
+        "bytes": 102612,
+        "sha256": "4532dad165879a6b268d7b2b2c7fb4df7be743e2345b4d961ee0d35474fd8856"
+      }
+    ],
+    "visual_review": "Shared editor screenshot inspected; legible and generated credentials absent"
+  },
+  "quality": {
+    "ruff": "370 vs baseline 396; ratchet passes",
+    "bandit": "258 findings; none new HIGH/MEDIUM",
+    "typescript": "tsc --noEmit passes",
+    "ui_build": "Vite production build passes",
+    "workflow": "actionlint launch-smoke.yml passes",
+    "docs": "Changed Markdown links resolve; package-reference gate passes",
+    "secrets": "Staged pattern scanner and existing detect-secrets baseline gate required before commit"
+  },
+  "prior_hosted_failure": {
+    "head": "f4fd91209851c20940d4fb1ca365d1efd92e17b2",
+    "run": 52749072074,
+    "failure": "Four test matrix legs bypassed ApiKeyStore constructor using __new__ and lacked _lock",
+    "fix": "Construct the store with mocked loading; retain original hashing/authentication assertions; source and installed fixture regressions pass"
+  },
+  "hosted": "New account/sharing commit pending hosted confirmation after push; prior hosted results do not verify this change",
+  "limits": [
+    "One physical computer and two CPU worker processes; independent-device operation and larger-than-one-device capacity unproven",
+    "Coordinator/worker host administrators remain trusted; ordinary pooled GPUs do not provide hostile-host confidentiality",
+    "Identity administrators can issue replacement invitations for another user; malicious recovery-admin confidentiality is not provided",
+    "Plaintext local history and ACLs; no at-rest encryption, retention/backup erasure, SSO identity mapping, scoped member-owned API keys or training proof",
+    "Single local coordinator/SQLite disk only; multi-process/high-availability/network-filesystem use unverified; Windows DACL must protect the data directory",
+    "Removing membership/session stops future server checks, not text already delivered or copied; a committed response can precede network loss",
+    "Text-only saved chat, fixed history limits, no automatic context summarization; UI shows newest 100 conversations and refreshes shared data on demand",
+    "Demo data is isolated/temporary and removed on launcher shutdown; separate API restart probe proves persistence while its data directory exists",
+    "Small pinned model and fictional prompts are functional proof, not representative customer-quality evidence",
+    "Quota counts are estimates, with concurrency review still needed; synchronous workers still recompute prefixes"
+  ],
+  "changed_implementation_fingerprints": [
+    {
+      "local_path": ".github/workflows/launch-smoke.yml",
+      "bytes": 9405,
+      "sha256": "8ca116e5eff2975504ba824464b178de39573d1c31ad5437128fcb6fd72f0be7"
+    },
+    {
+      "local_path": "scripts/run_demo.py",
+      "bytes": 10076,
+      "sha256": "81da5f31211c595da3792a0394c0a739408d041a2a91ea18d2f2d8f070eb026a"
+    },
+    {
+      "local_path": "scripts/verify_key_persistence.py",
+      "bytes": 7927,
+      "sha256": "7be117281e0205ad0e00b2d5e4379c287d5588c800528cd9c2dbdd9fd97bf6fa"
+    },
+    {
+      "local_path": "scripts/verify_launch.py",
+      "bytes": 40323,
+      "sha256": "a4550c8dfb60c0ffa66751ea7826d2f4e778fbd1932aab9440568e59bb6177aa"
+    },
+    {
+      "local_path": "scripts/verify_launch_ui.py",
+      "bytes": 9067,
+      "sha256": "ffd235fd7e327db27d0a48d6c3b75223cc195bd56cc3295621fbf0999dcd8b65"
+    },
+    {
+      "local_path": "scripts/verify_team_persistence.py",
+      "bytes": 6635,
+      "sha256": "bd8a2a3459233704b946dc0a966979479c35bcd2ed5f297977751de883022767"
+    },
+    {
+      "local_path": "src/distllm/api/middleware.py",
+      "bytes": 44065,
+      "sha256": "b769fe46d52a4703718af718989c5b2370953e945688d2b17625be345f77d0d9"
+    },
+    {
+      "local_path": "src/distllm/api/quota_middleware.py",
+      "bytes": 18467,
+      "sha256": "eb789ad31a605099db009879dc5b8574e5ce540dca0b290af7f69474806e50c3"
+    },
+    {
+      "local_path": "src/distllm/api/routes/conversation_generation.py",
+      "bytes": 8960,
+      "sha256": "39de5e17c5d5527843526ba86f14f4ca85c9b300697a3fd809a3352ca4986bd1"
+    },
+    {
+      "local_path": "src/distllm/api/routes/team.py",
+      "bytes": 7118,
+      "sha256": "58a61b7768784632aaac83e8b9e29d860e0954bcdf2acaaa5ef2ac9967e2455a"
+    },
+    {
+      "local_path": "src/distllm/api/server.py",
+      "bytes": 93891,
+      "sha256": "1809d854b004e5f7fb6e51ebdf7f0cf4a74792a7e684b76372d964962ae75830"
+    },
+    {
+      "local_path": "src/distllm/api/sso_middleware.py",
+      "bytes": 36349,
+      "sha256": "83d7f74ca980bb9f36a7444828b1cf34199600a2cb39c773f469cac6af96b34b"
+    },
+    {
+      "local_path": "src/distllm/core/conversation_store.py",
+      "bytes": 12501,
+      "sha256": "1a78b51baba9be7a87c09c473b6ff0f2314b32bc05ce3732c7683d0161f0d89b"
+    },
+    {
+      "local_path": "src/distllm/core/team_store.py",
+      "bytes": 12369,
+      "sha256": "dd92cd27e3277becfcdd7d1bfa5748cc4ae4004e4287f33a0c3c2b7c29e00a03"
+    },
+    {
+      "local_path": "src/distllm/plugins/auth_plugin.py",
+      "bytes": 23356,
+      "sha256": "f48f675524c2d37a67842747aac533d3733225fb460f125b78f003fc63ff554b"
+    },
+    {
+      "local_path": "tauri/scripts/verify-team.mjs",
+      "bytes": 13757,
+      "sha256": "6aa4a32f657199b697dd600f125523bc18bb38ce5fa28b58a060e351a42648bd"
+    },
+    {
+      "local_path": "tauri/src/lib/Chat.svelte",
+      "bytes": 13231,
+      "sha256": "e2bfa4ef18e8ff075684760bfa2d3bbca6cead3e4c8a09d015e404773c966e98"
+    },
+    {
+      "local_path": "tauri/src/lib/Settings.svelte",
+      "bytes": 14865,
+      "sha256": "a10751d90a27e2bdb5381d9766b484b7ed2d6feeb91b961602609dc35ef55fb6"
+    },
+    {
+      "local_path": "tauri/src/lib/TeamAccount.svelte",
+      "bytes": 8940,
+      "sha256": "3a0c2b3f9970060fbd3c4f58a6aced1f4c56f63bba7d05ed04e69ebef07e6d76"
+    },
+    {
+      "local_path": "tauri/src/lib/TeamChat.svelte",
+      "bytes": 14390,
+      "sha256": "8743122e56cccc693a5ec7e0ae0c8846965a278840c61087531d1ada81d0c14c"
+    },
+    {
+      "local_path": "tauri/src/lib/stores/chat-store.ts",
+      "bytes": 4712,
+      "sha256": "86320514c4162c38276503a2203415b2601f595ab5b756bb0d40e37e2738a189"
+    },
+    {
+      "local_path": "tauri/src/lib/team-api.ts",
+      "bytes": 3820,
+      "sha256": "d0db6f522cb56c4c50f4d1fc7b23bc81dd3051efc4669d6e7156c35fcc11881f"
+    },
+    {
+      "local_path": "tauri/src/lib/team-session.ts",
+      "bytes": 1749,
+      "sha256": "c5bfdf5779394ca22d1e898d5a6205305bcfc44cc11fbe6484ae1bda70543100"
+    },
+    {
+      "local_path": "tauri/src/lib/transport.ts",
+      "bytes": 3706,
+      "sha256": "f60e385ec8b142e1c4d2ba387edb6c6c61158f7af579b2c27071f67e4769ca43"
+    },
+    {
+      "local_path": "tests/api/test_team_conversations.py",
+      "bytes": 15754,
+      "sha256": "3426f781e762b21405512bf69a7d018032a704cd8047b292812d8358fe53e078"
+    },
+    {
+      "local_path": "tests/core/test_team_store.py",
+      "bytes": 11204,
+      "sha256": "0b95ef10d8bf3aa1d9e46493a31b7f48957dddcd930b117c5c2af204d5654129"
+    },
+    {
+      "local_path": "tests/regression_high/test_m3_api_key_argon2.py",
+      "bytes": 3263,
+      "sha256": "44b6d1cd369a1c12d3312340b67be1181d610ae6727ae895b68c7817fb5d5065"
+    }
+  ]
+}

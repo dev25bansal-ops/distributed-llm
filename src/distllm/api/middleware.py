@@ -28,6 +28,7 @@ from distllm.api.ip_utils import get_client_ip
 from distllm.api.sso_middleware import AUTH_ROUTES as _SSO_AUTH_ROUTES
 from distllm.core.api_key_database import ApiKeyStorageError
 from distllm.core.api_key_store import get_api_key_store, role_satisfies
+from distllm.core.team_store import TeamStorageError, get_team_store
 
 
 def _safe_key_fingerprint(key: str | None) -> str:
@@ -560,8 +561,16 @@ class AuthMiddleware(BaseHTTPMiddleware):
         try:
             store = await asyncio.to_thread(get_api_key_store)
             result = await asyncio.to_thread(store.authenticate, token)
-        except ApiKeyStorageError:
-            logger.error("Authoritative API-key storage unavailable; rejecting request")
+            if result is None and token.startswith("dls_"):
+                team = await asyncio.to_thread(get_team_store)
+                principal = await asyncio.to_thread(team.authenticate, token)
+                if principal is not None:
+                    result = ("session-" + principal["session_id"], "admin" if principal["role"] == "admin" else "inference-only")
+                    request.state.team_user_id = principal["id"]
+                    request.state.team_session_id = principal["session_id"]
+                    request.state.tenant_id = "team-" + principal["id"]
+        except (ApiKeyStorageError, TeamStorageError):
+            logger.error("Authoritative authentication storage unavailable; rejecting request")
             return error_response(
                 status_code=503,
                 error="Service Unavailable",

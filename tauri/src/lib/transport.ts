@@ -6,6 +6,7 @@
 // errors, so every transport helper below branches on `isTauri()` first.
 import { listen } from "@tauri-apps/api/event";
 import { settingsStore } from "./stores/settings-store";
+import { teamSession } from "./team-session";
 
 declare global {
   interface Window {
@@ -73,7 +74,7 @@ export function apiBaseUrl(): string {
 
 /** API key from settings, never taken from a module-load-time snapshot. */
 export function getApiKey(): string {
-  return settingsStore.getSnapshot().apiKey?.trim() ?? "";
+  return teamSession.get()?.access_token ?? settingsStore.getSnapshot().apiKey?.trim() ?? "";
 }
 
 /** Authorization header for the coordinator; omitted when no key is set. */

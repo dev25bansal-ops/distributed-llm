@@ -79,6 +79,7 @@ def main():
             "DISTLLM_CLUSTER_KEY": verification.cluster_key,
             "DISTLLM_API_PORT": str(verification.api_port),
             "DISTLLM_DATA_DIR": str(Path(workspace.name) / "data"),
+            "DISTLLM_TEAM_DB": str(Path(workspace.name) / "data/team.sqlite3"),
             "DISTLLM_API_KEYS_DB": str(Path(workspace.name) / "data/api-keys.sqlite3"),
             "DISTLLM_MODEL_REVISION": REVISION, "DISTLLM_PROXY_TARGET": verification.base,
             "DISTLLM_CSRF_ALLOWED_ORIGINS": verification.base,

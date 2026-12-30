@@ -440,6 +440,7 @@ class Verification:
                 "DISTLLM_COORDINATOR_API_URL": self.base,
                 "DISTLLM_PIPELINE_TLS": "1" if self.tls_paths else "0",
                 "DISTLLM_DATA_DIR": str(Path(temp) / "data"),
+                "DISTLLM_TEAM_DB": str(Path(temp) / "data/team.sqlite3"),
                 "DISTLLM_API_KEYS_DB": str(Path(temp) / "data/api-keys.sqlite3"),
                 "CUDA_VISIBLE_DEVICES": "0" if getattr(self.args, "device", "cpu") == "cuda:0" else "-1",
                 "OMP_NUM_THREADS": "2",

@@ -21,7 +21,18 @@ expiry, listing and confirmed revocation. Source and installed-wheel
 regressions, real three-start API-process probes and real-model inference
 checks pass; see [the key record](validation/launch-api-keys.json) for exact
 scope and browser results. Hosted confirmation of this new change is
-pending; user identity and conversation ACLs remain incomplete.
+recorded for f4fd9120: installed-package Windows/Ubuntu, website, quality and
+container integration passed. Broad CI at that revision failed one regression
+fixture that bypassed the API-key constructor; the fixture now constructs an
+isolated in-memory store and retains its authentication assertions.
+
+The next preview adds [team accounts and conversations](TEAM_ACCOUNTS.md):
+personal identities, explicit viewer/editor sharing, owned server context,
+atomic turns, streaming permission/session checks and tab-session UI.
+Verification is retained in [the team record](validation/launch-team-accounts.json).
+Hosted results must be checked against this feature's own commit. Workspace/model
+key scopes, external-machine capacity, training, customer workload quality and
+a market launch remain incomplete.
 
 ## Implementation baseline
 

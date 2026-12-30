@@ -1,7 +1,9 @@
 # Privacy boundaries for a team GPU pool
 
-Design proposal and targeted implementation audit, December 30, 2026.
-This is not a claim that the controls below have shipped.
+Targeted implementation audit and remaining design, December 30, 2026.
+The launch/readiness branch implements the account/conversation subset below.
+It has not been publicly released. Proposed worker, workspace and confidential
+execution controls remain separate from this implementation.
 
 ## The privacy promise to build
 
@@ -38,14 +40,25 @@ validated on the available RTX 5060 Laptop GPU.
 
 ## Current implementation findings
 
-- `tauri/src/lib/stores/chat-store.ts` uses one `distllm-chat-history`
-  localStorage key and saves the last 100 messages. There is no conversation
-  owner namespace in this store. A browser profile can retain prior history
-  across reloads; switching a server or credential does not itself create a
-  new chat boundary in this file.
+- Invite-only team accounts have single-use expiring invitations, revocable
+  sessions and current active-account checks. Service keys do not substitute
+  for personal identity. A team admin's own session has no implicit chat access,
+  but admins can issue replacement invitations for any account. They are trusted
+  identity administrators; these ACLs do not establish confidentiality from them.
+- Server conversations are owner-only by default, with explicit viewer/editor
+  memberships and full-history sharing acknowledgement. Generation uses owned
+  server context, checks session/ACL changes during streaming and saves complete
+  turns atomically. See [team operations](TEAM_ACCOUNTS.md) and
+  [retained verification](validation/launch-team-accounts.json).
+- Service-key chat now stays in tab memory and clears on account/connection
+  changes. The old unowned distllm-chat-history entry is not imported or
+  automatically deleted. Personal sessions use tab sessionStorage; chat content
+  is not saved there. Browser/profile administrators remain trusted.
 - `tauri/src/lib/stores/settings-store.ts` includes `apiKey` in the settings
   object written to localStorage. This requires a credential-storage design
   before advertising protected saved secrets.
+  Personal sign-in removes the saved service key to avoid an admin fallback
+  after logout. Session storage is not protection from the profile owner.
 - `src/distllm/api/routes/chat.py` accepts message arrays under inference
   permission. That permission is not a conversation ownership or sharing ACL.
 - `src/distllm/api/routes/api_keys.py` restricts management to admin, returns

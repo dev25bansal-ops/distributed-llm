@@ -38,8 +38,8 @@ Demand, savings, performance and willingness to pay still need evidence.
 | Checkpoint loading | Selective dense safetensors loading tested with local/Hub and single/sharded tiny Qwen checkpoints | Nonlayer tensors remain; unsupported formats/architectures and explicit quantization use full-loader fallback |
 | Reliability | Authenticated JSON/SSE/SDK agreement, readiness refusal, disconnect cleanup, worker restart | Long sessions, saturation, network loss and operational recovery across machines |
 | Performance | A bounded Qwen GPU probe completed 175 accepted requests in 183.359 s, four clients, fixed short question | This is one observation on one GPU, not production throughput or pooling speedup |
-| Client history | `tauri/src/lib/stores/chat-store.ts` saves the last 100 messages as JSON in localStorage | Plaintext browser storage; no account namespace or conversation ACL in this store |
-| Shared chats | No reviewed multi-user conversation service in the launch path | Account identity, conversation ownership, explicit membership and enforcement |
+| Client history | Invite-only personal accounts; server-owned history; service-key chat in tab memory | Local SQLite content is plaintext; retention, encrypted backups and migration of old unowned history remain |
+| Shared chats | Owner-controlled viewer/editor membership; full-history acknowledgement; real two-user browser inference and API restart | Workspace identity, attachments, exports/search, live refresh and independent-machine validation remain |
 | API keys | Admin create/list/revoke in Settings and HTTP; durable salted verification records, optional expiry, transactional rotation and restart/revocation checks | User ownership, workspace/model scopes, quotas and full multi-user application integration |
 | Training | Fine-tuning API, adapter training CLI, federated orchestration and merge components exist | No retained complete training-to-evaluation-to-serving proof for this launch |
 | Model usefulness | Transport and evaluator correctness are tested | The fictional example is not customer validation; SmolLM2 scores 0/6 and Qwen 3/6 against its illustrative threshold |
@@ -54,6 +54,8 @@ See [key operations](API_KEYS.md) for configuration
 and recovery. This does not yet establish user/workspace/model scopes.
 
 Evidence: [readiness](LAUNCH_READINESS.md),
+[team account operations](TEAM_ACCOUNTS.md),
+[team verification](validation/launch-team-accounts.json),
 [selective loading](validation/launch-selective-loading.json),
 [GPU probe](validation/launch-gpu-resources.json),
 `src/distllm/api/routes/api_keys.py`, `src/distllm/core/api_key_store.py`,
