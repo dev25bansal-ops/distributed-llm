@@ -112,6 +112,20 @@ peaks. The probe does not enforce a runtime memory limit or establish
 long-term leak absence, large-model capacity or production throughput.
 See extended-load.json in each mode's output directory.
 
+To sample the owned coordinator/worker process trees from startup through
+the same probe, evaluation, restart and shutdown, use:
+
+~~~sh
+python scripts/verify_launch_resources.py --mode distributed --device cuda:0 --model Qwen/Qwen2.5-0.5B-Instruct --revision 7ae557604adf67be50417f59c2c2f167def9a775 --layers 24 --max-tokens 32 --prompt "What is the capital of France? Answer in one sentence." --offline --tls --evaluation --evaluation-workload examples/evaluation/support-triage.jsonl --output .distllm/validation/gpu-resources
+~~~
+
+This requires a CUDA environment and cached weights. The additional
+whole-run-memory.json samples owned server RSS every 0.2 seconds; the
+verifier/client process is excluded. Shared pages may be counted repeatedly
+and sampling can miss brief simultaneous peaks. Observed OS peaks for
+individual processes occur at different times and must not be added as
+a simultaneous peak. See [the installed Qwen probe](validation/launch-gpu-resources.json).
+
 ## Single-GPU validation
 
 The clean Windows CUDA check uses Torch 2.14.1+cu130, Transformers 5.13.1 and

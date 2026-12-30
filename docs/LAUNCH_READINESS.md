@@ -66,7 +66,7 @@ launch gates below still require evidence.
 | Installation | Fresh checkout, sdist and wheel install; entry points import; declared extras work | Wheel built through sdist and checked in isolated CPU and core/CLI environments on Windows/Python 3.11; hosted Ubuntu 24.04 and Windows installed-package workflow passed |
 | Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Installed wheel verified with TinyStories-1M and SmolLM2-135M-Instruct; see validation records below |
 | Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers and with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
-| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Isolated Windows stage-loading OS peaks recorded; complete-cluster peaks and independent physical devices pending |
+| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Isolated Windows stage-loading OS peaks and full-run server-tree RSS samples recorded; independent physical devices and production capacity pending |
 | Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Four-client mixed traffic passes three minutes per mode with owned-tree RSS sampling; long-term load, saturation and runtime capacity limits pending |
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
 | Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Built browser client passes fresh key entry, invalid-key recovery, reload and real instruction streaming through the Python API; broader UI/error flows and standalone SDK distributions pending |
@@ -98,6 +98,16 @@ full-checkpoint loading fallback in that earlier snapshot; those runs do not est
 capacity, speedup or peak-memory bounds. See [the Qwen record](validation/launch-evaluation-qwen.json).
 The later selective-loader check preserves its Paris answer and 3/6 workload
 score. The quality threshold remains failed.
+
+A subsequent installed-wheel Qwen check uses HTTPS and two TLS workers on
+the same GPU. Its four-client mixed JSON/SSE probe completed 175 requests
+over 183.359 seconds with no rate-limit responses, preserving greedy output.
+Disconnect cleanup, evaluator gates and worker restart pass. Whole-run
+coordinator/worker RSS sampling from startup through shutdown observed a
+3.64 GiB maximum sum at 0.2-second intervals. Shared pages can be counted
+more than once and brief simultaneous peaks can be missed. This is a
+bounded observation, not saturation or long-term capacity evidence. See
+[the resource record](validation/launch-gpu-resources.json).
 
 Benchmark loading no longer substitutes toy data, and judge failures no
 longer become answer-length scores. MMLU choices/reference labels and GSM8K

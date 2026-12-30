@@ -1,0 +1,301 @@
+{
+  "observed_at": "2026-12-30T10:49:55.309018+00:00",
+  "package_source_commit": "1e1092b0b661da3b4ca94e1073221436e2ee7e32",
+  "runtime": "Installed selective-loading wheel identified in launch-selective-loading.json",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+  "versions": {
+    "distributed-llm": "0.7.0",
+    "torch": "2.14.1+cu130",
+    "transformers": "5.13.1",
+    "grpcio": "1.86.1",
+    "protobuf": "7.37.1"
+  },
+  "hardware": {
+    "requested_device": "cuda:0",
+    "gpu_name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+    "cuda_runtime": "13.0",
+    "gpu_memory_total_bytes": 8518369280
+  },
+  "package_location": "C:\\Users\\dev25\\.codex\\scratch\\distllm-launch-gpu\\Lib\\site-packages\\distllm\\__init__.py",
+  "scope": "Multiple processes on one host sharing one CUDA GPU; real HTTP, gRPC and checkpoint inference",
+  "passed": true,
+  "checks": [
+    "server starts",
+    "HTTPS rejects an untrusted CA",
+    "HTTPS rejects a wrong hostname",
+    "empty cluster: /ready rejects traffic",
+    "empty cluster: /v1/health/readiness rejects traffic",
+    "empty cluster: /readyz rejects traffic",
+    "empty cluster: stream=False returns HTTP 503",
+    "empty cluster: stream=True returns HTTP 503",
+    "partial cluster: /ready rejects traffic",
+    "partial cluster: /v1/health/readiness rejects traffic",
+    "partial cluster: /readyz rejects traffic",
+    "partial cluster: stream=False returns HTTP 503",
+    "partial cluster: stream=True returns HTTP 503",
+    "all workers registered and healthy",
+    "TLS worker rejects plaintext",
+    "TLS worker rejects untrusted CA",
+    "TLS worker rejects wrong hostname",
+    "worker rejects unauthorized health probe",
+    "worker rejects unauthorized forward",
+    "worker rejects unauthorized health probe",
+    "worker rejects unauthorized forward",
+    "worker accepts authenticated health probe",
+    "TLS worker rejects plaintext",
+    "TLS worker rejects untrusted CA",
+    "TLS worker rejects wrong hostname",
+    "worker rejects unauthorized health probe",
+    "worker rejects unauthorized forward",
+    "worker rejects unauthorized health probe",
+    "worker rejects unauthorized forward",
+    "worker accepts authenticated health probe",
+    "inference readiness",
+    "API and RPC listeners are bound to loopback",
+    "requested model listed",
+    "API rejects missing credentials",
+    "real chat produces text",
+    "OpenAI completion envelope",
+    "token usage recorded",
+    "SSE content type",
+    "real stream produces text",
+    "greedy streaming matches non-streaming",
+    "stream has terminal event and DONE",
+    "OpenAI stream envelope",
+    "Python SDK completion matches HTTP",
+    "Python SDK stream matches HTTP",
+    "eight mixed requests with four concurrent clients preserve greedy output",
+    "concurrent requests have distinct response IDs",
+    "disconnect probe is registered while stream is live",
+    "disconnected stream releases parameter state",
+    "disconnect probe is registered while stream is live",
+    "disconnected stream releases parameter state",
+    "disconnect probe is registered while stream is live",
+    "disconnected stream releases parameter state",
+    "disconnect probe is registered while stream is live",
+    "disconnected stream releases parameter state",
+    "disconnect probe is registered while stream is live",
+    "disconnected stream releases parameter state",
+    "disconnect probe is registered while stream is live",
+    "disconnected stream releases parameter state",
+    "fresh inference after disconnects matches baseline",
+    "service remains ready after disconnects",
+    "extended load completes requests for at least three minutes",
+    "extended load response IDs are distinct",
+    "extended load includes JSON and SSE completions",
+    "owned processes remain available to the resource sampler",
+    "sampled owned-process-tree RSS growth stays within the declared 256 MiB envelope",
+    "ready after extended load",
+    "fresh inference after extended load matches baseline",
+    "evaluation completes real inference",
+    "evaluation matches chat template and greedy output",
+    "evaluation records checkpoint and input provenance",
+    "evaluation detail retains its sample",
+    "evaluation rejects missing credentials",
+    "evaluation refuses wrong-model",
+    "evaluation refuses unavailable-benchmark",
+    "evaluation CLI quality gate passed exit",
+    "evaluation CLI preserves passed evidence",
+    "evaluation CLI quality gate failed exit",
+    "evaluation CLI preserves failed evidence",
+    "evaluation executes the example workload",
+    "worker stopped: /ready rejects traffic",
+    "worker stopped: /v1/health/readiness rejects traffic",
+    "worker stopped: /readyz rejects traffic",
+    "worker stopped: stream=False returns HTTP 503",
+    "worker stopped: stream=True returns HTTP 503",
+    "worker restart restores identical greedy output"
+  ],
+  "completion": "The capital of France is Paris.",
+  "extended_load": {
+    "configured_seconds": 180,
+    "elapsed_seconds": 183.359,
+    "client_workers": 4,
+    "requests": 175,
+    "accepted": 175,
+    "resource_scope": "Each owned launcher plus all descendants; RSS sums can count shared pages more than once",
+    "rate_limited": 0,
+    "max_rss_growth_per_owned_tree_bytes": 268435456,
+    "model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "device": "cuda:0",
+    "dtype": "float32",
+    "prompt": "What is the capital of France? Answer in one sentence.",
+    "max_tokens": 32,
+    "sample_interval_seconds": 1,
+    "initial": [
+      {
+        "processes": 2,
+        "rss_bytes": 562446336,
+        "threads": 42,
+        "handles": 868
+      },
+      {
+        "processes": 2,
+        "rss_bytes": 1132855296,
+        "threads": 38,
+        "handles": 747
+      },
+      {
+        "processes": 2,
+        "rss_bytes": 1268109312,
+        "threads": 41,
+        "handles": 748
+      }
+    ],
+    "sampled_peak_rss_bytes": [
+      629665792,
+      1132855296,
+      1364094976
+    ],
+    "final": [
+      {
+        "processes": 2,
+        "rss_bytes": 484360192,
+        "threads": 41,
+        "handles": 869
+      },
+      {
+        "processes": 2,
+        "rss_bytes": 270962688,
+        "threads": 37,
+        "handles": 745
+      },
+      {
+        "processes": 2,
+        "rss_bytes": 436043776,
+        "threads": 37,
+        "handles": 745
+      }
+    ],
+    "sampling_errors": [],
+    "latency_seconds": {
+      "median": 4.172,
+      "p95": 4.734,
+      "max": 5.234
+    },
+    "accepted_per_second": 0.954,
+    "limits": [
+      "One model, fixed prompt, float32, four clients on one computer",
+      "One-second sampled RSS misses transient allocation peaks",
+      "Three-minute probe does not establish long-term leak absence or production capacity"
+    ]
+  },
+  "whole_run_memory": {
+    "scope": "Coordinator and worker processes launched by the verifier, plus their descendants; verifier parent excluded",
+    "nominal_sample_interval_seconds": 0.2,
+    "sampled_peak_rss_sum_bytes": 3904446464,
+    "sampled_processes": [
+      {
+        "pid": 25400,
+        "label": "server",
+        "max_sampled_rss_bytes": 4407296,
+        "highest_observed_os_peak_rss_bytes": 4407296
+      },
+      {
+        "pid": 41564,
+        "label": "owned descendant",
+        "max_sampled_rss_bytes": 870871040,
+        "highest_observed_os_peak_rss_bytes": 931119104
+      },
+      {
+        "pid": 36628,
+        "label": "verify-worker-0",
+        "max_sampled_rss_bytes": 4399104,
+        "highest_observed_os_peak_rss_bytes": 4399104
+      },
+      {
+        "pid": 25976,
+        "label": "owned descendant",
+        "max_sampled_rss_bytes": 2762268672,
+        "highest_observed_os_peak_rss_bytes": 2772819968
+      },
+      {
+        "pid": 41768,
+        "label": "verify-worker-1",
+        "max_sampled_rss_bytes": 4403200,
+        "highest_observed_os_peak_rss_bytes": 4403200
+      },
+      {
+        "pid": 37720,
+        "label": "owned descendant",
+        "max_sampled_rss_bytes": 2677829632,
+        "highest_observed_os_peak_rss_bytes": 2688245760
+      },
+      {
+        "pid": 5072,
+        "label": "verify-worker-1-restarted",
+        "max_sampled_rss_bytes": 4407296,
+        "highest_observed_os_peak_rss_bytes": 4407296
+      },
+      {
+        "pid": 23012,
+        "label": "owned descendant",
+        "max_sampled_rss_bytes": 2742697984,
+        "highest_observed_os_peak_rss_bytes": 2773229568
+      }
+    ],
+    "sampling_errors": [],
+    "sampler_stopped": true,
+    "all_observed_pids_exited": true,
+    "limitations": [
+      "RSS sums count shared pages in multiple processes",
+      "Sampling can miss brief simultaneous peaks",
+      "Observed OS process peaks occur at different times and must not be summed as a simultaneous peak",
+      "One computer and one run; no production memory bound, saturation limit or independent-machine claim"
+    ]
+  },
+  "workload": {
+    "source_file": "support-triage.jsonl",
+    "metrics": {
+      "accuracy": 0.5,
+      "mean_score": 0.5,
+      "median_score": 0.5,
+      "std_score": 0.5,
+      "total_samples": 6,
+      "scored_samples": 6,
+      "error_samples": 0,
+      "error_rate": 0.0,
+      "latency_samples": 6,
+      "avg_latency_ms": 3211.17,
+      "p50_latency_ms": 3188.0,
+      "p95_latency_ms": 3610.0,
+      "p99_latency_ms": 3610.0,
+      "total_prompt_tokens": 315,
+      "total_generated_tokens": 11,
+      "duration_s": 3.61,
+      "billing_accuracy": 0.5,
+      "account_accuracy": 0.0,
+      "technical_accuracy": 1.0
+    },
+    "dataset_sha256": "b4d2678eb7d3a502cd00e073f31a7f7f521995ee386a5c9cd91746449ee80dba",
+    "quality_gate": {
+      "minimum_score": 1.0,
+      "passed": false
+    },
+    "scope": "Fictional example workload; threshold 1 is illustrative, not customer acceptance."
+  },
+  "reproduction": {
+    "runner": "scripts/verify_launch_resources.py",
+    "sampling_class_identical_to_executed_probe": true,
+    "raw_evidence": ".distllm/validation/selective-loading-qwen-installed-profile/",
+    "options": [
+      "--mode distributed",
+      "--device cuda:0",
+      "--tls",
+      "--reliability",
+      "--evaluation",
+      "--evaluation-workload examples/evaluation/support-triage.jsonl"
+    ],
+    "sampling_interval_seconds": 0.2
+  },
+  "limits": [
+    "One physical computer; both workers share one GPU",
+    "One pinned checkpoint and fixed short question; four clients for a bounded three-minute probe",
+    "Request counts and latencies describe the sustained probe only; other verification traffic is separate",
+    "Whole-run peak is a sampled RSS sum, includes shared-page double counting and excludes the verifier/client",
+    "OS per-process peaks occur at different times and must not be summed as a concurrent peak",
+    "No long-term leak, saturation, production throughput, memory-bound or independent-machine claim",
+    "The fictional workload remains 3/6 and fails its illustrative quality threshold"
+  ]
+}
