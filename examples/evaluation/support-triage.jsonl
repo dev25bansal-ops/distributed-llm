@@ -1,0 +1,6 @@
+{"question":"Classify this support request. Use exactly one label: billing, account, technical. Request: I was charged twice for my subscription. Reply with the label only.","answer":"billing","category":"billing"}
+{"question":"Classify this support request. Use exactly one label: billing, account, technical. Request: Please send a copy of my invoice. Reply with the label only.","answer":"billing","category":"billing"}
+{"question":"Classify this support request. Use exactly one label: billing, account, technical. Request: I forgot my password and need to reset it. Reply with the label only.","answer":"account","category":"account"}
+{"question":"Classify this support request. Use exactly one label: billing, account, technical. Request: How can I change the email address on my account? Reply with the label only.","answer":"account","category":"account"}
+{"question":"Classify this support request. Use exactly one label: billing, account, technical. Request: The application crashes every time I open a document. Reply with the label only.","answer":"technical","category":"technical"}
+{"question":"Classify this support request. Use exactly one label: billing, account, technical. Request: The upload button returns a server error. Reply with the label only.","answer":"technical","category":"technical"}

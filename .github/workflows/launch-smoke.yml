@@ -70,9 +70,11 @@ jobs:
           # Integration conftest installs synthetic packages; isolate its process.
           python -m pytest -q --timeout=90 tests/integration/test_rate_limiter_backpressure.py
           python -m pytest --noconftest -q --timeout=45 tests/regression_high/test_verifier_process_cleanup.py
+          python -m pytest -q --timeout=90 tests/core/test_evaluation_execution.py tests/core/test_evaluation_harness.py tests/api/test_eval.py tests/cli/test_prompt_eval_json.py
       - name: Exercise a pinned instruction model
         run: >-
           python scripts/verify_launch.py
+          --evaluation
           --model HuggingFaceTB/SmolLM2-135M-Instruct
           --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
           --layers 30 --max-tokens 32

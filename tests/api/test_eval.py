@@ -14,14 +14,13 @@ The ``conftest.py`` autouse ``reset_app_state`` fixture cleans the shared
 
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-import pytest
 
 from distllm.api.api_state import g
 from distllm.api.routes.eval import router as eval_router
 from distllm.api.services.eval_service import EvalService
-
 
 # ---------------------------------------------------------------------------
 # Test doubles  (no MagicMock / Mock / AsyncMock)
@@ -63,7 +62,12 @@ class _TestEvalService(EvalService):
                 "model_id": model_id,
                 "dataset": b,
                 "status": "completed",
-                "metrics": {"accuracy": 0.85},
+                "metrics": {
+                    "accuracy": 0.85,
+                    "mean_score": 0.85,
+                    "total_samples": 1,
+                    "error_samples": 0,
+                },
                 "config": {},
                 "created_at": 1000.0,
                 "duration_s": 5.0,
@@ -184,6 +188,11 @@ def client(monkeypatch: pytest.MonkeyPatch, coordinator: CoordinatorMock) -> Tes
 
 class TestEvalRun:
     """POST /v1/eval/run -- run evaluation benchmarks."""
+
+    @pytest.fixture
+    def client(self, admin_client: TestClient) -> TestClient:
+        """Evaluation consumes inference and needs an authorized role."""
+        return admin_client
 
     def test_success_single_benchmark(self, client: TestClient) -> None:
         resp = client.post(
@@ -358,3 +367,186 @@ class TestEvalResultDelete:
         assert resp.status_code == 404
         data = resp.json()
         assert "not found" in data["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    "role,status",
+    [
+        (None, 401),
+        ("read-only", 403),
+        ("user-admin", 403),
+        ("auditor", 403),
+        ("admin", 200),
+        ("model-admin", 200),
+        ("inference-only", 200),
+    ],
+)
+def test_evaluation_inference_permission_matrix(monkeypatch, role, status):
+    class Service(_TestEvalService):
+        calls = 0
+
+        def run_benchmarks(self, **kwargs):
+            type(self).calls += 1
+            return super().run_benchmarks(**kwargs)
+
+    monkeypatch.setattr("distllm.api.routes.eval.EvalService", Service)
+    app = FastAPI()
+    if role is not None:
+
+        @app.middleware("http")
+        async def inject(request, call_next):
+            request.state.api_key_role = role
+            return await call_next(request)
+
+    app.include_router(eval_router)
+    with TestClient(app) as client:
+        response = client.post("/v1/eval/run", json={"model_id": "loaded", "benchmarks": ["mmlu"]})
+    assert response.status_code == status
+    assert Service.calls == (1 if status == 200 else 0)
+
+
+@pytest.mark.parametrize(
+    "reports",
+    [
+        {},
+        {"mmlu": {"status": "failed", "metrics": {"error_samples": 2}}},
+        {"gsm8k": {"status": "completed"}},
+    ],
+)
+def test_incomplete_evaluations_do_not_become_api_success(monkeypatch, admin_client, reports):
+    import asyncio
+
+    class Service(_TestEvalService):
+        closed = False
+
+        def run_benchmarks(self, **kwargs):
+            with pytest.raises(RuntimeError):
+                asyncio.get_running_loop()
+            return reports
+
+        def close(self):
+            type(self).closed = True
+
+    monkeypatch.setattr("distllm.api.routes.eval.EvalService", Service)
+    response = admin_client.post(
+        "/v1/eval/run", json={"model_id": "loaded", "benchmarks": ["mmlu"]}
+    )
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert response.json()["reports"] == reports
+    assert Service.closed
+
+
+def test_partial_benchmark_set_cannot_be_success(monkeypatch, admin_client):
+    class Service(_TestEvalService):
+        def run_benchmarks(self, **kwargs):
+            return {"mmlu": {"status": "completed"}}
+
+    monkeypatch.setattr("distllm.api.routes.eval.EvalService", Service)
+    response = admin_client.post(
+        "/v1/eval/run", json={"model_id": "loaded", "benchmarks": ["mmlu", "gsm8k"]}
+    )
+    assert response.json()["success"] is False
+    assert "mmlu" in response.json()["reports"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://public.example",
+        "http://127.0.0.1",
+        "http://2130706433",
+        "file://8.8.8.8/a",
+        "https://user:secret@8.8.8.8",
+    ],
+)
+def test_server_fetch_guard_rejects_unpinned_or_non_http_targets(url):
+    from distllm.api.routes.eval import _is_safe_coordinator_url
+
+    assert not _is_safe_coordinator_url(url)
+    assert _is_safe_coordinator_url("https://8.8.8.8:8000")
+
+
+def test_custom_workload_uses_real_service_engine_and_database(monkeypatch, admin_client, tmp_path):
+    from distllm.core.evaluation_harness import EvalRunner
+
+    services = []
+
+    class Coordinator:
+        model_name = "loaded"
+
+        def generate(self, prompt, **kwargs):
+            return "Paris" if prompt == "user: capital" else "London"
+
+    class Service(EvalService):
+        def __init__(self, coordinator):
+            super().__init__(Coordinator())
+            services.append(self)
+
+        def _get_runner(self):
+            if self._runner is None:
+                self._runner = EvalRunner(
+                    coordinator=self._coordinator, db_path=tmp_path / "eval.db"
+                )
+            return self._runner
+
+    monkeypatch.setattr("distllm.api.routes.eval.EvalService", Service)
+    payload = {
+        "model_id": "loaded",
+        "benchmarks": ["custom"],
+        "samples": [
+            {"question": "capital", "answer": "Paris", "category": "fixture"},
+            {"question": "wrong", "answer": "Paris", "category": "fixture"},
+        ],
+    }
+    response = admin_client.post("/v1/eval/run", json=payload)
+    assert response.status_code == 200
+    report = response.json()["reports"]["custom"]
+    assert response.json()["success"] is True
+    assert report["metrics"]["accuracy"] == 0.5
+    assert [r["prediction"] for r in report["results"]] == ["Paris", "London"]
+    assert report["config"]["dataset_source"] == "user_supplied"
+    detail = admin_client.get(f"/v1/eval/results/{report['report_id']}").json()
+    assert len(detail["results"]) == 2
+    assert all(service._runner is None for service in services)
+
+
+@pytest.mark.parametrize(
+    "samples",
+    [
+        None,
+        [],
+        [{"question": "q"}],
+        [{"question": "q", "answer": " "}],
+        [{"question": "q", "answer": "a", "extra": "x"}],
+    ],
+)
+def test_custom_workload_rejects_missing_or_invalid_references(admin_client, samples):
+    response = admin_client.post(
+        "/v1/eval/run", json={"model_id": "loaded", "benchmarks": ["custom"], "samples": samples}
+    )
+    assert response.status_code == 422 or response.json()["success"] is False
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("get", "/v1/eval/results"),
+        ("get", "/v1/eval/results/report-1"),
+        ("get", "/v1/eval/results/missing"),
+        ("delete", "/v1/eval/results/report-1"),
+        ("delete", "/v1/eval/results/missing"),
+    ],
+)
+def test_read_delete_and_not_found_paths_close_the_request_service(
+    monkeypatch, admin_client, method, path
+):
+    class Service(_TestEvalService):
+        closed = False
+
+        def close(self):
+            type(self).closed = True
+
+    monkeypatch.setattr("distllm.api.routes.eval.EvalService", Service)
+    getattr(admin_client, method)(path)
+    assert Service.closed

@@ -20,6 +20,7 @@ from distllm.core.evaluation.constants import EvalStatus
 @dataclass(frozen=True)
 class EvalSample:
     """A single evaluation sample (question + reference + metadata)."""
+
     question: str
     answer: str | None = None  # reference answer
     category: str = "general"
@@ -29,6 +30,7 @@ class EvalSample:
 @dataclass
 class EvalResult:
     """Result of evaluating a single sample."""
+
     sample: EvalSample
     prediction: str
     score: float = 0.0
@@ -41,6 +43,7 @@ class EvalResult:
 @dataclass
 class EvalReport:
     """Aggregated evaluation report."""
+
     model_id: str
     dataset: str
     config: dict[str, Any]

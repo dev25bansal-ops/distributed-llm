@@ -12,11 +12,15 @@ from pathlib import Path
 
 class _SecretStr:
     """Minimal secret string wrapper that redacts in repr/str to prevent key leaks."""
+
     def __init__(self, value: str) -> None:
         self._value = value
 
     def get(self) -> str:
         return self._value
+
+    def __bool__(self) -> bool:
+        return bool(self._value)
 
     def __repr__(self) -> str:
         return "_SecretStr(***)"
@@ -59,11 +63,13 @@ _MTBENCH_SYSTEM_PROMPT = (
 
 class EvalBenchmark(StrEnum):
     """Supported evaluation benchmarks."""
+
     MMLU = "mmlu"
     GSM8K = "gsm8k"
     HUMANEVAL = "humaneval"
     MT_BENCH = "mt_bench"
     ARENA = "arena"
+    CUSTOM = "custom"
 
 
 class EvalStatus(StrEnum):

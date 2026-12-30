@@ -62,6 +62,11 @@ session.json status record are saved under .distllm/demo/. An existing
 credential file blocks reuse of that output directory; choose a fresh
 --output directory after an interrupted session.
 
+Use the [workload evaluation guide](EVALUATION.md) to run JSONL examples,
+save per-question predictions and apply an explicit acceptance threshold.
+The included support-triage rows are fictional; a customer workload still
+requires representative data and agreed criteria.
+
 The launcher binds its API and RPC
 listeners to loopback and uses random cluster keys. Its gRPC connections are
 unencrypted. [TLS verification and configuration](TLS_DEPLOYMENT.md) cover a

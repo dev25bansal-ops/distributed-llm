@@ -9,6 +9,7 @@ import abc
 import json
 import os
 import re
+from decimal import Decimal, InvalidOperation
 
 import httpx
 from loguru import logger
@@ -38,42 +39,49 @@ class _ExactMatchScorer(Scorer):
     """Exact match scorer for deterministic benchmarks.
 
     For math (GSM8K), extracts the numeric answer from the prediction
-    and compares it to the reference. For general QA, uses substring
-    matching on key phrases.
+    and compares it to the final reference answer. MMLU requires one letter;
+    custom workloads use casefolded, whitespace-normalized exact matching.
     """
 
     def __init__(self, benchmark: str) -> None:
         self._benchmark = benchmark
 
     def score(self, sample: EvalSample, prediction: str) -> float:
-        if not sample.answer:
-            return 0.0
+        if sample.answer is None:
+            raise ValueError("A reference answer is required")
 
         reference = sample.answer.strip().lower()
 
         if self._benchmark == "gsm8k":
             # Extract the final numeric answer (last number in prediction)
-            numbers = re.findall(r"-?\d+(?:,\d+)*(?:\.\d+)?", prediction.replace(",", ""))
-            if numbers:
-                # Try exact match, then compare numerically
-                pred_num = numbers[-1].replace(",", "")
-                ref_num = reference.replace(",", "")
-                try:
-                    return 1.0 if float(pred_num) == float(ref_num) else 0.0
-                except ValueError:
-                    pass
-            # Fallback: look for the reference in the prediction
-            return 1.0 if reference in prediction.lower() else 0.0
+            reference = reference.rsplit("####", 1)[-1].strip().replace(",", "")
+            try:
+                expected = Decimal(reference)
+            except InvalidOperation as exc:
+                raise ValueError("Invalid GSM8K reference answer") from exc
+            if not expected.is_finite():
+                raise ValueError("Invalid GSM8K reference answer")
+            final = prediction.rsplit("####", 1)[-1].replace(",", "")
+            numbers = re.findall(r"-?\d+(?:\.\d+)?", final)
+            return float(bool(numbers) and Decimal(numbers[-1]) == expected)
 
         if self._benchmark == "humaneval":
-            # Check if the prediction contains the reference function body
-            ref_lines = [l.strip().lower() for l in sample.answer.split("\n") if l.strip()]
-            pred_lower = prediction.lower()
-            matches = sum(1 for line in ref_lines if line in pred_lower)
-            return matches / max(len(ref_lines), 1)
+            raise NotImplementedError(
+                "HumanEval requires isolated execution of official test cases"
+            )
 
-        # Default: exact match or substring containment
-        return 1.0 if reference in prediction.lower() else 0.0
+        if self._benchmark == "mmlu":
+            # Deliberately strict: listing choices or mentioning a letter in prose
+            # must not count as answering correctly. The prompt requests one letter.
+            answer = prediction.strip().upper()
+            return float(
+                bool(re.fullmatch(r"[ABCD][.)]?", answer)) and answer[0] == reference.upper()
+            )
+
+        # Custom expected-answer workload: casefold and collapse whitespace only.
+        return float(
+            " ".join(sample.answer.split()).casefold() == " ".join(prediction.split()).casefold()
+        )
 
 
 class _MTBenchScorer(Scorer):
@@ -82,7 +90,7 @@ class _MTBenchScorer(Scorer):
     Supports any OpenAI-compatible API endpoint (including self-hosted
     judges, Claude, local models).
 
-    Falls back to heuristic scoring if the judge API is unavailable.
+    Missing credentials, API errors, and malformed verdicts fail scoring.
 
     Args:
         api_key: API key for the judge model. Supports ``_SecretStr`` for masking.
@@ -91,20 +99,21 @@ class _MTBenchScorer(Scorer):
             Override for self-hosted judges.
     """
 
-    def __init__(self, api_key: str = "", judge_model: str = "gpt-4",
-                 api_base: str = "https://api.openai.com/v1") -> None:
+    def __init__(
+        self,
+        api_key: str = "",
+        judge_model: str = "gpt-4",
+        api_base: str = "https://api.openai.com/v1",
+    ) -> None:
         raw_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self._api_key = _SecretStr(raw_key) if raw_key else _SecretStr("")
         self._judge_model = judge_model
         self._api_base = api_base.rstrip("/")
 
     def score(self, sample: EvalSample, prediction: str) -> float:
-        if self._api_key:
-            try:
-                return self._judge_via_api(sample, prediction)
-            except Exception as exc:
-                logger.warning("GPT-4 judge API call failed, using heuristic: {}", exc)
-        return self._heuristic_score(sample, prediction)
+        if not self._api_key:
+            raise RuntimeError("Judge credentials are required; no heuristic score was used")
+        return self._judge_via_api(sample, prediction)
 
     def _judge_via_api(self, sample: EvalSample, prediction: str) -> float:
         """Score via LLM-as-judge API.
@@ -153,32 +162,9 @@ class _MTBenchScorer(Scorer):
         resp_content = result["choices"][0]["message"]["content"].strip()
 
         # Parse numeric score (1-10)
-        match = re.search(r"(\d+)", resp_content)
-        if match:
-            score = max(1, min(10, int(match.group(1))))
-            return score / 10.0
-
-        return 0.5
-
-    def _heuristic_score(self, sample: EvalSample, prediction: str) -> float:
-        """Heuristic fallback: length-based and keyword coverage."""
-        if not prediction.strip():
-            return 0.0
-        length_score = min(1.0, len(prediction) / 500.0)
-        # Category-specific keyword presence
-        data = json.loads(sample.question)
-        category = data.get("category", "general")
-        keywords = {
-            "coding": ["def ", "return", "import", "class ", "function"],
-            "math": ["=", "+", "-", "*", "/", "solve", "equation"],
-            "reasoning": ["because", "therefore", "if", "then", "thus"],
-            "writing": ["however", "furthermore", "moreover", "consequently"],
-            "extraction": ["{", "}", '"', "[", "]"],
-        }
-        kws = keywords.get(category, [])
-        kw_score = sum(1 for kw in kws if kw.lower() in prediction.lower())
-        kw_score = min(1.0, kw_score / max(len(kws), 1))
-        return round(length_score * 0.4 + kw_score * 0.6, 4)
+        if not re.fullmatch(r"(?:10|[1-9])", resp_content):
+            raise ValueError("Judge did not return an integer from 1 to 10")
+        return int(resp_content) / 10.0
 
 
 class _ArenaScorer(Scorer):
@@ -187,11 +173,15 @@ class _ArenaScorer(Scorer):
     Uses LLM-as-judge to determine which response is better.
     Supports any OpenAI-compatible API endpoint.
 
-    Falls back to heuristic (length-based) scoring.
+    API errors and missing or malformed verdicts fail scoring.
     """
 
-    def __init__(self, api_key: str = "", judge_model: str = "gpt-4",
-                 api_base: str = "https://api.openai.com/v1") -> None:
+    def __init__(
+        self,
+        api_key: str = "",
+        judge_model: str = "gpt-4",
+        api_base: str = "https://api.openai.com/v1",
+    ) -> None:
         raw_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self._api_key = _SecretStr(raw_key) if raw_key else _SecretStr("")
         self._judge_model = judge_model
@@ -209,7 +199,7 @@ class _ArenaScorer(Scorer):
     def _compare_via_api(self, sample: EvalSample, combined: str) -> float:
         """Use LLM judge to pick the better response."""
         if not self._api_key.get():
-            return self._heuristic_compare(sample, combined)
+            raise RuntimeError("Judge credentials are required; no heuristic score was used")
 
         # Split combined into model_a and model_b responses
         parts = combined.split("\n---\n")
@@ -248,25 +238,15 @@ class _ArenaScorer(Scorer):
             result = resp.json()
             verdict = result["choices"][0]["message"]["content"].strip().upper()
 
-            if "A" in verdict and "B" not in verdict:
+            if verdict == "A":
                 return 1.0  # model_a wins
-            if "B" in verdict and "A" not in verdict:
+            if verdict == "B":
                 return 0.0  # model_b wins
-            return 0.5  # tie
+            if verdict == "TIE":
+                return 0.5
+            raise ValueError("Judge did not return A, B, or Tie")
         except Exception as exc:
-            logger.warning("Arena judge API call failed, using heuristic: {}", exc)
-            return self._heuristic_compare(sample, combined)
-
-    def _heuristic_compare(self, sample: EvalSample, combined: str) -> float:
-        """Fallback: longer response wins."""
-        parts = combined.split("\n---\n")
-        len_a = len(parts[0]) if len(parts) > 0 else 0
-        len_b = len(parts[1]) if len(parts) > 1 else 0
-        if len_a > len_b * 1.2:
-            return 1.0
-        if len_b > len_a * 1.2:
-            return 0.0
-        return 0.5
+            raise RuntimeError("Arena judge failed; no heuristic score was used") from exc
 
 
 __all__ = [

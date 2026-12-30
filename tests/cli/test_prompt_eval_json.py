@@ -72,8 +72,10 @@ def test_prompt_list_json_parses_at_any_width(columns):
     from distllm.cli.prompts import prompt_app
 
     stub = _prompt_library_stub()
-    with patch.dict(os.environ, {"COLUMNS": columns}), \
-         patch("distllm.cli.prompts.SYSTEM_PROMPTS") as mock_prompts:
+    with (
+        patch.dict(os.environ, {"COLUMNS": columns}),
+        patch("distllm.cli.prompts.SYSTEM_PROMPTS") as mock_prompts,
+    ):
         mock_prompts.values.return_value = [stub]
         result = runner.invoke(prompt_app, ["list", "--json"], catch_exceptions=False)
 
@@ -91,8 +93,10 @@ def test_prompt_json_printed_without_rich_rewrapping():
 
     recorder = RecordingConsole()
     stub = _prompt_library_stub()
-    with patch.object(prompts_mod, "_console", recorder), \
-         patch.object(prompts_mod, "SYSTEM_PROMPTS") as mock_prompts:
+    with (
+        patch.object(prompts_mod, "_console", recorder),
+        patch.object(prompts_mod, "SYSTEM_PROMPTS") as mock_prompts,
+    ):
         mock_prompts.values.return_value = [stub]
         prompts_mod.prompt_list(category=None, search=None, json=True)
 
@@ -111,8 +115,10 @@ def test_prompt_show_json_with_markup_like_content_parses():
 
     from distllm.cli.prompts import prompt_app
 
-    with patch.dict(os.environ, {"COLUMNS": "30"}), \
-         patch("distllm.cli.prompts.get_prompt", return_value=_prompt_library_stub()):
+    with (
+        patch.dict(os.environ, {"COLUMNS": "30"}),
+        patch("distllm.cli.prompts.get_prompt", return_value=_prompt_library_stub()),
+    ):
         result = runner.invoke(
             prompt_app, ["show", "long-prompt", "--json"], catch_exceptions=False
         )
@@ -138,7 +144,21 @@ def _invoke_eval(args: list[str]):
     from distllm.cli.main import app
 
     fake_client = MagicMock()
-    fake_client.post.return_value = {"success": True, "reports": {}}
+    names = (
+        args[args.index("--benchmarks") + 1].split(",")
+        if "--benchmarks" in args
+        else ["mmlu", "gsm8k"]
+    )
+    fake_client.post.return_value = {
+        "success": True,
+        "reports": {
+            name: {
+                "status": "completed",
+                "metrics": {"mean_score": 1.0, "total_samples": 1, "error_samples": 0},
+            }
+            for name in names
+        },
+    }
 
     with patch("distllm.cli.eval.DistLLMClient", return_value=fake_client) as mock_cls:
         result = runner.invoke(app, ["benchmark", "eval", *args], catch_exceptions=False)
@@ -158,14 +178,20 @@ def _posted_payload(fake_client) -> dict:
         # The documented default invocation: localhost:8000.
         (["my-model", "--benchmarks", "mmlu"], "http://localhost:8000"),
         # Explicit --url with a loopback literal.
-        (["my-model", "--benchmarks", "mmlu", "--url", "http://127.0.0.1:8000"],
-         "http://127.0.0.1:8000"),
+        (
+            ["my-model", "--benchmarks", "mmlu", "--url", "http://127.0.0.1:8000"],
+            "http://127.0.0.1:8000",
+        ),
         # Legacy --host form.
-        (["my-model", "--benchmarks", "mmlu", "--host", "127.0.0.1", "--port", "8000"],
-         "http://127.0.0.1:8000"),
+        (
+            ["my-model", "--benchmarks", "mmlu", "--host", "127.0.0.1", "--port", "8000"],
+            "http://127.0.0.1:8000",
+        ),
         # Private LAN address of the operator's own coordinator.
-        (["my-model", "--benchmarks", "mmlu", "--url", "http://192.168.1.20:8000"],
-         "http://192.168.1.20:8000"),
+        (
+            ["my-model", "--benchmarks", "mmlu", "--url", "http://192.168.1.20:8000"],
+            "http://192.168.1.20:8000",
+        ),
     ],
 )
 def test_eval_local_coordinator_passes_validation_and_reaches_request(args, expected_base):
@@ -184,8 +210,8 @@ def test_eval_local_coordinator_passes_validation_and_reaches_request(args, expe
     assert payload["benchmarks"] == ["mmlu"]
 
 
-def test_eval_remote_url_forwarded_to_server_guard_unchanged():
-    """Remote URLs keep the old behavior: forwarded for the server-side guard."""
+def test_eval_remote_api_uses_its_own_coordinator_without_a_self_fetch():
+    """The target API already owns the model; self-fetch would lose credentials."""
     result, mock_cls, fake_client = _invoke_eval(
         ["my-model", "--benchmarks", "mmlu", "--url", "https://gpu-box.example.com"]
     )
@@ -193,8 +219,8 @@ def test_eval_remote_url_forwarded_to_server_guard_unchanged():
     assert result.exit_code == 0, result.output
     assert mock_cls.call_args.kwargs["base_url"] == "https://gpu-box.example.com"
     payload = _posted_payload(fake_client)
-    assert payload["coordinator_url"] == "https://gpu-box.example.com"
-    assert payload["coordinator_url_b"] == "https://gpu-box.example.com"
+    assert payload["coordinator_url"] == ""
+    assert payload["coordinator_url_b"] == ""
 
 
 def test_eval_local_payload_passes_the_real_server_guard():
@@ -214,7 +240,12 @@ def test_eval_local_payload_passes_the_real_server_guard():
     payload = _posted_payload(fake_client)
 
     service = MagicMock()
-    service.run_benchmarks.return_value = {}
+    service.run_benchmarks.return_value = {
+        "mmlu": {
+            "status": "completed",
+            "metrics": {"mean_score": 1, "total_samples": 1, "error_samples": 0},
+        }
+    }
     request = server_eval.EvalRunRequest(
         model_id=payload["model_id"],
         benchmarks=payload["benchmarks"],
@@ -235,9 +266,7 @@ def test_eval_local_payload_passes_the_real_server_guard():
 
 def test_eval_arena_local_url_b_mirrors_url():
     """Arena with only a local --url: both fetch targets fall back to empty."""
-    _, _, fake_client = _invoke_eval(
-        ["my-model", "--benchmarks", "arena", "--model-b", "other"]
-    )
+    _, _, fake_client = _invoke_eval(["my-model", "--benchmarks", "arena", "--model-b", "other"])
     payload = _posted_payload(fake_client)
     assert payload["coordinator_url"] == ""
     assert payload["coordinator_url_b"] == ""
@@ -245,10 +274,17 @@ def test_eval_arena_local_url_b_mirrors_url():
 
 def test_eval_mixed_local_a_remote_b():
     """Arena with a remote model-B URL forwards only the remote target."""
-    _, _, fake_client = _invoke_eval([
-        "my-model", "--benchmarks", "arena", "--model-b", "other",
-        "--url-b", "https://gpu-box.example.com",
-    ])
+    _, _, fake_client = _invoke_eval(
+        [
+            "my-model",
+            "--benchmarks",
+            "arena",
+            "--model-b",
+            "other",
+            "--url-b",
+            "https://gpu-box.example.com",
+        ]
+    )
     payload = _posted_payload(fake_client)
     assert payload["coordinator_url"] == ""
     assert payload["coordinator_url_b"] == "https://gpu-box.example.com"
@@ -288,3 +324,113 @@ def test_eval_rejects_unknown_benchmark_before_request():
     assert result.exit_code == 1
     assert re.search(r"Unknown benchmark", result.output)
     assert not fake_client.post.called
+
+
+def test_failed_evaluation_retains_json_evidence(tmp_path):
+    from unittest.mock import MagicMock, patch
+
+    from distllm.cli.main import app
+
+    output = tmp_path / "failed-evaluation.json"
+    payload = {
+        "success": False,
+        "error": "Inference failed",
+        "reports": {"mmlu": {"status": "failed", "metrics": {"error_samples": 1}}},
+    }
+    client = MagicMock()
+    client.post.return_value = payload
+    with patch("distllm.cli.eval.DistLLMClient", return_value=client):
+        result = runner.invoke(
+            app, ["benchmark", "eval", "loaded", "--benchmarks", "mmlu", "--json", str(output)]
+        )
+    assert result.exit_code == 1
+    assert json.loads(output.read_text(encoding="utf-8")) == payload
+    assert "Evaluation complete" not in result.output
+
+
+@pytest.mark.parametrize(
+    "reports", [{}, {"mmlu": {"status": "failed"}}, {"gsm8k": {"status": "completed"}}]
+)
+def test_cli_rejects_incomplete_reports_even_if_server_says_success(tmp_path, reports):
+    from unittest.mock import MagicMock, patch
+
+    from distllm.cli.main import app
+
+    client = MagicMock()
+    client.post.return_value = {"success": True, "reports": reports}
+    output = tmp_path / "incomplete.json"
+    with patch("distllm.cli.eval.DistLLMClient", return_value=client):
+        result = runner.invoke(
+            app, ["benchmark", "eval", "loaded", "--benchmarks", "mmlu", "--json", str(output)]
+        )
+    assert result.exit_code == 1
+    assert json.loads(output.read_text(encoding="utf-8"))["reports"] == reports
+
+
+@pytest.mark.parametrize("score,exit_code", [(0.5, 1), (1.0, 0)])
+def test_custom_jsonl_payload_and_quality_gate(tmp_path, score, exit_code):
+    from unittest.mock import MagicMock, patch
+
+    from distllm.cli.main import app
+
+    samples = [{"question": "Return café", "answer": "café", "category": "unicode"}]
+    source, output = tmp_path / "workload.jsonl", tmp_path / "report.json"
+    source.write_text(
+        "\n".join(json.dumps(s, ensure_ascii=False) for s in samples), encoding="utf-8"
+    )
+    client = MagicMock()
+    client.post.return_value = {
+        "success": True,
+        "reports": {
+            "custom": {
+                "status": "completed",
+                "metrics": {"mean_score": score, "total_samples": 1, "error_samples": 0},
+            }
+        },
+    }
+    with patch("distllm.cli.eval.DistLLMClient", return_value=client):
+        result = runner.invoke(
+            app,
+            [
+                "benchmark",
+                "eval",
+                "loaded",
+                "--samples-file",
+                str(source),
+                "--min-score",
+                "1",
+                "--json",
+                str(output),
+            ],
+        )
+    assert result.exit_code == exit_code, result.output
+    payload = _posted_payload(client)
+    assert payload["benchmarks"] == ["custom"]
+    assert payload["samples"] == samples
+    evidence = json.loads(output.read_text(encoding="utf-8"))
+    assert evidence["quality_gate"] == {"minimum_score": 1.0, "passed": exit_code == 0}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "{}",
+        '{"question":"q"}',
+        '{"question":"q","answer":" "}',
+        '{"question":"q","answer":4}',
+        "[1,2]",
+        "not-json",
+    ],
+)
+def test_invalid_custom_jsonl_never_reaches_the_api(tmp_path, text):
+    from unittest.mock import patch
+
+    from distllm.cli.main import app
+
+    source = tmp_path / "invalid.jsonl"
+    source.write_text(text, encoding="utf-8")
+    with patch("distllm.cli.eval.DistLLMClient") as client:
+        result = runner.invoke(app, ["benchmark", "eval", "loaded", "--samples-file", str(source)])
+    assert result.exit_code == 1
+    client.assert_not_called()

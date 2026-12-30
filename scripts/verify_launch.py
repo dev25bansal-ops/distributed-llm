@@ -306,6 +306,64 @@ class Verification:
         self.result["checks"].append(name)
         print(f"[{self.mode}] PASS {name}", flush=True)
 
+    def check_evaluation(self, expected_text):
+        """Check real evaluator transport/scoring, not independent model quality."""
+        samples = [{"question": self.args.prompt, "answer": expected_text, "category": "transport_parity"}]
+        payload = {
+            "model_id": self.args.model, "benchmarks": ["custom"], "samples": samples,
+            "workload_name": "transport-parity-smoke", "max_tokens": self.args.max_tokens,
+            "temperature": 0,
+        }
+        with self.request("/v1/eval/run", payload) as response:
+            evaluation = json.load(response)
+        report = evaluation["reports"]["custom"]
+        (self.directory / "evaluation-transport-parity.json").write_text(json.dumps(evaluation, indent=2), encoding="utf-8")
+        self.check("evaluation completes real inference", evaluation["success"] and report["status"] == "completed")
+        self.check("evaluation matches chat template and greedy output", report["results"][0]["prediction"] == expected_text and report["metrics"]["mean_score"] == 1)
+        self.check("evaluation records checkpoint and input provenance", report["config"]["model_revision"] == self.args.revision and report["config"]["input_format"] == "single_user_chat")
+        detail = self.get(f"/v1/eval/results/{report['report_id']}")
+        self.check("evaluation detail retains its sample", detail["results"][0]["prediction"] == expected_text)
+        self.check("evaluation rejects missing credentials", self.status("/v1/eval/run", payload, auth=False) == 401)
+        for name, changes in (("wrong-model", {"model_id": "unregistered-evaluation-fixture"}), ("unavailable-benchmark", {"benchmarks": ["humaneval"], "samples": None})):
+            with self.request("/v1/eval/run", {**payload, **changes}) as response:
+                failure = json.load(response)
+            (self.directory / f"evaluation-{name}.json").write_text(json.dumps(failure, indent=2), encoding="utf-8")
+            self.check(f"evaluation refuses {name}", not failure["success"] and all(r["status"] == "failed" for r in failure["reports"].values()))
+        source = self.directory / "transport-parity.jsonl"
+        source.write_text(json.dumps(samples[0]) + "\n", encoding="utf-8")
+        env = os.environ.copy()
+        env.update(API_KEY=self.api_key, DISTLLM_API_KEY=self.api_key)
+        command = [sys.executable, "-m", "distllm.cli.main", "benchmark", "eval", self.args.model,
+                   "--url", self.base, "--samples-file", str(source), "--max-tokens", str(self.args.max_tokens), "--min-score", "1"]
+        if self.ssl_context:
+            env["SSL_CERT_FILE"] = str(self.tls_paths["ca"])
+        for label, expected_code in (("passed", 0), ("failed", 1)):
+            if expected_code:
+                source.write_text(json.dumps({**samples[0], "answer": "deliberately-incorrect-reference-for-negative-check"}) + "\n", encoding="utf-8")
+            output = self.directory / f"evaluation-cli-{label}.json"
+            completed = subprocess.run([*command, "--json", str(output)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=150)
+            (self.directory / f"evaluation-cli-{label}.log").write_text(completed.stdout + completed.stderr, encoding="utf-8")
+            self.check(f"evaluation CLI quality gate {label} exit", completed.returncode == expected_code)
+            evidence = json.loads(output.read_text(encoding="utf-8"))
+            self.check(f"evaluation CLI preserves {label} evidence", evidence["quality_gate"]["passed"] == (expected_code == 0))
+        self.result["evaluation"] = {"passed": True, "scope": "One model response used as its own reference to verify transport and scoring; not independent quality evidence.", "dataset_sha256": report["config"]["dataset_sha256"]}
+        workload = getattr(self.args, "evaluation_workload", None)
+        if workload:
+            workload_output = self.directory / "evaluation-workload.json"
+            workload_command = [*command]
+            workload_command[workload_command.index("--samples-file") + 1] = str(workload.resolve())
+            completed = subprocess.run([*workload_command, "--json", str(workload_output)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
+            (self.directory / "evaluation-workload.log").write_text(completed.stdout + completed.stderr, encoding="utf-8")
+            evidence = json.loads(workload_output.read_text(encoding="utf-8"))
+            self.check("evaluation executes the example workload", evidence["success"] and completed.returncode in (0, 1))
+            workload_report = evidence["reports"]["custom"]
+            self.result["evaluation"]["example_workload"] = {
+                "source_file": workload.name, "metrics": workload_report["metrics"],
+                "dataset_sha256": workload_report["config"]["dataset_sha256"],
+                "quality_gate": evidence["quality_gate"],
+                "scope": "Fictional example workload; threshold 1 is illustrative, not customer acceptance.",
+            }
+
     def spawn(self, label, module, arguments, env, cwd):
         log = self.logs.enter_context((self.directory / f"{label}.log").open("w", encoding="utf-8"))
         proc = subprocess.Popen(
@@ -491,6 +549,8 @@ class Verification:
 
             if self.args.reliability:
                 self.check_reliability(payload, text)
+            if getattr(self.args, "evaluation", False) or getattr(self.args, "evaluation_workload", None):
+                self.check_evaluation(text)
 
             if self.mode == "distributed":
                 self.stop(worker)
@@ -551,6 +611,8 @@ def build_parser(*, description=__doc__):
     parser.add_argument("--tls", action="store_true", help="Verify HTTPS and worker TLS with an ephemeral local test CA")
     parser.add_argument("--reliability", action="store_true", help="Also check mixed concurrency and early client disconnects")
     parser.add_argument("--access-control", action="store_true", help="Also check all six API roles against the launch endpoints")
+    parser.add_argument("--evaluation", action="store_true", help="Also verify real custom evaluation, persistence and CLI quality gates")
+    parser.add_argument("--evaluation-workload", type=Path, help="Also record a JSONL example workload with an illustrative minimum score of 1")
     parser.add_argument("--output", type=Path, default=Path(".distllm/validation/launch"))
     return parser
 

@@ -28,9 +28,13 @@ class _HeimPromptFormatter(PromptFormatter):
 
     def format(self, sample: EvalSample) -> str:
         if self._benchmark == "mmlu":
+            choices = sample.metadata.get("choices", [])
+            if len(choices) != 4:
+                raise ValueError("MMLU requires four answer choices")
+            options = "\n".join(f"{letter}. {text}" for letter, text in zip("ABCD", choices))
             return (
-                f"Answer the following multiple-choice question:\n\n"
-                f"{sample.question}\n\n"
+                f"Answer the following multiple-choice question with only A, B, C, or D:\n\n"
+                f"{sample.question}\n{options}\n\n"
                 f"Answer:"
             )
         if self._benchmark == "gsm8k":
@@ -67,11 +71,7 @@ class _ArenaPromptFormatter(PromptFormatter):
     """Formats prompts for pairwise comparison."""
 
     def format(self, sample: EvalSample) -> str:
-        return (
-            f"Please respond to the following prompt:\n\n"
-            f"{sample.question}\n\n"
-            f"Response:"
-        )
+        return f"Please respond to the following prompt:\n\n" f"{sample.question}\n\n" f"Response:"
 
 
 __all__ = [
