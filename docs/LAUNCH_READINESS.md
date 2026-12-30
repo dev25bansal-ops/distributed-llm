@@ -70,6 +70,14 @@ quality-gate exits. The fictional six-row support-triage workload scores
 even though the evaluator executes successfully. No customer-quality gate
 has passed. See [the evaluation record](validation/launch-evaluation.json).
 
+An additional pinned Qwen2.5-0.5B-Instruct check passes through the installed
+wheel locally and with two layer workers sharing the RTX 5060 Laptop GPU.
+Both modes produce identical greedy output and identical per-row predictions
+for the fictional workload. Its 3/6 score matches the direct Transformers
+baseline and still fails the illustrative threshold. Worker logs show the
+full-checkpoint loading fallback; these runs do not establish larger-model
+capacity, speedup or peak-memory bounds. See [the Qwen record](validation/launch-evaluation-qwen.json).
+
 Benchmark loading no longer substitutes toy data, and judge failures no
 longer become answer-length scores. MMLU choices/reference labels and GSM8K
 final-answer parsing are preserved. HumanEval, MT-Bench and Arena return
