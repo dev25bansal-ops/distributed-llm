@@ -1,0 +1,120 @@
+{
+  "status": "passed",
+  "observed_at": "2026-12-30T08:22:01.591627+00:00",
+  "tested_base_commit": "eca7cdbe4241ef4b55f295bed4424dcdd5edd7fe",
+  "changes_tested": "Working-tree preview documentation, benchmark, comparison and evaluation-budget pages",
+  "normalized_html_sha256": {
+    "website/benchmarks.html": "3c4c00a92513c24ec8eb6501e766ce35b64e186551b37c8d17d3fc14fa8b076d",
+    "website/pricing-compare.html": "012b6860f23148646d8a3d7167cfab0804a921b766f8b174697d0695b70d565c",
+    "website/comparisons.html": "8642f19544e485b2adbd40c3635c2a896b844d9e7bb165e233472c1a75cc1c1a",
+    "website/docs.html": "12080d7e3d245c61eaa57d90f432078981c37451d47948089e993b49ebf8b493"
+  },
+  "browser": "148.0.7778.96",
+  "scenarios": [
+    {
+      "file": "benchmarks.html",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "title": "Validation and benchmarks \u2014 DistLLM",
+      "screenshot": "benchmarks-1440.png",
+      "document_width": 1440
+    },
+    {
+      "file": "pricing-compare.html",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "title": "Plan an evaluation budget \u2014 DistLLM",
+      "screenshot": "pricing-compare-1440.png",
+      "document_width": 1440
+    },
+    {
+      "file": "comparisons.html",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "title": "Evaluate DistLLM \u2014 DistLLM",
+      "screenshot": "comparisons-1440.png",
+      "document_width": 1440
+    },
+    {
+      "file": "docs.html",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "title": "Documentation \u2014 DistLLM",
+      "screenshot": "docs-1440.png",
+      "document_width": 1440
+    },
+    {
+      "file": "benchmarks.html",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "title": "Validation and benchmarks \u2014 DistLLM",
+      "screenshot": "benchmarks-375.png",
+      "document_width": 375
+    },
+    {
+      "file": "pricing-compare.html",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "title": "Plan an evaluation budget \u2014 DistLLM",
+      "screenshot": "pricing-compare-375.png",
+      "document_width": 375
+    },
+    {
+      "file": "comparisons.html",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "title": "Evaluate DistLLM \u2014 DistLLM",
+      "screenshot": "comparisons-375.png",
+      "document_width": 375
+    },
+    {
+      "file": "docs.html",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "title": "Documentation \u2014 DistLLM",
+      "screenshot": "docs-375.png",
+      "document_width": 375
+    }
+  ],
+  "checks": [
+    "Each page loads at desktop 1440px and mobile 375px with one visible main heading",
+    "Navigation does not overlap the main heading",
+    "No horizontal page overflow; wide tables and code blocks scroll with keyboard input",
+    "All local link targets and same-page fragment anchors resolve",
+    "Open Graph and Twitter titles match the page title",
+    "Demo and launch-evidence links exist on all four pages",
+    "No local resource failures or unhandled browser errors",
+    "Rendered desktop/mobile captures inspected; comparison mobile navigation and CTA overlap corrected",
+    "Quick-start script paths match the tested runbook; the curl payload parses and preserves greedy streaming settings"
+  ],
+  "evidence_sources": [
+    "docs/validation/launch-hosted-lifecycle.json",
+    "docs/validation/launch-hosted-ci.json",
+    "docs/validation/launch-load.json",
+    "docs/validation/launch-gpu-instruction.json",
+    "docs/LAUNCH_DEMO.md"
+  ],
+  "limits": [
+    "Local static preview only; the website has not been deployed",
+    "External requests were blocked; remote target availability is not covered",
+    "No new model-inference or dependency-install run was performed for these content edits; existing recorded runs establish that scope",
+    "This is not a complete accessibility audit or review of all website pages",
+    "Other website pages, translations and historical financial/presentation material still require claims review"
+  ]
+}

@@ -4,18 +4,18 @@
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pricing Comparison — DistLLM</title>
-    <meta name="description" content="Compare DistLLM pricing and features against OpenAI, Together AI, Fireworks, and Anyscale.">
-    <meta property="og:title" content="Pricing Comparison — DistLLM">
-    <meta property="og:description" content="Compare DistLLM pricing and features against OpenAI, Together AI, Fireworks, and Anyscale.">
+    <title>Plan an evaluation budget — DistLLM</title>
+    <meta name="description" content="Plan a DistLLM evaluation using hardware, energy, operations and measured workload costs. Commercial pricing and savings are not established.">
+    <meta property="og:title" content="Plan an evaluation budget — DistLLM">
+    <meta property="og:description" content="Plan a DistLLM evaluation using hardware, energy, operations and measured workload costs. Commercial pricing and savings are not established.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/pricing-compare.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <meta property="og:site_name" content="DistLLM">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
-    <meta name="twitter:title" content="Pricing Comparison — DistLLM">
-    <meta name="twitter:description" content="Compare DistLLM pricing and features against OpenAI, Together AI, Fireworks, and Anyscale.">
+    <meta name="twitter:title" content="Plan an evaluation budget — DistLLM">
+    <meta name="twitter:description" content="Plan a DistLLM evaluation using hardware, energy, operations and measured workload costs. Commercial pricing and savings are not established.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/pricing-compare.html">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -41,8 +41,8 @@
         .page h1{font-size:32px;font-weight:800;letter-spacing:-1px;margin-bottom:8px}
         .page .subtitle{color:var(--text-secondary);font-size:16px;margin-bottom:48px}
         .tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--green);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:14px}.tag::before{content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
-        .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-        table{width:100%;border-collapse:collapse;margin-bottom:24px;min-width:700px}
+        .table-scroll:focus-visible{outline:2px solid var(--green);outline-offset:4px}.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+        table{min-width:620px;width:100%;border-collapse:collapse;margin-bottom:24px;min-width:700px}
         th,td{padding:12px 16px;text-align:left;border-bottom:1px solid var(--border);font-size:13px}
         thead th{font-weight:600;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;position:sticky;top:0;background:var(--bg)}
         tbody th{font-weight:600;color:var(--text-secondary)}
@@ -96,61 +96,31 @@
     </nav>
     <main id="main">
         <div class="wrap page">
-            <div class="tag">Pricing</div>
-            <h1>Pricing Comparison</h1>
-            <p class="subtitle">Detailed cost and feature comparison between DistLLM and major cloud LLM providers.</p>
+            <div class="tag">Evaluation costs</div>
+            <h1>Plan an evaluation budget</h1>
+            <p class="subtitle">Start with your workload and record the full cost of running it.</p>
+            <div class="note">DistLLM is Apache 2.0 software. Running it uses hardware, energy and operator time. A commercial support plan, hosted service price and cost advantage have not been established.</div>
+            <h2>What to include</h2>
+            <p>Scroll the table to see all cost inputs.</p>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Evaluation budget inputs"><table>
+                <thead><tr><th scope="col">Cost</th><th scope="col">Input to collect</th><th scope="col">How to account for it</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">Hardware</th><td>Purchase or rental cost, useful life and workload share</td><td>Allocate depreciation or actual rental charges.</td></tr>
+                    <tr><th scope="row">Energy</th><td>Measured wall power, operating hours and your tariff</td><td>Average kW × hours × price per kWh.</td></tr>
+                    <tr><th scope="row">Operations</th><td>Setup, monitoring, upgrades and incident hours</td><td>Recorded hours × your labor rate.</td></tr>
+                    <tr><th scope="row">Infrastructure</th><td>Network, storage, backups and facilities</td><td>Include the share used by this workload.</td></tr>
+                    <tr><th scope="row">Alternative service</th><td>A dated quote for the same workload and quality target</td><td>Include input/output usage, reserved capacity and other charges.</td></tr>
+                </tbody>
+            </table></div>
+            <h2>Compare successful work</h2>
+            <p>Agree on a quality threshold, prompt and output sizes, concurrency and a latency target before measuring. Count only completed work that meets those criteria. Include failed requests and recovery time in the operating record.</p>
+            <p>Divide total allocated cost by successful workload units. A unit could be an accepted document extraction or a completed support response. Token counts alone may hide differences in output quality and task completion.</p>
+            <h2>Current product scope</h2>
+            <p>The available demo runs two layer workers on one computer with a small pinned checkpoint. Larger-model capacity, independent devices and sustained production capacity require separate evidence. Use the recorded preview to assess integration before budgeting a production deployment.</p>
+            <p><a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md" style="color:var(--green)">Run the two-worker demo</a> · <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md" style="color:var(--green)">Review the launch evidence</a></p>
 
-            <h2>Provider Comparison</h2>
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                        <tr><th scope="col">Feature</th><th scope="col" class="highlight-col">DistLLM</th><th scope="col">OpenAI</th><th scope="col">Together AI</th><th scope="col">Fireworks</th><th scope="col">Anyscale</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr><th scope="row">70B Price / 1M tokens</th><td class="highlight-col best">$0.00*</td><td class="num">$3.00</td><td class="num">$0.90</td><td class="num">$0.90</td><td class="num">$1.00</td></tr>
-                        <tr><th scope="row">70B Input Price / 1M tokens</th><td class="highlight-col best">$0.00*</td><td class="num">$2.50</td><td class="num">$0.90</td><td class="num">$0.90</td><td class="num">$1.00</td></tr>
-                        <tr><th scope="row">70B Output Price / 1M tokens</th><td class="highlight-col best">$0.00*</td><td class="num">$10.00</td><td class="num">$0.90</td><td class="num">$0.90</td><td class="num">$1.00</td></tr>
-                        <tr><th scope="row">Typical Latency (P50)</th><td class="highlight-col">Not published<sup>1</sup></td><td colspan="4">Not verified by us</td></tr>
-                        <tr><th scope="row">Typical Latency (P95)</th><td class="highlight-col">Not published<sup>1</sup></td><td colspan="4">Not verified by us</td></tr>
-                        <tr><th scope="row">Self-Hosted</th><td class="highlight-col yes">&#10004; Free</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
-                        <tr><th scope="row">Data Privacy</th><td class="highlight-col yes">&#10004; Full control</td><td>API only</td><td>API only</td><td>API only</td><td>API only</td></tr>
-                        <tr><th scope="row">Custom Models</th><td class="highlight-col yes">&#10004; Any HuggingFace transformers model</td><td class="no">&#10008;</td><td>&#10004; Fine-tune</td><td>&#10004; Fine-tune</td><td>&#10004; Fine-tune</td></tr>
-                        <tr><th scope="row">Streaming</th><td class="highlight-col yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td></tr>
-                        <tr><th scope="row">OpenAI-Compatible API</th><td class="highlight-col yes">&#10004;</td><td class="yes">&#10004; Native</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td><td class="yes">&#10004;</td></tr>
-                        <tr><th scope="row">Multi-Node</th><td class="highlight-col yes">&#10004; Native</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
-                        <tr><th scope="row">GPU Control</th><td class="highlight-col yes">&#10004; Your hardware</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
-                        <tr><th scope="row">Rate Limits</th><td class="highlight-col">Configurable (default 1000 req / 60 s per client)</td><td>Tier-based</td><td>Tier-based</td><td>Tier-based</td><td>Tier-based</td></tr>
-                        <tr><th scope="row">Offline / Air-Gapped</th><td class="highlight-col yes">&#10004;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td><td class="no">&#10008;</td></tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <div class="note">* DistLLM is free open-source software. Cost is your hardware + electricity. Electricity cost is roughly $0.0003–$0.003 per 1K tokens depending on GPU and local rates (illustrative estimate, not a measured figure). Hardware amortization not included.</div>
-
-            <div class="note"><sup>1</sup> We publish no latency figures because we have not measured a 70B model on a multi-GPU cluster. The one latency number this project has actually measured is a 24.4&nbsp;ms P50 time-to-first-token on a 1.1B model running on a single laptop GPU — not comparable to the 70B services in this table. The competitors' latencies shown previously were also unverified by us and have been removed rather than presented as fact.</div>
-
-            <h2>Monthly Cost Estimate</h2>
-            <p>For a typical workload of 10M tokens/month with a 70B model:</p>
-            <div class="calc-row">
-                <div><div class="calc-label">DistLLM (self-hosted)</div><div class="calc-value">~$3</div></div>
-                <div><div class="calc-label">OpenAI (GPT-4 class)</div><div class="calc-value" style="color:var(--dim)">$62</div></div>
-                <div><div class="calc-label">Together AI</div><div class="calc-value" style="color:var(--dim)">$9</div></div>
-                <div><div class="calc-label">Fireworks</div><div class="calc-value" style="color:var(--dim)">$9</div></div>
-            </div>
-
-            <div class="note" style="margin-top:24px">Illustrative estimates only — cloud prices in the table above are unverified by us and may vary by tier, region, and volume discounts. DistLLM cost assumes electricity at $0.30/kWh with 2× RTX 4090. See the <a href="index.html#pricing" style="color:var(--green)">pricing calculator</a> for your specific workload.</div>
         </div>
     </main>
-
-    <!-- Cost Calculator -->
-    <section class="section">
-        <div class="wrap">
-            <div class="sec-h fade-up"><div class="tag">Calculator</div><h2>Cost Comparison Calculator</h2></div>
-            <p class="sec-p fade-up">Compare DistLLM self-hosted costs against major cloud providers. Adjust your hardware and usage to see savings.</p>
-            <div id="providerComparison" data-lazy-module="calculator"></div>
-        </div>
-    </section>
-
     <footer>
         <div class="wrap">
             <div class="ft-bottom" style="border-top:none;padding-top:0">

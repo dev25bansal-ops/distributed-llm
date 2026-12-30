@@ -46,7 +46,7 @@ launch gates below still require evidence.
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
 | Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Built browser client passes fresh key entry, invalid-key recovery, reload and real instruction streaming through the Python API; broader UI/error flows and standalone SDK distributions pending |
 | Demo | One documented, repeatable install-to-answer flow with recorded output, topology, model, version and timings | Built-client launcher passes real browser inference and cleanup; silent automated walkthrough recorded. A narrated investor presentation remains pending |
-| Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Pending |
+| Product claims | README, deployed website, UI and SDK agree on supported features and known limits | Homepage, preview docs, benchmark/comparison/budget pages and founder brief aligned to recorded scope; remaining pages/translations and historical collateral pending; website not deployed |
 | Delivery | Focused regressions and required CI pass; reviewed PR; release artifacts match tested source; rollback instructions | Pending |
 | External validation | A pilot user can follow the instructions and reproduce the intended use case on independent hardware | Pending |
 
@@ -342,6 +342,23 @@ The [founder review draft](YC_STARTUP_PACKAGE.md) replaces the earlier
 speculative application package. Founder details, customer evidence, demand,
 pricing and market research still need real inputs. The existing PowerPoint
 and financial plans are historical material pending separate review.
+
+The documentation landing page now follows the pinned, tested install-to-answer
+flow and distinguishes the preview branch from the published package. Model
+capacity recommendations, automatic discovery instructions and the model
+optimizer were replaced with the verified setup and explicit evaluation scope.
+Benchmark and comparison pages now present recorded correctness/load evidence
+and evaluation criteria; the budget page accounts for hardware, energy, labor
+and infrastructure without predicting a savings figure. The unsupported GPU
+and provider cost calculators were removed from these pages.
+
+Eight local browser scenarios cover these four pages at 1440px and 375px,
+including local links/anchors, metadata, no page overflow and keyboard scrolling
+of tables and code. Rendered captures were inspected and mobile navigation/CTA
+overlap on the comparison page was corrected. Exact page hashes and scope are in
+[content validation](validation/launch-website-content.json). Other pages,
+translations and historical financial/presentation material remain outside
+this review. The website is not deployed.
 
 Homepage validation passes 64 website unit checks and 70 targeted browser
 checks in Chromium desktop and Pixel 5 emulation. Eight Windows homepage

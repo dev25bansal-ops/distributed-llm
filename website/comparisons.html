@@ -4,30 +4,68 @@
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Comparisons — DistLLM</title>
-    <meta name="description" content="Compare DistLLM with other distributed inference solutions: Petals, Modal, RunPod, vLLM, and more.">
-    <meta property="og:title" content="Comparisons — DistLLM">
-    <meta property="og:description" content="Compare DistLLM with other distributed inference solutions.">
+    <title>Evaluate DistLLM — DistLLM</title>
+    <meta name="description" content="Assess the verified DistLLM engineering preview against your workload, hardware, reliability and operating requirements.">
+    <meta property="og:title" content="Evaluate DistLLM — DistLLM">
+    <meta property="og:description" content="Assess the verified DistLLM engineering preview against your workload, hardware, reliability and operating requirements.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/comparisons.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <meta property="og:site_name" content="DistLLM">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
-    <meta name="twitter:title" content="Comparisons — DistLLM">
-    <meta name="twitter:description" content="Compare DistLLM with other distributed inference solutions.">
+    <meta name="twitter:title" content="Evaluate DistLLM — DistLLM">
+    <meta name="twitter:description" content="Assess the verified DistLLM engineering preview against your workload, hardware, reliability and operating requirements.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/comparisons.html">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/base.css">
-    <link rel="stylesheet" href="css/layout.css">
-    <link rel="stylesheet" href="css/components.css">
-    <link rel="stylesheet" href="css/themes.css">
-    <link rel="stylesheet" href="css/advanced.css">
-    <link rel="stylesheet" href="css/print.css" media="print">
+    <style>
+        :root{--bg:#1c1c1c;--surface:#262626;--card:#2a2a2a;--card-hover:#303030;--border:#383838;--border-hover:#4a4a4a;--text:#f1f1ef;--text-secondary:#c4c4be;--dim:#9a9b96;--muted:#9a9b96;--green:#8fa68e;--green-dim:#7a9179;--green-glow:rgba(143,166,142,0.14);--green-bg:rgba(143,166,142,0.08);--green-bd:rgba(143,166,142,0.28);--red:#c97b6e;--amber:#c9a26e;--blue:#7e93ad;--field-1:#c8c5ba;--field-1-ink:#1c1c1c;--radius:6px;--radius-sm:4px;--font-sans:'Archivo',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--font-mono:'JetBrains Mono','Fira Code',monospace}
+        *{margin:0;padding:0;box-sizing:border-box}
+        html{scroll-padding-top:64px}
+        body{font-family:var(--font-sans);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;line-height:1.5}
+        a{color:inherit;text-decoration:none}
+        .skip-link{position:absolute;top:-100%;left:16px;background:var(--green);color:#000;padding:8px 16px;border-radius:6px;font-size:13px;font-weight:600;z-index:9999}.skip-link:focus{top:8px}
+        .nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(28,28,28,0.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
+        .nav-in{max-width:1100px;margin:0 auto;padding:0 24px;height:56px;display:flex;align-items:center;justify-content:space-between}
+        .logo{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;letter-spacing:-0.5px}.logo b{color:var(--green)}
+        .logo-icon{width:28px;height:28px;background:var(--green);color:#000;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px}
+        .nav-links{display:flex;gap:28px;font-size:14px;color:var(--text-secondary)}.nav-links a:hover{color:var(--text)}.nav-links a.active{color:var(--green)}
+        .nav-right{display:flex;align-items:center;gap:12px}
+        .gh-stars{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary);padding:6px 12px;border:1px solid var(--border);border-radius:8px;transition:all 0.2s}.gh-stars:hover{border-color:var(--green-bd);color:var(--green)}
+        .nav-cta{padding:8px 18px;background:var(--green);color:#000;border-radius:8px;font-weight:600;font-size:13px;transition:opacity 0.15s}.nav-cta:hover{opacity:0.85}
+        .wrap{max-width:1100px;margin:0 auto;padding:0 24px}
+        .page{padding-top:100px;min-height:100vh}
+        .page h1{font-size:32px;font-weight:800;letter-spacing:-1px;margin-bottom:8px}
+        .page .subtitle{color:var(--text-secondary);font-size:16px;margin-bottom:40px}
+        h2{font-size:22px;font-weight:700;margin-top:48px;margin-bottom:16px;padding-top:24px;border-top:1px solid var(--border)}
+        h2:first-of-type{margin-top:0;border-top:none;padding-top:0}
+        p{font-size:14px;color:var(--text-secondary);line-height:1.7;margin-bottom:12px}
+        .tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--green);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:14px}.tag::before{content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
+        .table-scroll:focus-visible{outline:2px solid var(--green);outline-offset:4px}.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+        table{min-width:620px;width:100%;border-collapse:collapse;margin-bottom:24px}
+        th,td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--border);font-size:13px}
+        thead th{font-weight:600;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;position:sticky;top:0;background:var(--bg)}
+        tbody th{font-weight:600;color:var(--text-secondary)}
+        tbody tr:hover{background:var(--surface)}
+        .num{font-family:var(--font-mono);font-size:12px;color:var(--green)}
+        .method-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:16px}
+        .method-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:24px}
+        .method-card h3{font-size:15px;font-weight:700;margin-bottom:8px}
+        .method-card p{font-size:13px;margin-bottom:0}
+        .note{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:16px;font-size:13px;color:var(--text-secondary);margin-top:16px}
+        footer{border-top:1px solid var(--border);margin-top:80px}
+        .ft-bottom{max-width:1100px;margin:0 auto;padding:24px;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--dim)}
+        .ft-social{display:flex;gap:12px}.ft-social a{color:var(--dim);transition:color 0.15s}.ft-social a:hover{color:var(--green)}
+        @media(max-width:768px){.nav-links{display:none}.page h1{font-size:26px}th,td{padding:8px 10px;font-size:12px}}
+    .section{padding:100px 0;position:relative;z-index:1}
+.sec-h{text-align:center;margin-bottom:56px}
+.sec-h h2{font-size:clamp(26px,4vw,38px);font-weight:800;letter-spacing:-1px;line-height:1.15}
+.fade-up{opacity:1;transform:none}
+    </style>
 
     <!-- Structured data -->
     <script type="application/ld+json">
@@ -58,345 +96,36 @@
     </nav>
     <main id="main">
         <div class="wrap page">
-            <div class="tag">Comparisons</div>
-            <h1>How DistLLM Compares</h1>
-            <p class="subtitle">Honest comparisons with other distributed inference solutions. Each has different strengths — choose what fits your needs.</p>
-
-            <!-- Comparison Navigation -->
-            <div class="comparison-nav">
-                <a href="#petals" class="comp-nav-item active">vs Petals</a>
-                <a href="#modal" class="comp-nav-item">vs Modal/RunPod</a>
-                <a href="#vllm" class="comp-nav-item">+ vLLM</a>
+            <div class="tag">Product evaluation</div>
+            <h1>Evaluate DistLLM</h1>
+            <p class="subtitle">Use the same workload and acceptance criteria when comparing inference options.</p>
+            <section class="comparison-section" id="preview">
+                <h2>What the preview demonstrates</h2>
+                <p>Scroll the table to compare evidence and remaining work.</p>
+                <div class="table-scroll" tabindex="0" role="region" aria-label="Preview evidence and next proof"><table >
+                    <thead><tr><th scope="col">Area</th><th scope="col">Available evidence</th><th scope="col">Next proof</th></tr></thead>
+                    <tbody>
+                        <tr><th scope="row">Layer execution</th><td>Two worker processes execute explicit layer ranges; greedy output matches local execution.</td><td>Independent physical machines and measured loading peaks.</td></tr>
+                        <tr><th scope="row">Client integration</th><td>Chat/text JSON and SSE, bundled Python client and built browser streaming.</td><td>Your exact client, workflow and error handling.</td></tr>
+                        <tr><th scope="row">Hardware</th><td>CPU on Windows and Ubuntu; one Windows RTX 5060 Laptop GPU.</td><td>Your devices, model size and memory requirements.</td></tr>
+                        <tr><th scope="row">Recovery</th><td>Missing required layers refuse inference with HTTP 503; worker restart restores service.</td><td>Your recovery objective and sustained failure scenarios.</td></tr>
+                        <tr><th scope="row">Transport</th><td>Authenticated API, role checks and a loopback HTTPS proxy/worker TLS verification.</td><td>Network deployment, certificate lifecycle and operational review.</td></tr>
+                        <tr><th scope="row">Economics</th><td>No measured cost advantage or commercial pricing.</td><td>Your full operating cost and a comparable alternative.</td></tr>
+                    </tbody>
+                </table></div>
+            </section>
+            <section class="comparison-section" id="method">
+                <h2>A useful comparison</h2>
+                <p>Choose one representative workload and define acceptable output quality. Hold the model revision, request sizes, output limits and concurrency constant where possible. Record installation effort, time to first token, completion latency, peak memory, failures and recovery time.</p>
+                <p>Evaluate each option against its current documented capabilities and your own measurements. This preview does not establish a ranking against another engine or hosted service.</p>
+                <p>Distributed decode currently recomputes the prompt prefix when worker KV state is unavailable. Workers may load a full checkpoint before extracting their layer range. These behaviors affect latency and loading capacity and must be measured for your configuration.</p>
+            </section>
+            <div >
+                <h2>Try the recorded configuration</h2>
+                <p><a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md" style="color:var(--green)">Run the two-worker demo</a> · <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md" style="color:var(--green)">Review the launch evidence</a></p>
+                <p><a href="benchmarks.html">See validation results</a> · <a href="pricing-compare.html">Plan an evaluation budget</a></p>
             </div>
 
-            <!-- DistLLM vs Petals -->
-            <section id="petals" class="comparison-section">
-                <div class="comp-header">
-                    <div class="comp-logos">
-                        <div class="comp-logo distllm">D</div>
-                        <span class="comp-vs">vs</span>
-                        <div class="comp-logo petals">P</div>
-                    </div>
-                    <h2>DistLLM vs Petals</h2>
-                    <p class="comp-subtitle">The only other open-source distributed inference project</p>
-                </div>
-
-                <div class="comp-grid">
-                    <div class="comp-card">
-                        <h3>Architecture</h3>
-                        <div class="comp-compare">
-                            <div class="comp-item">
-                                <div class="comp-item-label">DistLLM</div>
-                                <div class="comp-item-value">Full pipeline parallelism across any GPU type. Supports NVIDIA, AMD, Apple Silicon, and CPU.</div>
-                            </div>
-                            <div class="comp-item">
-                                <div class="comp-item-label">Petals</div>
-                                <div class="comp-item-value">BitNet-style model sharding. Optimized for specific models (Llama, Falcon). Limited GPU support (third-party project; capabilities not verified by us).</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="comp-card">
-                        <h3>Model Support</h3>
-                        <div class="comp-compare">
-                            <div class="comp-item">
-                                <div class="comp-item-label">DistLLM</div>
-                                <div class="comp-item-value">HuggingFace transformers models split by layer across nodes. Requires explicit layer ranges when workers join; no model-specific code for standard decoder architectures.</div>
-                            </div>
-                            <div class="comp-item">
-                                <div class="comp-item-label">Petals</div>
-                                <div class="comp-item-value">Requires model-specific integration (third-party; model count not verified by us).</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="comp-card">
-                        <h3>Ease of Use</h3>
-                        <div class="comp-compare">
-                            <div class="comp-item">
-                                <div class="comp-item-label">DistLLM</div>
-                                <div class="comp-item-value">CLI-first. Docker Compose ships in the repo. OpenAI-compatible API.</div>
-                            </div>
-                            <div class="comp-item">
-                                <div class="comp-item-label">Petals</div>
-                                <div class="comp-item-value">Python SDK. Requires joining swarm. More complex networking setup.</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="comp-card">
-                        <h3>Performance</h3>
-                        <div class="comp-compare">
-                            <div class="comp-item">
-                                <div class="comp-item-label">DistLLM</div>
-                                <div class="comp-item-value">Not published for multi-GPU. The one measured figure is 41.2 tok/s on a 1.1B model over a single laptop GPU; a pooled cluster is unmeasured.</div>
-                            </div>
-                            <div class="comp-item">
-                                <div class="comp-item-label">Petals</div>
-                                <div class="comp-item-value">Variable (depends on swarm). Internet latency can be high.</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="comp-verdict">
-                    <h3>When to Choose</h3>
-                    <div class="comp-verdict-grid">
-                        <div class="comp-verdict-item distllm">
-                            <h4>Choose DistLLM if:</h4>
-                            <ul>
-                                <li>You want to run any model without modification</li>
-                                <li>You have your own GPUs (not joining a public swarm)</li>
-                                <li>You need predictable, low-latency performance</li>
-                                <li>You want a self-hosted stack with API-key RBAC, audit logging, and Prometheus metrics</li>
-                            </ul>
-                        </div>
-                        <div class="comp-verdict-item petals">
-                            <h4>Choose Petals if:</h4>
-                            <ul>
-                                <li>You want to contribute to a public AI swarm</li>
-                                <li>You don't have GPUs and want to use others'</li>
-                                <li>You're running one of the supported models</li>
-                                <li>You want a Python-first API experience</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- DistLLM vs Modal/RunPod -->
-            <section id="modal" class="comparison-section">
-                <div class="comp-header">
-                    <div class="comp-logos">
-                        <div class="comp-logo distllm">D</div>
-                        <span class="comp-vs">vs</span>
-                        <div class="comp-logo modal">M</div>
-                    </div>
-                    <h2>DistLLM vs Modal / RunPod</h2>
-                    <p class="comp-subtitle">Serverless GPU platforms vs self-hosted distributed inference</p>
-                </div>
-
-                <div class="comp-table-wrap">
-                    <table class="comp-table">
-                        <thead>
-                            <tr>
-                                <th>Feature</th>
-                                <th>DistLLM</th>
-                                <th>Modal</th>
-                                <th>RunPod</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td>Pricing Model</td>
-                                <td class="comp-highlight">Free (self-hosted)</td>
-                                <td>Pay-per-second</td>
-                                <td>Pay-per-hour</td>
-                            </tr>
-                            <tr>
-                                <td>Cost (70B model, 1M tokens)</td>
-                                <td class="comp-highlight">Electricity only (hardware excluded)</td>
-                                <td>~$0.50-2.00 (list-price estimate)</td>
-                                <td>~$0.30-1.50 (list-price estimate)</td>
-                            </tr>
-                            <tr>
-                                <td>Data Privacy</td>
-                                <td class="comp-highlight">100% on your hardware</td>
-                                <td>Third-party servers</td>
-                                <td>Third-party servers</td>
-                            </tr>
-                            <tr>
-                                <td>Setup Complexity</td>
-                                <td>Medium (CLI + Docker)</td>
-                                <td>Low (SDK)</td>
-                                <td>Low (Web UI)</td>
-                            </tr>
-                            <tr>
-                                <td>Scaling</td>
-                                <td>Add more GPUs/nodes</td>
-                                <td>Auto-scaling</td>
-                                <td>Manual scaling</td>
-                            </tr>
-                            <tr>
-                                <td>GPU Types</td>
-                                <td>CUDA, ROCm and Metal detected; GPU worker loading verified on CUDA</td>
-                                <td>NVIDIA only</td>
-                                <td>NVIDIA only</td>
-                            </tr>
-                            <tr>
-                                <td>Cold Start</td>
-                                <td class="comp-highlight">Model load time at startup</td>
-                                <td>5-30 seconds</td>
-                                <td>10-60 seconds</td>
-                            </tr>
-                            <tr>
-                                <td>Custom Models</td>
-                                <td class="comp-highlight">HuggingFace transformers models</td>
-                                <td>Any (with setup)</td>
-                                <td>Any (with setup)</td>
-                            </tr>
-                            <tr>
-                                <td>Best For</td>
-                                <td>Privacy-conscious, cost-sensitive</td>
-                                <td>Rapid prototyping, burst traffic</td>
-                                <td>Budget-conscious, flexible GPUs</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="comp-verdict">
-                    <h3>Cost Analysis</h3>
-                    <p style="color:var(--text-secondary);font-size:14px;line-height:1.7;max-width:66ch;margin-bottom:12px">Illustrative estimates only: self-hosted cost is your electricity (hardware excluded); cloud figures are list-price estimates we have not verified.</p>
-                    <div class="comp-cost-chart">
-                        <div class="cost-scenario">
-                            <h4>Scenario: Running Llama 3.1 70B 24/7</h4>
-                            <div class="cost-bars">
-                                <div class="cost-bar">
-                                    <div class="cost-bar-label">DistLLM (self-hosted)</div>
-                                    <div class="cost-bar-track">
-                                        <div class="cost-bar-fill distllm" style="width: 5%"></div>
-                                    </div>
-                                    <div class="cost-bar-value">~$50/mo (electricity)</div>
-                                </div>
-                                <div class="cost-bar">
-                                    <div class="cost-bar-label">Modal</div>
-                                    <div class="cost-bar-track">
-                                        <div class="cost-bar-fill modal" style="width: 60%"></div>
-                                    </div>
-                                    <div class="cost-bar-value">~$600/mo</div>
-                                </div>
-                                <div class="cost-bar">
-                                    <div class="cost-bar-label">RunPod</div>
-                                    <div class="cost-bar-track">
-                                        <div class="cost-bar-fill runpod" style="width: 45%"></div>
-                                    </div>
-                                    <div class="cost-bar-value">~$450/mo</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- DistLLM + vLLM -->
-            <section id="vllm" class="comparison-section">
-                <div class="comp-header">
-                    <div class="comp-logos">
-                        <div class="comp-logo distllm">D</div>
-                        <span class="comp-plus">+</span>
-                        <div class="comp-logo vllm">V</div>
-                    </div>
-                    <h2>DistLLM + vLLM</h2>
-                    <p class="comp-subtitle">vLLM is a single-node engine; DistLLM splits a model across nodes. The two are not wired together in the default serving path yet.</p>
-                </div>
-
-                <div class="comp-integration">
-                    <div class="comp-arch-diagram">
-                        <div class="arch-node coordinator">
-                            <div class="arch-icon">🎯</div>
-                            <div class="arch-label">DistLLM Coordinator</div>
-                            <div class="arch-desc">Routes requests, manages pipeline</div>
-                        </div>
-                        <div class="arch-connections">
-                            <div class="arch-arrow">→</div>
-                            <div class="arch-arrow">→</div>
-                            <div class="arch-arrow">→</div>
-                        </div>
-                        <div class="arch-nodes">
-                            <div class="arch-node worker">
-                                <div class="arch-icon">🖥️</div>
-                                <div class="arch-label">Node 1: vLLM</div>
-                                <div class="arch-desc">Layers 0-15</div>
-                            </div>
-                            <div class="arch-node worker">
-                                <div class="arch-icon">🖥️</div>
-                                <div class="arch-label">Node 2: vLLM</div>
-                                <div class="arch-desc">Layers 16-31</div>
-                            </div>
-                            <div class="arch-node worker">
-                                <div class="arch-icon">🖥️</div>
-                                <div class="arch-label">Node 3: vLLM</div>
-                                <div class="arch-desc">Layers 32-47</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="comp-grid">
-                    <div class="comp-card">
-                        <h3>Why Use Both?</h3>
-                        <div class="comp-benefits">
-                            <div class="comp-benefit">
-                                <span class="benefit-icon">⚡</span>
-                                <div>
-                                    <strong>vLLM</strong> optimizes single-node inference with PagedAttention, continuous batching, and CUDA kernels.
-                                </div>
-                            </div>
-                            <div class="comp-benefit">
-                                <span class="benefit-icon">🌐</span>
-                                <div>
-                                    <strong>DistLLM</strong> extends this across multiple nodes with pipeline parallelism, auto-discovery, and WAN support.
-                                </div>
-                            </div>
-                            <div class="comp-benefit">
-                                <span class="benefit-icon">🎯</span>
-                                <div>
-                                    <strong>Current state</strong>: vLLM/SGLang/llama.cpp packages are optional extras, but the coordinator's default serving path does not select them yet — a vLLM-per-node backend is not wired into <code>cluster start</code>.
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="comp-card">
-                        <h3>Setup</h3>
-                        <div class="comp-code">
-                            <pre><code># Start the coordinator on the first machine
-export API_KEY="choose-a-secret-value"
-distllm cluster start --model meta-llama/Llama-3.1-70B
-
-# On each additional machine, join with its layer range
-distllm cluster join --coordinator 192.168.1.100:50050 \
-  --model meta-llama/Llama-3.1-70B \
-  --start-layer 0 --end-layer 39 --total-layers 80
-
-# Layer ranges are explicit at join time; there is no --backend or
-# --quantization flag on `cluster start`.</code></pre>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="comp-verdict">
-                    <h3>Performance Comparison</h3>
-                    <p style="color:var(--text-secondary);font-size:15px;line-height:1.7;max-width:66ch">
-                        We are not publishing a head-to-head throughput table here, because we
-                        have not measured one. This section previously showed 18 / 52 / 68 tok/s
-                        on Llama&nbsp;3.1&nbsp;70B across one, three and four A100-class nodes,
-                        described as "2.9x" and "near-linear scaling". None of those runs happened,
-                        and the scaling claim contradicted our own measured figure elsewhere in the
-                        repo. Our only real measurement is a single-row laptop GPU result, published
-                        on the <a href="benchmarks.html" style="color:var(--green)">benchmarks page</a>
-                        with its hardware and method stated.
-                    </p>
-                    <p style="color:var(--text-secondary);font-size:15px;line-height:1.7;max-width:66ch;margin-top:12px">
-                        The honest version of the architecture claim: a model too large for one
-                        card can be split across several, so it runs at all where a single node
-                        would run out of memory. Whether that is faster than one big card depends
-                        on your network and your model, and you should measure it on your own
-                        hardware before believing anyone's number — including ours.
-                    </p>
-                </div>
-            </section>
-
-            <!-- Bottom CTA -->
-            <div class="comp-cta">
-                <h2>Ready to try DistLLM?</h2>
-                <p>Get started in 5 minutes with pip install.</p>
-                <div class="comp-cta-buttons">
-                    <a href="docs.html" class="btn btn-primary">Read the Docs</a>
-                    <a href="https://github.com/dev25bansal-ops/distributed-llm" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">View on GitHub</a>
-                </div>
-            </div>
         </div>
     </main>
     <footer>

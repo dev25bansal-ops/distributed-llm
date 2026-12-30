@@ -4,18 +4,18 @@
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Benchmarks — DistLLM</title>
-    <meta name="description" content="Performance benchmarks for DistLLM across different model and GPU configurations.">
-    <meta property="og:title" content="Benchmarks — DistLLM">
-    <meta property="og:description" content="Performance benchmarks for DistLLM across different model and GPU configurations.">
+    <title>Validation and benchmarks — DistLLM</title>
+    <meta name="description" content="Recorded DistLLM correctness and short load checks, with model revisions, hardware scope and remaining performance questions.">
+    <meta property="og:title" content="Validation and benchmarks — DistLLM">
+    <meta property="og:description" content="Recorded DistLLM correctness and short load checks, with model revisions, hardware scope and remaining performance questions.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/benchmarks.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <meta property="og:site_name" content="DistLLM">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
-    <meta name="twitter:title" content="Benchmarks — DistLLM">
-    <meta name="twitter:description" content="Performance benchmarks for DistLLM across different model and GPU configurations.">
+    <meta name="twitter:title" content="Validation and benchmarks — DistLLM">
+    <meta name="twitter:description" content="Recorded DistLLM correctness and short load checks, with model revisions, hardware scope and remaining performance questions.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/benchmarks.html">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -45,8 +45,8 @@
         h2:first-of-type{margin-top:0;border-top:none;padding-top:0}
         p{font-size:14px;color:var(--text-secondary);line-height:1.7;margin-bottom:12px}
         .tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--green);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:14px}.tag::before{content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
-        .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-        table{width:100%;border-collapse:collapse;margin-bottom:24px}
+        .table-scroll:focus-visible{outline:2px solid var(--green);outline-offset:4px}.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+        table{min-width:620px;width:100%;border-collapse:collapse;margin-bottom:24px}
         th,td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--border);font-size:13px}
         thead th{font-weight:600;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;position:sticky;top:0;background:var(--bg)}
         tbody th{font-weight:600;color:var(--text-secondary)}
@@ -96,80 +96,38 @@
     </nav>
     <main id="main">
         <div class="wrap page">
-            <div class="tag">Performance</div>
-            <h1>Benchmarks</h1>
-            <p class="subtitle">We publish what we have measured, and we label what we have not. One configuration has been measured on real hardware; everything else is marked as a projection and is not a benchmark result.</p>
+            <div class="tag">Engineering preview</div>
+            <h1>Validation and benchmarks</h1>
+            <p class="subtitle">Real checkpoints, recorded configurations and a clear scope for each result.</p>
+            <div class="note"><strong>One computer per run.</strong> The preview uses two independent layer-worker processes. Tests on Windows and Ubuntu validate execution correctness; independent physical devices, larger-model capacity and production throughput still need measurements.</div>
+            <h2>Verified execution</h2>
+            <p>Scroll the tables to see each result and its scope.</p>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Verified checkpoint execution"><table>
+                <thead><tr><th scope="col">Checkpoint</th><th scope="col">Worker layers</th><th scope="col">Result</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">TinyStories-1M</th><td>0–3 and 4–7</td><td>Local, two-worker, JSON, SSE and bundled Python client greedy output match.</td></tr>
+                    <tr><th scope="row">SmolLM2-135M-Instruct</th><td>0–14 and 15–29</td><td>The same output agreement; built browser streaming also passes.</td></tr>
+                </tbody>
+            </table></div>
+            <p>Installed-package run 52641286513 at eb0fde33 passes on Windows and Ubuntu with pinned revisions. The instruction-model HTTPS proxy scenario includes mixed requests, disconnect checks, worker restart, browser recording and browser shutdown. <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/validation/launch-hosted-lifecycle.json" style="color:var(--green)">Read the reports and exact revisions</a>.</p>
+            <h2>A bounded CPU load observation</h2>
+            <p>Four clients sent mixed JSON and SSE requests for three minutes per mode using TinyStories-1M, a 16-token generation limit and greedy decoding. Every completed answer matched the baseline.</p>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Recorded CPU load observation"><table>
+                <thead><tr><th scope="col">Mode</th><th scope="col">Completed requests</th><th scope="col">Observed duration</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">Local CPU</th><td>455</td><td>181.078 seconds</td></tr>
+                    <tr><th scope="row">Two CPU workers</th><td>317</td><td>181.453 seconds</td></tr>
+                </tbody>
+            </table></div>
+            <p>This December 29, 2026 Windows observation records runtime a2ed77ea and verifier 528aeb19. One-second RSS sampling covered each owned process tree. It does not establish saturation capacity, transient memory peaks, long-term leak absence or performance for another model. <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/validation/launch-load.json" style="color:var(--green)">Inspect the load record</a>.</p>
+            <h2>GPU scope</h2>
+            <p>Local and two-worker inference pass on one RTX 5060 Laptop GPU. Both workers share that adapter. Pooling memory across independent GPUs, a distributed speedup, AMD and Apple Silicon inference remain unverified.</p>
+            <h2>Evaluate your workload</h2>
+            <p>Record the model revision, dependency versions, hardware, prompt lengths, output limits, concurrency, warm-up procedure and failures. Compare output quality, time to first token, total latency and peak memory with the same workload before drawing a capacity or cost conclusion.</p>
+            <p><a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md" style="color:var(--green)">Run the two-worker demo</a> · <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md" style="color:var(--green)">Review the launch evidence</a></p>
 
-            <div class="note" style="border-left:3px solid var(--green);margin-bottom:32px">
-                <strong>What is real here.</strong> DistLLM is developed and measured on a single laptop with an 8&nbsp;GB NVIDIA RTX&nbsp;5060 Laptop GPU. We do not own rack hardware, so any figure that would require a 4090, an A100 or a multi-node rack is a projection, clearly marked below. We would rather show you one honest number than ten invented ones.
-            </div>
-
-            <h2>Measured</h2>
-            <p class="sec-p">This is a real run: fixed seed, 18 measured runs after 2 warm-up runs, on the hardware named in the table.</p>
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                        <tr><th scope="col">Model</th><th scope="col">Hardware</th><th scope="col">tok/s</th><th scope="col">TTFT P50</th><th scope="col">TTFT P99</th><th scope="col">ITL</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr><th scope="row">TinyLlama 1.1B Chat</th><td>1× RTX 5060 Laptop (8 GB)</td><td class="num">41.2</td><td class="num">24.4 ms</td><td class="num">27.4 ms</td><td class="num">24.3 ms</td></tr>
-                    </tbody>
-                </table>
-            </div>
-            <p class="sec-p" style="font-size:14px;opacity:.8">Configuration: CUDA 12.8, PyTorch 2.11.0+cu128, 64-token prompt, 128 max new tokens. Full method and raw data in <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/master/docs/BENCHMARKS.md" target="_blank" rel="noopener noreferrer" style="color:var(--green)">docs/BENCHMARKS.md</a>.</p>
-
-            <h2>Projected, not measured</h2>
-            <p class="sec-p">The figures below are <strong>estimates</strong> extrapolated from the measured run and from published hardware specifications. They have not been produced by running DistLLM on this hardware. Treat them as an indication of relative shape, never as a performance guarantee, and never quote them as our results.</p>
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                        <tr><th scope="col">Model</th><th scope="col">Projected config</th><th scope="col">Est. tok/s</th><th scope="col">Status</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr><th scope="row">Llama 3.2 1B</th><td>1× RTX 4060</td><td class="num">~140</td><td>Estimated</td></tr>
-                        <tr><th scope="row">Llama 3.1 8B (FP16)</th><td>1× RTX 4090</td><td class="num">~85</td><td>Estimated</td></tr>
-                        <tr><th scope="row">Mistral 7B (v0.3)</th><td>1× RTX 4090</td><td class="num">~90</td><td>Estimated</td></tr>
-                        <tr><th scope="row">Llama 3.1 8B</th><td>2× RTX 3080</td><td class="num">~65</td><td>Estimated</td></tr>
-                        <tr><th scope="row">Llama 3.1 70B (INT4)</th><td>2× RTX 4090</td><td class="num">~30</td><td>Estimated</td></tr>
-                        <tr><th scope="row">DeepSeek V2 236B</th><td>8× A100 80 GB</td><td class="num">—</td><td>Not projected</td></tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <h2>How we measure</h2>
-            <div class="method-grid">
-                <div class="method-card">
-                    <h3>Hardware</h3>
-                    <p>Measured rows run on the RTX 5060 Laptop named above, at stock clocks, on the CUDA and PyTorch versions listed with the table. No multi-node rig is available to us, so no multi-node figure here is measured.</p>
-                </div>
-                <div class="method-card">
-                    <h3>Workload</h3>
-                    <p>Measured run uses a 64-token prompt and 128 max new tokens, fixed seed, 2 warm-up runs discarded, 18 measured runs. Throughput excludes prefill.</p>
-                </div>
-                <div class="method-card">
-                    <h3>Definitions</h3>
-                    <p>tok/s = output tokens ÷ decode time. TTFT = prompt-to-first-token wall time. ITL = median interval between decode steps. Estimates scale from the measured row by published memory bandwidth and are not corrected for kernel efficiency.</p>
-                </div>
-                <div class="method-card">
-                    <h3>Reproducing it</h3>
-                    <p>Run <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">distllm benchmark run --model &lt;model&gt;</code> against a running server; <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">--json</code> prints JSON to stdout. To compare runs, save a baseline with <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-size:12px;font-family:var(--font-mono)">distllm benchmark compare --model &lt;model&gt; --save-baseline</code>. If you run it on other hardware, we want the numbers.</p>
-                </div>
-            </div>
-
-            <div class="note">
-                <strong>Note:</strong> the single measured row is a laptop GPU on a shared machine; treat its absolute numbers as a floor, not a ceiling. Every other row above is labelled Estimated and is provisional until we have run it. See the <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/benchmarks" target="_blank" rel="noopener noreferrer" style="color:var(--green)">benchmark repository</a> for the scripts.
-            </div>
         </div>
     </main>
-
-    <!-- GPU Benchmark Suite -->
-    <section class="section">
-        <div class="wrap">
-            <div class="sec-h fade-up"><div class="tag">Benchmarks</div><h2>GPU Compatibility Matrix</h2></div>
-            <p class="sec-p fade-up">Find the best GPU or cluster configuration for any model. Toggle cluster mode to see multi-GPU performance.</p>
-            <div id="gpuBenchmarks" data-lazy-module="gpuBenchmarks"></div>
-        </div>
-    </section>
     <footer>
         <div class="wrap">
             <div class="ft-bottom" style="border-top:none;padding-top:0">
