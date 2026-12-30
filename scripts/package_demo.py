@@ -58,12 +58,14 @@ def main() -> int:
         "scripts/verify_launch_resources.py",
         "scripts/verify_model_loading.py",
         "scripts/verify_key_persistence.py",
+        "scripts/verify_team_persistence.py",
         "scripts/verify_launch_proxy.py",
         "scripts/verify_launch_ui.py",
         "scripts/launch_tls.py",
         "scripts/build_demo_ui.py",
         "scripts/package_demo.py",
         "tauri/scripts/verify-live.mjs",
+        "tauri/scripts/verify-team.mjs",
         "tauri/package.json",
         "tauri/package-lock.json",
         "docs/LAUNCH_DEMO.md",
@@ -73,6 +75,7 @@ def main() -> int:
         "docs/demo-script.md",
         "docs/EVALUATION.md",
         "docs/API_KEYS.md",
+        "docs/TEAM_ACCOUNTS.md",
         "docs/PRODUCT_ROADMAP.md",
         "docs/PRIVACY_MODEL.md",
         "docs/DistLLM-Pitch-Deck.pptx",
@@ -127,6 +130,15 @@ leave API Endpoint empty. In Chat, clear System Prompt, set Temperature to 0
 and Max Tokens to 32. Ask: What is the capital of France? Answer in one sentence.
 The recorded answer is: The capital of France is Paris. Inspect both worker
 layer ranges in Cluster. Stop with Ctrl+C. The launcher removes its key.
+
+For personal and shared chats, follow docs/TEAM_ACCOUNTS.md. Create your first
+person as an Admin before personal sign-in removes the saved service key.
+Use a second browser profile to demonstrate explicit viewer/editor sharing.
+The demo deletes its isolated accounts and conversations when it stops.
+Machine and identity administrators must be trusted; this preview does not
+hide content from them. Member-owned scoped API keys remain planned.
+The included pitch deck predates this account milestone; use the walkthrough
+and validation record to present its current tested scope.
 
 Use docs/EVALUATION.md for JSONL workloads and saved quality gates. The small
 model scored 0/6 on the fictional support-triage example; that result remains
