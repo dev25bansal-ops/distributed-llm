@@ -310,11 +310,36 @@
     "last_step": "Upload image artifact",
     "api_tests_executed": false,
     "follow_up": "Build and exercise the image on one runner; remove image artifact transfer; require authenticated inference readiness",
-    "follow_up_hosted_validation": "pending"
+    "follow_up_hosted_validation": "passed"
   },
   "limits": [
     "The successful Compose integration uses containers on one hosted computer, not independent physical devices",
-    "The container API workflow timeout remains a failed validation attempt; its replacement requires its own hosted run",
+    "The original container API image-transfer timeout remains a failed attempt; the same-runner replacement passes at eca7cdbe",
     "Passing engineering workflows does not establish production capacity or customer workload quality"
-  ]
+  ],
+  "container_api_follow_up": {
+    "source_commit": "eca7cdbe4241ef4b55f295bed4424dcdd5edd7fe",
+    "run_id": 52709394858,
+    "status": "passed",
+    "scope": "Built container local API; separate real two-worker Compose coverage belongs to general CI",
+    "checks": [
+      "Authenticated inference readiness",
+      "Health",
+      "Models",
+      "Chat JSON",
+      "Text JSON",
+      "SSE",
+      "Invalid model refusal"
+    ],
+    "updated_at": "2026-12-30T08:42:41Z"
+  },
+  "installed_package_follow_up": {
+    "source_commit": "eca7cdbe4241ef4b55f295bed4424dcdd5edd7fe",
+    "run_id": 52709394818,
+    "status": "passed",
+    "platforms": [
+      "Installed wheel (ubuntu-24.04)",
+      "Installed wheel (windows-latest)"
+    ]
+  }
 }

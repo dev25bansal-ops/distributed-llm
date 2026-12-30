@@ -34,16 +34,21 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: npm ci --ignore-scripts
-      - name: Check homepage JavaScript
-        run: npx eslint js/home.js --max-warnings 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check preview JavaScript
+        run: npx eslint js/home.js js/playground-page.js --max-warnings 0
       - name: Run website unit checks
         run: npm run test:unit
+      - name: Execute generated request examples
+        run: npm run test:examples
       - name: Install Chromium
         run: npx playwright install --with-deps --only-shell chromium
       - name: Check preview browser flows
         env:
           WEBSITE_TEST_PORT: "3159"
-        run: npx playwright test tests/integration.spec.js tests/accessibility.spec.js tests/security.spec.js --project chromium --project mobile-chrome --reporter=line
+        run: npx playwright test tests/integration.spec.js tests/accessibility.spec.js tests/security.spec.js tests/request-builder.spec.js --project chromium --project mobile-chrome --reporter=line
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

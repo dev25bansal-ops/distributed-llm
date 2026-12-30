@@ -28,7 +28,10 @@ The separate container API run 52641286492 exceeded its 30-minute build-job
 limit while uploading the image; its API tests did not run. The follow-up
 builds and tests on one runner, removing the multi-gigabyte image transfer,
 and waits for authenticated inference readiness. Its name now describes
-its actual local-API scope. Hosted validation of that workflow edit is pending.
+its actual local-API scope. Run 52709394858 at eca7cdbe now passes the built
+image's local API, authenticated readiness, health, models, JSON, streaming
+and invalid-model refusal. Installed-package run 52709394818 also passes on
+Windows and Ubuntu at that commit. Broad CI at eca7cdbe is separate.
 
 These results establish the recorded engineering scope. Independent hardware,
 representative customer workload quality, production capacity and the other
@@ -359,6 +362,19 @@ overlap on the comparison page was corrected. Exact page hashes and scope are in
 [content validation](validation/launch-website-content.json). Other pages,
 translations and historical financial/presentation material remain outside
 this review. The website is not deployed.
+
+The public request builder also now uses its range input for streaming and
+preserves zero values. Editing a field no longer dereferences a missing label.
+Python and JavaScript examples use their standard HTTP facilities and print
+raw JSON/SSE; credentials are supplied from the terminal environment. Curl
+sends its JSON body on standard input to preserve Unicode on Windows. Six
+generated examples execute against an authenticated loopback HTTP fixture,
+covering both streaming modes, quotes, Unicode and literal shell-substitution
+text. Five focused regressions are included in 69 passing unit checks. The
+preview browser selection passes 74 cases; the four builder scenarios pass
+again after its final keyboard-scrolling edit. Hosted execution of the new
+native-example CI step remains pending. See
+[request-builder evidence](validation/launch-request-builder.json).
 
 Homepage validation passes 64 website unit checks and 70 targeted browser
 checks in Chromium desktop and Pixel 5 emulation. Eight Windows homepage
