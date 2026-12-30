@@ -17,7 +17,10 @@ preview uses one physical computer; ordinary worker execution requires
 trust in the administrators of participating machines.
 Admin-managed [API keys](docs/API_KEYS.md) now use durable verification
 storage by default in the server, with optional expiry and restart-safe
-revocation. Personal accounts and conversation permissions remain open work.
+revocation. Invite-only [team accounts](docs/TEAM_ACCOUNTS.md) add personal
+server histories and explicit viewer/editor sharing. Identity administrators
+control replacement invitations and must also be trusted. Member-owned keys,
+workspace/model scopes and encrypted history storage remain open work.
 
 ## Start with a reproducible check
 
@@ -76,6 +79,11 @@ limits. This small instruction model is an integration example; it is not a
 general assistant quality benchmark.
 The built client is served by Python; Node.js is needed to build it. The
 development frontend remains available with `python scripts/run_demo.py --ui`.
+
+To demonstrate personal and shared conversations, follow the
+[team walkthrough](docs/TEAM_ACCOUNTS.md) with two browser profiles. Create
+your first person as an Admin before personal sign-in clears the saved
+service key. Demo accounts and histories are temporary and removed at shutdown.
 
 ## Keep a local API running
 
@@ -166,6 +174,7 @@ revision before relying on them.
 
 - [Launch readiness](docs/LAUNCH_READINESS.md)
 - [Demo runbook](docs/LAUNCH_DEMO.md)
+- [Team accounts and sharing](docs/TEAM_ACCOUNTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Deployment](DEPLOYMENT.md)
 - [API reference](docs/api.md)

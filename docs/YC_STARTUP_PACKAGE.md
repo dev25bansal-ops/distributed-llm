@@ -77,6 +77,10 @@ Use the updated [13-slide PowerPoint](DistLLM-Pitch-Deck.pptx) or
 [PDF](DistLLM-Pitch-Deck.pdf). The generator is
 `scripts/make_pitch_deck.py`; measurements and qualifications are retained
 in speaker notes and the linked validation records.
+The current deck includes the account/sharing milestone and distinguishes
+ordinary user permissions from trust in identity and machine administrators.
+The [delivery record](validation/launch-team-delivery.json) identifies the
+rendered files, visual review and extracted snapshot checks.
 
 1. **Problem hypothesis:** Teams with existing hardware may need more control
    over model inference and a simpler way to operate multiple workers.

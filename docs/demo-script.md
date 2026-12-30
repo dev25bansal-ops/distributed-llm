@@ -89,9 +89,18 @@ research and business evidence.
 Use the [roadmap](PRODUCT_ROADMAP.md), [privacy design](PRIVACY_MODEL.md) and
 updated [deck](DistLLM-Pitch-Deck.pdf) for the longer discussion. Explain that
 personal conversations, explicit shared chats and scoped user API keys are
-product requirements; the preview does not yet establish those workflows.
+product requirements. The preview now implements invite-only accounts, personal
+server histories and owner-controlled viewer/editor sharing; follow the
+[team walkthrough](TEAM_ACCOUNTS.md) with two browser profiles for that demo.
+Show sharing consent, read-only access and removal. Its evidence covers one
+computer and a real API restart. Scoped member-owned keys remain planned;
+current keys are admin-managed service credentials. Demo accounts and chats
+are deleted when the launcher stops.
 GPU contribution must grant no chat-history access through the application.
 Ordinary worker and coordinator administrators remain trusted, so the
 preview cannot promise hidden computation from a lender's machine owner.
+Identity administrators also control replacement sign-in invitations and
+must be trusted. Their own sessions have no automatic conversation access,
+but recovery can impersonate another account.
 The first training expansion is a measured LoRA train/evaluate/serve loop,
 followed by independent training jobs where each device fits the task.

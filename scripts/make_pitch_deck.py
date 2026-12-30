@@ -199,7 +199,8 @@ def build(out: Path) -> Path:
         "Demonstrated",
         "Real inference, on this computer.",
         "The browser streams a checkpoint response through an authenticated API and two layer workers.",
-        "Sources: LAUNCH_DEMO.md, launch-selective-bundle.json, launch-selective-loading.json. "
+        "Sources: LAUNCH_DEMO.md, TEAM_ACCOUNTS.md, launch-team-accounts.json, "
+        "launch-selective-bundle.json, launch-selective-loading.json. "
         "SmolLM2 CPU workers hold layers 0–14 and 15–29. Separate GPU checks use two processes "
         "sharing the same RTX 5060 Laptop GPU.",
     )
@@ -218,7 +219,7 @@ def build(out: Path) -> Path:
         3.05,
         5.77,
         "Visible working flow",
-        "Credential entry and browser streaming\nWorker health and assigned layers\nOwned-process cleanup on shutdown",
+        "Credential entry and browser streaming\nPersonal chats and explicit sharing\nWorker health and assigned layers\nOwned-process cleanup on shutdown",
         PALE,
         3.1,
     )
@@ -297,43 +298,48 @@ def build(out: Path) -> Path:
 
     s = slide(
         prs,
-        "Privacy design",
+        "Implemented access controls and trust limits",
         "Private chats need clear trust boundaries.",
-        "Compute contribution must never grant access to another user's conversation history.",
-        "PRIVACY_MODEL.md. Current history/settings use plaintext browser localStorage. "
-        "Conversation ACLs are planned. Ordinary workers cannot hide computation from host "
-        "admins. A supported confidential platform and attestation are a separate track; "
-        "no such capability is validated on this laptop.",
+        "App permissions separate people. Machine and identity administrators remain trusted.",
+        "PRIVACY_MODEL.md, TEAM_ACCOUNTS.md, launch-team-accounts.json. Invite-only "
+        "accounts and owner/viewer/editor ACLs pass source, installed-wheel and real browser/"
+        "API-restart checks on one computer. Service keys cannot open personal histories. "
+        "Identity administrators can issue replacement invitations for another person. "
+        "History is plaintext SQLite; sessions use tab sessionStorage. Ordinary workers "
+        "do not hide computation from host administrators. Confidential execution remains "
+        "unvalidated. Hosted confirmation must match the account feature's own commit.",
     )
     rows = [
-        ("Other app users", "Owner-only chats; explicit sharing permissions", "PLANNED"),
+        ("Other app users", "Owner-only chats; explicit viewer/editor sharing", "DEMONSTRATED"),
         ("Network observers", "HTTPS and worker-TLS verifier checks", "DEMONSTRATED"),
-        ("Host administrators", "Trusted under the initial team-pool policy", "LIMIT"),
+        ("Machine / identity admins", "Trusted hosts and account-recovery administrators", "LIMIT"),
         ("Untrusted GPU lenders", "Protected execution and attestation", "RESEARCH"),
     ]
     for i, (actor, control, status) in enumerate(rows):
         y = 2.95 + i * 0.83
         rect(s, 0.75, y, 11.83, 0.7, WHITE if i % 2 == 0 else PALE)
-        text(s, 0.95, y + 0.17, 2.7, 0.38, actor, 18, INK, True)
+        text(s, 0.95, y + 0.17, 2.7, 0.38, actor, 16, INK, True)
         text(s, 3.75, y + 0.17, 6.5, 0.4, control, 18, MUTED)
-        text(s, 10.7, y + 0.2, 1.7, 0.35, status, 12, GREEN if i == 1 else AMBER, True)
+        text(s, 10.7, y + 0.2, 1.7, 0.35, status, 12, GREEN if i < 2 else AMBER, True)
 
     s = slide(
         prs,
-        "Application roadmap",
+        "Application progress and roadmap",
         "One product, four essential controls.",
-        "A working inference endpoint is the foundation; account and collaboration controls follow.",
+        "Personal and shared text chats work in the preview. Broader product controls remain open.",
         "PRODUCT_ROADMAP.md, PRIVACY_MODEL.md, API_KEYS.md. Admin key creation/list/revocation "
         "now uses durable salted verification records by default, with optional expiry and "
-        "restart/revocation checks. User ownership, workspace/model scopes and quotas remain planned.",
+        "restart/revocation checks. TEAM_ACCOUNTS.md and launch-team-accounts.json cover "
+        "personal/shared chats. Retention, documents, user-owned keys, workspace/model scopes "
+        "and resource-owner controls remain open. Existing quota estimates are not billing proof.",
     )
     four_cards(
         s,
         [
-            ("Personal workspace", "Private chats, saved projects and explicit retention."),
-            ("Collaboration", "Invited shared chats and permissioned documents."),
-            ("Developer access", "Durable user keys, model scopes and quotas."),
-            ("Owner controls", "Pause lending, reserve capacity and drain safely."),
+            ("Now: personal chats", "Invite-only accounts and saved server history."),
+            ("Now: deliberate sharing", "Owner-controlled viewer/editor permissions."),
+            ("Next: scoped user keys", "Durable service keys work; member scopes remain."),
+            ("Next: resource controls", "Pause lending, reserve capacity and drain safely."),
         ],
     )
 
@@ -394,7 +400,7 @@ def build(out: Path) -> Path:
     rows = [
         ("01", "Engineering preview", "Real packaged inference, browser and evidence", GREEN),
         ("02", "Two physical machines", "Fit a declared job that exceeds one device", BLUE),
-        ("03", "Private pilot", "Identity, scoped keys and a useful customer workflow", MUTED),
+        ("03", "Private pilot", "Scoped keys, resource controls and a useful workflow", MUTED),
         ("04", "Commercial delivery", "Independent reproduction, updates and operations", MUTED),
     ]
     for i, (num, name, body, color) in enumerate(rows):
@@ -459,7 +465,7 @@ def build(out: Path) -> Path:
         "Full research and source audit references: PRODUCT_ROADMAP.md.",
     )
     rows = [
-        ("Run the preview", "docs/LAUNCH_DEMO.md · docs/demo-script.md"),
+        ("Run the preview and team chats", "docs/LAUNCH_DEMO.md · docs/TEAM_ACCOUNTS.md"),
         (
             "Reliability and remaining gates",
             "docs/LAUNCH_READINESS.md · docs/validation/launch-*.json",

@@ -137,8 +137,8 @@ Use a second browser profile to demonstrate explicit viewer/editor sharing.
 The demo deletes its isolated accounts and conversations when it stops.
 Machine and identity administrators must be trusted; this preview does not
 hide content from them. Member-owned scoped API keys remain planned.
-The included pitch deck predates this account milestone; use the walkthrough
-and validation record to present its current tested scope.
+Use the included pitch deck, walkthrough and validation record to present
+the current tested scope.
 
 Use docs/EVALUATION.md for JSONL workloads and saved quality gates. The small
 model scored 0/6 on the fictional support-triage example; that result remains

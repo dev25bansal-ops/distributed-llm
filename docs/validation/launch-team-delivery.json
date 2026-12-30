@@ -1,0 +1,109 @@
+{
+  "observed_at": "2026-12-30T13:54:24.978629+00:00",
+  "base_commit": "9c0e5464f5a3dbf7c2e7b668ec32a1e175d4017f",
+  "scope": "Account/sharing demo snapshot and synchronized founder presentation; one physical Windows computer",
+  "bundle": {
+    "artifact": {
+      "path": ".distllm/deliverables/distllm-demo-9c0e5464.zip",
+      "bytes": 5746941,
+      "sha256": "250d1b4473a3256f27ba7936fdeccf9e376319a9382c445f275efee9e405d82d"
+    },
+    "verification": {
+      "archive": "distllm-demo-9c0e5464.zip",
+      "archive_sha256": "250d1b4473a3256f27ba7936fdeccf9e376319a9382c445f275efee9e405d82d",
+      "manifest_entries": 71,
+      "archive_files": 72,
+      "installed_package_files_match": 750,
+      "passed": true,
+      "source_commit": "9c0e5464f5a3dbf7c2e7b668ec32a1e175d4017f",
+      "startup_seconds": 29.25,
+      "browser": {
+        "passed": true,
+        "observed_at": "2026-12-30T13:45:20.463Z",
+        "scope": "Two isolated browser contexts and two real CPU workers on one computer",
+        "browser": "159.0.8154.113",
+        "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+        "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+        "completion": "The capital of France is Paris.",
+        "checks": [
+          "admin issues a masked invitation through Settings",
+          "invitation is absent from browser storage",
+          "Alice session is kept out of localStorage",
+          "personal sign-in removes the saved service key",
+          "Bob session is kept out of localStorage",
+          "invitation is single-use over HTTP",
+          "owned conversation uses real SSE inference",
+          "browser sends version and message without supplying history or owner",
+          "complete user and assistant pair is saved",
+          "saved assistant answer is nonempty",
+          "instruction answer matches expected text",
+          "new chat contents are absent from localStorage",
+          "uninvited user cannot fetch a known conversation ID",
+          "service admin key cannot fetch personal chat",
+          "team admin cannot open another user's unshared chat",
+          "tab session and server chat survive reload",
+          "owner explicitly acknowledges full history sharing",
+          "viewer sees shared history without composer or sharing controls",
+          "viewer cannot invoke owned generation directly",
+          "editor can rename but cannot change sharing",
+          "removal clears inaccessible chat after refresh",
+          "logout revokes the server session",
+          "logout clears tab session",
+          "no unhandled browser errors"
+        ],
+        "errors": [],
+        "screenshots": [
+          "team-shared-editor.png",
+          "team-personal-owner.png"
+        ]
+      },
+      "selective_loading": true,
+      "owned_processes_stopped": true,
+      "credential_removed": true,
+      "listener_closed": true,
+      "limits": [
+        "Previously validated CPU environment; all installed package files match embedded wheel",
+        "Fresh dependency resolution remains a hosted installed-package check",
+        "One computer, cached checkpoint, loopback HTTP/gRPC"
+      ],
+      "elapsed_seconds": 133.297
+    }
+  },
+  "presentation": {
+    "slides": 13,
+    "artifacts": [
+      {
+        "path": "docs/DistLLM-Pitch-Deck.pptx",
+        "bytes": 70985,
+        "sha256": "16d5494e7ae686f346abf56eec2b6e02c08c928c10ebf90180cc85b833cd98b0"
+      },
+      {
+        "path": "docs/DistLLM-Pitch-Deck.pdf",
+        "bytes": 80664,
+        "sha256": "3b6fe722e954be6086b77430401d101d1270e8340e8e9ebad54cc64b70913c0c"
+      }
+    ],
+    "changes": [
+      "Account/sharing controls marked demonstrated in local preview",
+      "Machine and account-recovery administrator trust visible on slide 8",
+      "Scoped member keys and resource-owner controls explicitly remain planned",
+      "README and presentation script link the two-profile account walkthrough"
+    ],
+    "rendering": "PowerPoint exported all 13 slides and PDF without visible presentation windows; only owned presentation closed; no existing PowerPoint process was present",
+    "text_height_overflow": [],
+    "visual_review": "13-slide contact sheet and full-resolution slides 8/9 inspected; no clipping or overlap observed",
+    "local_contact_sheet": {
+      "path": ".distllm/validation/team-deck/contact-sheet.png",
+      "bytes": 367911,
+      "sha256": "537b0a20641f6bc318b04b042423a48a2885c4b6f36adc571b74732066b6bd55"
+    }
+  },
+  "source_runtime_change": "No serving or app behavior changes after ff2776da; later edits affect snapshot inclusion and presentation material",
+  "hosted": "9c0e5464 hosted checks still running at record creation; inspect exact run results before external presentation",
+  "limits": [
+    "No independent-device/larger-model capacity proof",
+    "No hostile machine/identity-admin confidentiality",
+    "No representative customer quality, adoption or commercial-readiness claim",
+    "Snapshot checks use the previously validated CPU environment with all 750 installed package files matched to the embedded wheel; fresh installation is a separate hosted check"
+  ]
+}
