@@ -59,6 +59,23 @@ launch gates below still require evidence.
 
 ## Findings and current validation
 
+The shared evaluator at 0692b111 passes 126 focused cases against the source
+and installed wheel (the same cases, not 252 distinct tests), plus 108 import,
+packaging and listener regressions. All 745 packaged files match the wheel,
+sdist and checkout after Python/protocol newline normalization. Real
+SmolLM2 evaluation runs pass locally and through two CPU workers, including
+chat-template parity, stored reports, wrong-model refusal and both CLI
+quality-gate exits. The fictional six-row support-triage workload scores
+0/6 in both modes with this tiny model. That is a failed workload threshold,
+even though the evaluator executes successfully. No customer-quality gate
+has passed. See [the evaluation record](validation/launch-evaluation.json).
+
+Benchmark loading no longer substitutes toy data, and judge failures no
+longer become answer-length scores. MMLU choices/reference labels and GSM8K
+final-answer parsing are preserved. HumanEval, MT-Bench and Arena return
+explicit unavailable reports pending their actual protocols. The new
+evaluation workflow checks still need hosted confirmation.
+
 The first implementation pass reproduced and fixed these integration failures:
 
 - Generated protocol modules were absent from fresh checkouts. They are now

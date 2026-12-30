@@ -46,6 +46,7 @@ general assistant quality or a customer workflow succeeding.
 | Four-client CPU load probe | Three minutes per mode; mixed JSON/SSE; unique IDs; sampled RSS for owned process trees |
 | Windows CUDA checks | One RTX 5060 Laptop GPU; two worker processes share the same adapter |
 | Portable engineering bundle | Wheel, built client, launcher and evidence; excludes model weights and credentials |
+| Custom JSONL evaluator | Real local/two-worker execution, workload hash, saved predictions and failure exits; the fictional support-triage example scores 0/6 with the tiny demo model |
 
 Read [launch readiness](LAUNCH_READINESS.md) and its linked JSON records for
 exact tested commits, artifact hashes, dependency versions and remaining gates.
@@ -74,6 +75,9 @@ Start with one organization, one model and one workload. Record its current
 baseline, hardware, model revision, request sizes and concurrency. Agree which
 outcomes matter before running the pilot: valid responses, workflow quality,
 latency, memory and recovery behavior. Compare the same workload and settings.
+Use the [workload evaluator](EVALUATION.md) to retain expected answers,
+predictions and an explicit quality threshold. The included examples are
+fictional and have not established customer suitability.
 
 The first independent-machine milestone must also check model-loading peaks:
 a worker can load the full checkpoint before extracting its layer range.
