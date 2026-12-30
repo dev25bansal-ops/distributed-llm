@@ -1,0 +1,19 @@
+{
+  "failed_head": "3ff1aa84ae9a325056a6a061b2be500aa23fbd2f",
+  "workflow_run": 52732860248,
+  "job_id": 163207318903,
+  "job": "security-secrets",
+  "finding_count": 2,
+  "finding_type": "Hex High Entropy String",
+  "locations": [
+    "src/distllm/core/evaluation/loaders.py: MMLU revision",
+    "src/distllm/core/evaluation/loaders.py: GSM8K revision"
+  ],
+  "classification": "Public dataset commit hashes, not credentials",
+  "change": "Two exact-line detect-secrets annotations with adjacent public-revision explanations",
+  "baseline_changed": false,
+  "scanner_disabled": false,
+  "local_rescan": "No new secrets detected",
+  "executable_syntax_unchanged": true,
+  "hosted_fix_confirmation": "pending next push"
+}

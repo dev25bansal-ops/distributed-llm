@@ -61,7 +61,8 @@ class _HFDatasetLoader(DatasetLoader):
 class _MMLULoader(_HFDatasetLoader):
     dataset_id = "cais/mmlu"
     dataset_config = "all"
-    revision = "c30699e8356da336a370243923dbaf21066bb9fe"
+    # Public dataset commit, retained for reproducible benchmark inputs.
+    revision = "c30699e8356da336a370243923dbaf21066bb9fe"  # pragma: allowlist secret
 
     def load(self, split: str = "test") -> list[EvalSample]:
         samples = []
@@ -83,7 +84,8 @@ class _MMLULoader(_HFDatasetLoader):
 class _GSM8KLoader(_HFDatasetLoader):
     dataset_id = "openai/gsm8k"
     dataset_config = "main"
-    revision = "740312add88f781978c0658806c59bc2815b9866"
+    # Public dataset commit, retained for reproducible benchmark inputs.
+    revision = "740312add88f781978c0658806c59bc2815b9866"  # pragma: allowlist secret
 
     def load(self, split: str = "test") -> list[EvalSample]:
         return [
