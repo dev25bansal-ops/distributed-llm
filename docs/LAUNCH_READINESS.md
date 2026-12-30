@@ -13,6 +13,25 @@ release. Published release tags must remain fixed. Changes go through PRs.
 
 ## Current verified snapshot
 
+General CI run 52720243254 at 6f964093 passed all 35 jobs, including the
+final load test. Installed-package run 52720243015 passed on Windows and
+Ubuntu, container API run 52720242982 passed, and website run 52720243037
+passed 69 unit tests, six native generated examples and 82 browser cases.
+See [the final hosted record](validation/launch-hosted-6f964093.json).
+These runs precede the evaluator and selective-loader commits.
+
+The selective loader at 1e1092b0 passes 48 focused cases against both source
+and installed wheel, plus 158 import, packaging and workflow checks. Real
+Qwen GPU workers and installed SmolLM2 CPU workers report selective loading;
+JSON, SSE, SDK, evaluator and restart checks pass. Isolated installed-wheel
+Qwen stage-loading runs observed about 2.17 GiB peak process RSS with selective
+loading versus 3.17 GiB with full extraction, retaining the same stage storage.
+These sequential observations are not concurrent capacity or memory bounds.
+See [the loading record](validation/launch-selective-loading.json). Hosted
+confirmation of this newer work remains pending.
+
+Earlier retained evidence follows.
+
 On December 30, 2026, general CI run 52641286537 at eb0fde33 passed all
 35 jobs, including the Windows/Linux Python matrix, real two-worker Compose
 integration, benchmark, three CUDA image builds/scans and dependent load test.
@@ -47,7 +66,7 @@ launch gates below still require evidence.
 | Installation | Fresh checkout, sdist and wheel install; entry points import; declared extras work | Wheel built through sdist and checked in isolated CPU and core/CLI environments on Windows/Python 3.11; hosted Ubuntu 24.04 and Windows installed-package workflow passed |
 | Local inference | Pinned real checkpoint; authenticated HTTP; JSON and SSE; equivalent greedy output | Installed wheel verified with TinyStories-1M and SmolLM2-135M-Instruct; see validation records below |
 | Distributed inference | Independent layer workers; authenticated gRPC; complete layer coverage; output equivalent to local | Both checkpoints pass with two CPU workers and with two workers sharing one GPU. JSON, SSE and bundled Python SDK output agree with local inference |
-| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Peak-memory profiling and independent physical devices pending |
+| Hardware support | Repeatable CPU and GPU tests on each advertised launch configuration; measured startup and peak memory | CPU verified on Windows and Ubuntu CI; clean Windows CUDA environment passed on RTX 5060 Laptop. Isolated Windows stage-loading OS peaks recorded; complete-cluster peaks and independent physical devices pending |
 | Reliability | Concurrent requests, cancellation, disconnects, restart, worker failure and incomplete topology; clear errors and bounded resource use | Empty/partial cluster and stopped-worker HTTP 503 checked; restart restores identical output. Four-client mixed traffic passes three minutes per mode with owned-tree RSS sampling; long-term load, saturation and runtime capacity limits pending |
 | Access control | Live key/role matrix, negative worker-auth checks, TLS configuration, secrets absent from logs/artifacts | Six-role matrix and negative worker keys pass over HTTPS/worker TLS on one computer. End-to-end client-certificate provisioning, rotation and other API surfaces pending |
 | Client experience | Supported Python client and chosen demo UI work against the real server, including streaming and errors | Bundled Python SDK JSON/streaming checked against real HTTP. Built browser client passes fresh key entry, invalid-key recovery, reload and real instruction streaming through the Python API; broader UI/error flows and standalone SDK distributions pending |
@@ -75,8 +94,10 @@ wheel locally and with two layer workers sharing the RTX 5060 Laptop GPU.
 Both modes produce identical greedy output and identical per-row predictions
 for the fictional workload. Its 3/6 score matches the direct Transformers
 baseline and still fails the illustrative threshold. Worker logs show the
-full-checkpoint loading fallback; these runs do not establish larger-model
+full-checkpoint loading fallback in that earlier snapshot; those runs do not establish larger-model
 capacity, speedup or peak-memory bounds. See [the Qwen record](validation/launch-evaluation-qwen.json).
+The later selective-loader check preserves its Paris answer and 3/6 workload
+score. The quality threshold remains failed.
 
 Benchmark loading no longer substitutes toy data, and judge failures no
 longer become answer-length scores. MMLU choices/reference labels and GSM8K

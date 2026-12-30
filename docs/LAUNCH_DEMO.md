@@ -70,8 +70,11 @@ requires representative data and agreed criteria.
 The launcher binds its API and RPC
 listeners to loopback and uses random cluster keys. Its gRPC connections are
 unencrypted. [TLS verification and configuration](TLS_DEPLOYMENT.md) cover a
-separate HTTPS and worker-TLS path. The model loader can load the full checkpoint before
-extracting a worker's layers; this demo does not establish larger-model capacity.
+separate HTTPS and worker-TLS path. Dense safetensors workers selectively load
+their assigned layers from single-file and sharded checkpoints. Nonlayer
+tensors are included to preserve tied weights. Unsupported formats and
+quantized requests use the full-loader fallback. This demo does not establish
+larger-model capacity.
 
 The launcher opens a focused demo navigation with Chat, Cluster and Settings.
 Cluster shows each worker ID, layer range and reported health. The regular
@@ -128,6 +131,26 @@ SmolLM2-135M-Instruct locally and through two workers sharing that GPU,
 with HTTPS/worker TLS, JSON/SSE/SDK equivalence and restart. Its greedy
 answer matches CPU. See [the instruction GPU record](validation/launch-gpu-instruction.json).
 The browser UI was not part of that GPU check.
+
+## Observe stage-loading memory
+
+Run each stage in a fresh process and save its whole-process peak resident
+memory, retained tensor storage and loading duration:
+
+~~~sh
+python scripts/verify_model_loading.py --model Qwen/Qwen2.5-0.5B-Instruct --revision 7ae557604adf67be50417f59c2c2f167def9a775 --layers 24 --offline --output .distllm/validation/model-loading
+~~~
+
+Use the same cache as the demo. Omit --offline for the initial download or
+provide --cache-dir for an existing Hub cache. The verifier refuses to report
+a successful selective measurement if the loader falls back. Add
+--compare-full-extraction to also measure the legacy complete-checkpoint
+loading path; that option requires enough memory for the full model.
+
+Cases run sequentially on one computer. OS peak RSS includes imports.
+Single observations do not establish concurrent capacity or a memory bound,
+and timings depend on cache state and run order. See
+[the loading record](validation/launch-selective-loading.json) for results.
 
 ## Verify the complete path
 

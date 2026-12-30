@@ -1,0 +1,203 @@
+{
+  "source_commit": "6f964093b8aa01a18239b9952526e79cddba7bd3",
+  "observed_at": "2026-12-30T10:35:05.253554+00:00",
+  "runs": [
+    {
+      "name": "general",
+      "run_id": 52720243254,
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "lint (ubuntu-latest)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-macos",
+          "conclusion": "success"
+        },
+        {
+          "name": "chaos-tests",
+          "conclusion": "success"
+        },
+        {
+          "name": "docker-compose-integration",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-sast",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-dist",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (windows-latest, 3.12)",
+          "conclusion": "success"
+        },
+        {
+          "name": "validate-k8s",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (ubuntu-latest, 3.11)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (windows-latest, 3.11)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-terraform",
+          "conclusion": "success"
+        },
+        {
+          "name": "vscode-extension",
+          "conclusion": "success"
+        },
+        {
+          "name": "test (ubuntu-latest, 3.12)",
+          "conclusion": "success"
+        },
+        {
+          "name": "real-import-gate",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-secrets",
+          "conclusion": "success"
+        },
+        {
+          "name": "mutation-testing",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-container",
+          "conclusion": "success"
+        },
+        {
+          "name": "security-deps",
+          "conclusion": "success"
+        },
+        {
+          "name": "fuzz-test",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (crewai)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (litellm)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (haystack)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (autogen)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (langchain)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (semantic_kernel)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (fastapi_middleware)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (grpc_client)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (ollama_compat)",
+          "conclusion": "success"
+        },
+        {
+          "name": "test-integrations (llamaindex)",
+          "conclusion": "success"
+        },
+        {
+          "name": "build-docker (12.6)",
+          "conclusion": "success"
+        },
+        {
+          "name": "benchmark",
+          "conclusion": "success"
+        },
+        {
+          "name": "build-docker (12.8)",
+          "conclusion": "success"
+        },
+        {
+          "name": "build-docker (12.1)",
+          "conclusion": "success"
+        },
+        {
+          "name": "load-test",
+          "conclusion": "success"
+        },
+        {
+          "name": "performance-report",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "installed-package",
+      "run_id": 52720243015,
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "Installed wheel (windows-latest)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Installed wheel (ubuntu-24.04)",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "container-api",
+      "run_id": 52720242982,
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "integration",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "website": {
+    "source_commit": "6f964093b8aa01a18239b9952526e79cddba7bd3",
+    "website_run": 52720243037,
+    "conclusion": "success",
+    "verified_log_counts": {
+      "unit": 69,
+      "generated_examples": 6,
+      "browser": 82
+    },
+    "additional_website_run": 52720235961,
+    "limits": [
+      "Generated examples use an authenticated fixture, not a model.",
+      "Website remains undeployed.",
+      "Runtime reruns at this head are separate."
+    ]
+  },
+  "limits": [
+    "This commit predates the evaluator and selective-loading work; those commits need their own hosted checks",
+    "Earlier container image-transfer timeout is preserved in launch-hosted-ci.json and launch-hosted-lifecycle.json",
+    "The website is not deployed; no release or tag is changed"
+  ]
+}
