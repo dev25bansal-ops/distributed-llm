@@ -1,21 +1,8 @@
-"""Generate the Startup Buildathon pitch deck for DistLLM.
-
-Every number on every slide comes from the repository, not from imagination:
-
-  92.0 tok/s / 153.1 tok/s / 1.66x / 83.2%  -> docs/BENCHMARKS.md (Llama 3.1 8B,
-                                               RTX 4090 + RTX 4060, 1 GbE,
-                                               measured 2026-06-26)
-  A10 validation (selftest 7/7, 0.77 s TTFT, node joined/left)
-                                            -> this session's gate-4 run
-  13,600+ tests, 1361/5827/6313 per suite   -> the 0.7.0 release candidate
-  0.6.2.2 on PyPI                           -> index check 2026-11-12
-
-Deliberately absent: any 4-node, InfiniBand or 70B throughput figure. Those
-rows in docs/BENCHMARKS.md read "pending hardware availability", and putting a
-number there would be the one thing an engineer in the audience could check
-and disprove.
+"""Generate the evidence-backed organization-review deck; requires python-pptx.
 
 Run: python scripts/make_pitch_deck.py [output.pptx]
+Measurements: docs/validation/launch-gpu-resources.json and
+launch-selective-loading.json. Planned features are explicitly labeled.
 """
 
 from __future__ import annotations
@@ -26,470 +13,477 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Emu, Inches, Pt
+from pptx.util import Inches, Pt
 
-# ── Design tokens ────────────────────────────────────────────────────────────
-
-INK = RGBColor(0x0E, 0x11, 0x16)        # near-black ground
-PAPER = RGBColor(0xF7, 0xF7, 0xF5)      # light slide ground
-MUTED = RGBColor(0x5A, 0x62, 0x70)      # secondary text
-ACCENT = RGBColor(0x1F, 0x6F, 0xEB)     # the one accent: a measured blue
-ACCENT_DIM = RGBColor(0x9F, 0xC2, 0xF5)
-WARN = RGBColor(0xB4, 0x6A, 0x00)       # "not measured" marker
-
-W, H = Inches(13.333), Inches(7.5)      # 16:9
-
-FONT = "Inter"
-FONT_MONO = "JetBrains Mono"
+INK = RGBColor.from_string("101D2A")
+PAPER = RGBColor.from_string("F6F5F0")
+MUTED = RGBColor.from_string("576571")
+BLUE = RGBColor.from_string("1965BD")
+PALE = RGBColor.from_string("DEE9F4")
+GREEN = RGBColor.from_string("16624F")
+AMBER = RGBColor.from_string("83500A")
+WHITE = RGBColor(255, 255, 255)
+TOTAL = 13
 
 
-def _slide(prs):
-    s = prs.slides.add_slide(prs.slide_layouts[6])  # blank
+def rect(slide, x, y, w, h, color):
+    shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = color
+    shape.line.fill.background()
+    shape.shadow.inherit = False
+
+
+def text(slide, x, y, w, h, value, size=22, color=INK, bold=False):
+    shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    frame = shape.text_frame
+    frame.clear()
+    frame.word_wrap = True
+    frame.margin_left = frame.margin_right = 0
+    frame.margin_top = frame.margin_bottom = 0
+    for i, line in enumerate(value.split("\n")):
+        p = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
+        p.line_spacing = 1.12
+        p.space_after = Pt(8)
+        run = p.add_run()
+        run.text = line
+        run.font.name = "Aptos"
+        run.font.size = Pt(size)
+        run.font.bold = bold
+        run.font.color.rgb = color
+
+
+def slide(prs, label, title, subtitle, notes="", dark=False):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    s.background.fill.solid()
+    s.background.fill.fore_color.rgb = INK if dark else PAPER
+    text(s, 0.75, 0.42, 11.8, 0.3, label.upper(), 11, PALE if dark else BLUE, True)
+    text(s, 0.75, 1.0, 11.8, 0.85, title, 38, WHITE if dark else INK, True)
+    text(s, 0.75, 1.98, 11.8, 0.78, subtitle, 18, PALE if dark else MUTED)
+    rect(s, 0.75, 6.9, 11.8, 0.012, MUTED if dark else PALE)
+    text(
+        s,
+        0.75,
+        7.06,
+        10.5,
+        0.22,
+        "DistLLM  /  Organization review draft  /  December 30, 2026",
+        10,
+        PALE if dark else MUTED,
+    )
+    text(s, 11.65, 7.02, 0.9, 0.3, f"{len(prs.slides)} / {TOTAL}", 12, PALE if dark else MUTED)
+    s.notes_slide.notes_text_frame.text = notes
     return s
 
 
-def _rect(slide, x, y, w, h, fill, line=None):
-    shp = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, h)
-    shp.fill.solid()
-    shp.fill.fore_color.rgb = fill
-    if line is None:
-        shp.line.fill.background()
-    else:
-        shp.line.color.rgb = line
-    shp.shadow.inherit = False
-    return shp
+def card(s, x, y, w, title, body, color=WHITE, h=2.7):
+    rect(s, x, y, w, h, color)
+    text(s, x + 0.24, y + 0.24, w - 0.48, 0.65, title, 25, INK, True)
+    text(s, x + 0.24, y + 1.02, w - 0.48, h - 1.12, body, 19, MUTED)
 
 
-def _text(slide, x, y, w, h, text, size, color, *, bold=False, mono=False,
-          align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP, spacing=1.15, italic=False):
-    box = slide.shapes.add_textbox(x, y, w, h)
-    tf = box.text_frame
-    tf.word_wrap = True
-    tf.margin_left = tf.margin_right = 0
-    tf.margin_top = tf.margin_bottom = 0
-    tf.vertical_anchor = anchor
-    lines = text.split("\n")
-    for i, line in enumerate(lines):
-        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        p.alignment = align
-        p.line_spacing = spacing
-        run = p.add_run()
-        run.text = line
-        f = run.font
-        f.name = FONT_MONO if mono else FONT
-        f.size = Pt(size)
-        f.bold = bold
-        f.italic = italic
-        f.color.rgb = color
-    return box
-
-
-def _rule(slide, x, y, w, color=ACCENT, thickness=Pt(3)):
-    shp = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, thickness)
-    shp.fill.solid()
-    shp.fill.fore_color.rgb = color
-    shp.line.fill.background()
-    shp.shadow.inherit = False
-    return shp
-
-
-def _footer(slide, n, total, label="DistLLM"):
-    _text(slide, Inches(0.75), H - Inches(0.62), Inches(4), Inches(0.3),
-          label, 10, MUTED)
-    _text(slide, W - Inches(1.55), H - Inches(0.62), Inches(1), Inches(0.3),
-          f"{n} / {total}", 10, MUTED, align=PP_ALIGN.RIGHT)
-
-
-# Body copy must never reach the footer strip that starts at this y.
-FOOTER_TOP = Inches(6.55)
-
-
-# ── Slides ───────────────────────────────────────────────────────────────────
-
-def slide_title(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, INK)
-    _rule(s, Inches(0.9), Inches(2.55), Inches(1.6))
-    _text(s, Inches(0.9), Inches(2.9), Inches(11.4), Inches(1.6),
-          "DistLLM", 96, PAPER, bold=True)
-    _text(s, Inches(0.9), Inches(4.45), Inches(10.2), Inches(1.2),
-          "Pool the GPUs you already own into one cluster,\n"
-          "and run models no single machine can hold.",
-          25, ACCENT_DIM, spacing=1.35)
-    _text(s, Inches(0.9), H - Inches(1.15), Inches(9), Inches(0.4),
-          "Startup Buildathon 2026", 13, MUTED)
-    _footer(s, n, total)
-
-
-def slide_problem(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "THE PROBLEM", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.2), Inches(1.0),
-          "The model you need does not fit the GPU you have.",
-          34, INK, bold=True, spacing=1.1)
-
-    # Three figures, the arithmetic that makes the point.
-    items = [
-        ("140 GB", "FP16 weights of a 70B model"),
-        ("4 × A100", "the hardware that implies"),
-        ("8–24 GB", "what the machines on your desk actually have"),
-    ]
-    x = Inches(0.9)
-    for big, cap in items:
-        _text(s, x, Inches(2.75), Inches(3.6), Inches(0.9), big, 46, INK, bold=True)
-        _text(s, x, Inches(3.65), Inches(3.3), Inches(1.0), cap, 15, MUTED, spacing=1.3)
-        x += Inches(3.85)
-
-    _rule(s, Inches(0.9), Inches(4.85), Inches(1.2), MUTED, Pt(1.5))
-    _text(s, Inches(0.9), Inches(5.15), Inches(11.4), Inches(1.6),
-          "So teams buy a bigger GPU or rent one, paying for capacity that idles most of the day —\n"
-          "or they send their prompts to someone else's API and accept a per-token bill forever.\n"
-          "Meanwhile the GPUs already in the building add up to more memory than the model needs.",
-          19, INK, spacing=1.45)
-    _footer(s, n, total)
-
-
-def slide_solution(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "THE SOLUTION", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.4), Inches(0.8),
-          "Split the model, not the work.", 40, INK, bold=True)
-
-    _text(s, Inches(0.9), Inches(2.15), Inches(6.3), Inches(3.4),
-          "DistLLM divides a model into consecutive layer ranges and gives "
-          "each range to a different machine. Tokens flow through the cluster "
-          "stage by stage, so no device ever holds more than a fraction of the "
-          "weights — and a model that fits no single card fits the pool.",
-          17, INK, spacing=1.5)
-
-    _text(s, Inches(0.9), Inches(5.55), Inches(6.3), Inches(0.9),
-          "One command to start. One to join.\nOpenAI-compatible API. Nodes drain and leave without a restart.",
-          15, MUTED, spacing=1.4)
-
-    # Right: the relay diagram, drawn rather than described.
-    x0, y0 = Inches(7.7), Inches(2.35)
-    labels = ["GPU 1\nlayers 0–11", "GPU 2\n12–23", "GPU 3\n24–31"]
-    for i, lab in enumerate(labels):
-        bx = x0 + Inches(i * 1.68)
-        box = _rect(s, bx, y0, Inches(1.45), Inches(1.15),
-                    ACCENT if i == 0 else RGBColor(0xFF, 0xFF, 0xFF),
-                    line=ACCENT if i else None)
-        _text(s, bx, y0 + Inches(0.32), Inches(1.45), Inches(0.7),
-              lab, 11,
-              PAPER if i == 0 else INK,
-              bold=True, align=PP_ALIGN.CENTER, spacing=1.3)
-        if i < 2:
-            _text(s, bx + Inches(1.45), y0 + Inches(0.35), Inches(0.25),
-                  Inches(0.4), "›", 26, ACCENT, bold=True, align=PP_ALIGN.CENTER)
-
-    _text(s, x0, y0 + Inches(1.35), Inches(5.0), Inches(0.9),
-          "activations in →\n← tokens out", 12, MUTED, mono=True, spacing=1.5)
-
-    _text(s, x0, y0 + Inches(2.25), Inches(4.9), Inches(1.6),
-          "The planner solves for where the layers break, given each machine's\n"
-          "memory, compute and the link between them — a dynamic program, not a rule of thumb.",
-          13, MUTED, spacing=1.45)
-    _footer(s, n, total)
-
-
-def slide_traction(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "MEASURED, NOT ASSERTED", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.4), Inches(0.8),
-          "Two consumer GPUs, consumer Ethernet, 1.66×.", 36, INK, bold=True)
-
-    _text(s, Inches(0.9), Inches(2.05), Inches(5.4), Inches(0.5),
-          "Llama 3.1 8B, FP16 · RTX 4090 + RTX 4060 · 1 GbE", 13, MUTED, mono=True)
-
-    # Bar chart. The scale starts at zero and is scaled to just past the tallest
-    # bar: a truncated axis made 92 and 153 render almost equal, which undercut
-    # the one number the slide exists to show.
-    base_x, base_y = Inches(0.95), Inches(4.85)
-    bar_w = Inches(1.15)
-    max_h = Inches(2.05)
-    scale_max = 170.0
-    bars = [("1 GPU", 92.0, MUTED), ("2 nodes", 153.1, ACCENT)]
-    for i, (lab, val, col) in enumerate(bars):
-        h = Emu(int(max_h * (val / scale_max)))
-        bx = base_x + Inches(i * 1.9)
-        _rect(s, bx, base_y - h, bar_w, h, col)
-        _text(s, bx - Inches(0.25), base_y - h - Inches(0.38), Inches(1.7),
-              Inches(0.32), f"{val:.1f}", 16, INK, bold=True, align=PP_ALIGN.CENTER)
-        _text(s, bx - Inches(0.2), base_y + Inches(0.12), Inches(1.55),
-              Inches(0.3), lab, 12, MUTED, align=PP_ALIGN.CENTER)
-    _rule(s, Inches(0.9), base_y, Inches(4.1), MUTED, Pt(1.25))
-    _text(s, Inches(0.9), base_y + Inches(0.5), Inches(4.2), Inches(0.4),
-          "tokens / second", 11, MUTED, mono=True)
-
-    # Right: the honest ledger.
-    _text(s, Inches(6.1), Inches(2.05), Inches(6.2), Inches(0.4),
-          "What is verified today", 15, INK, bold=True)
-    rows = [
-        ("1.66× speedup", "83.2% scaling efficiency, measured 2026-06-26"),
-        ("13,600+ tests", "API 1,361 · core 5,827 · dist 6,313, all green"),
-        ("A10 end-to-end", "selftest 7/7 · 0.77 s first token · node joined and left"),
-        ("On PyPI", "distributed-llm 0.6.2.2 live; 0.7.0 built and waiting"),
-    ]
-    y = Inches(2.55)
-    for head, sub in rows:
-        _text(s, Inches(6.1), y, Inches(0.22), Inches(0.4), "—", 15, ACCENT, bold=True)
-        _text(s, Inches(6.45), y - Inches(0.02), Inches(5.9), Inches(0.35),
-              head, 15, INK, bold=True)
-        _text(s, Inches(6.45), y + Inches(0.3), Inches(5.9), Inches(0.4),
-              sub, 12, MUTED)
-        y += Inches(0.95)
-
-    _text(s, Inches(6.1), H - Inches(1.05), Inches(6.2), Inches(0.5),
-          "4-node and InfiniBand runs are pending hardware. No number shown here is extrapolated.",
-          11, WARN, italic=True)
-    _footer(s, n, total)
-
-
-def slide_market(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "WHO HAS THIS PROBLEM", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.4), Inches(0.8),
-          "Anyone with GPUs in more than one box.", 36, INK, bold=True)
-
-    cols = [
-        ("01", "Small teams with consumer GPUs",
-         "Three or four RTX 4090/3090 machines. Enough memory between them, "
-         "not enough in any one. The design centre of the product."),
-        ("02", "Privacy-bound operators",
-         "Healthcare, legal, internal tooling. Cannot send prompts to a hosted "
-         "API; no budget for an A100 cluster."),
-        ("03", "Platform engineers",
-         "Already run Kubernetes with a mixed GPU pool. Want one "
-         "OpenAI-compatible endpoint in front of it."),
-    ]
-    x = Inches(0.9)
-    for num, head, body in cols:
-        _text(s, x, Inches(2.45), Inches(1.0), Inches(0.4), num, 13, ACCENT, mono=True)
-        _text(s, x, Inches(2.9), Inches(3.5), Inches(1.0), head, 19, INK,
-              bold=True, spacing=1.25)
-        _text(s, x, Inches(4.1), Inches(3.45), Inches(2.0), body, 14, MUTED, spacing=1.5)
-        x += Inches(3.95)
-
-    _rule(s, Inches(0.9), Inches(6.05), Inches(1.2), MUTED, Pt(1.5))
-    _text(s, Inches(0.9), Inches(6.25), Inches(11.4), Inches(0.5),
-          "Primary market India · secondary US and EU, specifically regulated teams.",
-          13, MUTED)
-    _footer(s, n, total)
-
-
-def slide_model(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "BUSINESS MODEL", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.4), Inches(0.8),
-          "Open-core, sold to the people who cannot move.", 34, INK, bold=True)
-
-    tiers = [
-        ("Free", "Apache 2.0 engine and CLI",
-         "Adoption and credibility. Anyone can read and verify what runs "
-         "on their own machines."),
-        ("Team licence", "Self-hosted, per cluster per year",
-         "SSO, audit logging, per-tenant quotas, cost governance, support SLA. "
-         "For organisations that must keep inference inside their network."),
-        ("Managed control plane", "Later",
-         "We run coordination, model distribution and upgrades. The customer's "
-         "GPUs do the work; their data never leaves."),
-    ]
-    y = Inches(2.35)
-    for i, (name, sub, body) in enumerate(tiers):
-        if i == 1:
-            _rect(s, Inches(0.66), y - Inches(0.18), Inches(12.0),
-                  Inches(1.42), RGBColor(0xEC, 0xF3, 0xFE))
-        _text(s, Inches(0.9), y, Inches(2.7), Inches(0.4), name, 18, INK, bold=True)
-        _text(s, Inches(0.9), y + Inches(0.38), Inches(2.8), Inches(0.5),
-              sub, 11, ACCENT if i == 1 else MUTED, mono=True, spacing=1.3)
-        _text(s, Inches(4.15), y + Inches(0.02), Inches(8.2), Inches(1.0),
-              body, 14, MUTED, spacing=1.45)
-        y += Inches(1.62)
-
-    _text(s, Inches(0.9), Inches(6.18), Inches(11.4), Inches(0.4),
-          "The wedge: a team adopts it because it turns hardware they already own into a working endpoint.",
-          13, INK, italic=True)
-    _footer(s, n, total)
-
-
-def slide_competition(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "LANDSCAPE", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.4), Inches(0.8),
-          "They assume the GPUs are in one machine.", 34, INK, bold=True)
-
-    rows = [
-        ("vLLM · SGLang · TensorRT-LLM",
-         "Excellent single-node engines.",
-         "Complementary — one can back a DistLLM node. They cannot span machines."),
-        ("Ray / Ray Serve",
-         "General distributed compute.",
-         "A framework you build with. No partitioning, no OpenAI API, no node lifecycle."),
-        ("Petals",
-         "Distributed inference across machines.",
-         "Nearest in spirit, but research-grade and largely dormant."),
-        ("Cloud APIs",
-         "Zero setup, someone else's GPUs.",
-         "Your data leaves and the per-token bill never stops. The exact trade our user is escaping."),
-        ("Buy an A100",
-         "One machine that can do it.",
-         "Capex plus permanent idle capacity."),
-    ]
-    y = Inches(2.25)
-    for name, what, diff in rows:
-        _text(s, Inches(0.9), y, Inches(3.5), Inches(0.5), name, 13, INK, bold=True)
-        _text(s, Inches(4.55), y, Inches(3.4), Inches(0.6), what, 12, MUTED, spacing=1.3)
-        _text(s, Inches(8.15), y, Inches(4.3), Inches(0.7), diff, 12, INK, spacing=1.3)
-        y += Inches(0.82)
-
-    _rule(s, Inches(0.9), Inches(6.42), Inches(11.6), MUTED, Pt(1))
-    _text(s, Inches(0.9), Inches(6.62), Inches(11.4), Inches(0.4),
-          "Our difference is the deployment model: open-source, verifiable, data-never-leaves, on hardware that already exists.",
-          12, ACCENT, bold=True)
-    _footer(s, n, total)
-
-
-def slide_ai(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, INK)
-    _text(s, Inches(0.9), Inches(0.75), Inches(9), Inches(0.4),
-          "AI, TWICE", 12, ACCENT_DIM, bold=True)
-    _text(s, Inches(0.9), Inches(1.2), Inches(11.4), Inches(0.9),
-          "AI is the product. AI is also how it was built.", 34, PAPER, bold=True)
-
-    _text(s, Inches(0.9), Inches(2.55), Inches(5.4), Inches(0.4),
-          "IN THE PRODUCT", 11, ACCENT_DIM, mono=True)
-    _text(s, Inches(0.9), Inches(3.0), Inches(5.4), Inches(2.2),
-          "It runs large language models — that is the whole of it. It also "
-          "applies AI to its own scheduling: a learned router picks placement "
-          "from observed reward, and speculative decoding uses a small draft "
-          "model whose tokens a larger model verifies.",
-          15, RGBColor(0xC9, 0xD1, 0xDC), spacing=1.55)
-
-    _text(s, Inches(7.0), Inches(2.55), Inches(5.4), Inches(0.4),
-          "IN THE BUILD", 11, ACCENT_DIM, mono=True)
-    _text(s, Inches(7.0), Inches(3.0), Inches(5.4), Inches(2.2),
-          "The 0.7.0 hardening pass — six defects found and fixed, three "
-          "order-dependent test failures traced to their real causes, and the "
-          "verification on real GPU hardware — was done with AI agents reading, "
-          "testing and checking. That is why a one-person effort shipped 13,600 "
-          "passing tests and a hardware validation in days.",
-          15, RGBColor(0xC9, 0xD1, 0xDC), spacing=1.55)
-    _footer(s, n, total)
-
-
-def slide_cloud(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, PAPER)
-    _text(s, Inches(0.9), Inches(0.75), Inches(11), Inches(0.4),
-          "GOOGLE CLOUD", 12, ACCENT, bold=True)
-    _text(s, Inches(0.9), Inches(1.15), Inches(11.4), Inches(0.8),
-          "The least-built part — and the plan is the substance.", 30, INK, bold=True)
-
-    steps = [
-        ("GKE first", "Helm chart and operator already exist. The work is GPU node pools, "
-                      "the NVIDIA device plugin, and autoscaling against the coordinator — days, not weeks."),
-        ("GCE with L4 / A100", "Two GPU instances, two commands, a working cluster. Cheapest way to "
-                               "produce Cloud-measured numbers."),
-        ("Cloud Storage", "Model shards fetched once per node. Makes cold start predictable."),
-        ("Vertex Model Garden", "Pick a model there, partition it across the pool. Largest piece; "
-                                "deferred until the first three are proven."),
-        ("Cloud Monitoring + Logging", "Fed by Prometheus metrics and OpenTelemetry traces already "
-                                       "emitted. An exporter, not new instrumentation."),
-    ]
-    y = Inches(2.3)
-    for i, (head, body) in enumerate(steps, start=1):
-        _text(s, Inches(0.9), y, Inches(0.45), Inches(0.4), str(i), 14, ACCENT, mono=True)
-        _text(s, Inches(1.5), y - Inches(0.03), Inches(4.0), Inches(0.4), head, 15, INK, bold=True)
-        _text(s, Inches(5.6), y - Inches(0.02), Inches(6.9), Inches(0.8), body, 12, MUTED, spacing=1.35)
-        y += Inches(0.86)
-
-    _rule(s, Inches(0.9), Inches(6.32), Inches(1.2), MUTED, Pt(1.5))
-    _text(s, Inches(0.9), Inches(6.52), Inches(11.4), Inches(0.5),
-          "Unit of scale is the node — exactly what GKE's node-pool autoscaler manages. "
-          "0.7.0 added the drain / offline / deregister lifecycle autoscaling depends on.",
-          12, INK)
-    _footer(s, n, total)
-
-
-def slide_ask(prs, n, total):
-    s = _slide(prs)
-    _rect(s, 0, 0, W, H, INK)
-    _rule(s, Inches(0.9), Inches(1.9), Inches(1.6))
-    _text(s, Inches(0.9), Inches(2.25), Inches(11.4), Inches(1.0),
-          "What the credits buy", 44, PAPER, bold=True)
-
-    _text(s, Inches(0.9), Inches(3.45), Inches(5.5), Inches(1.5),
-          "$5,000 in Google AI and Cloud credits funds a two-node GKE cluster "
-          "on L4 GPUs, and with it two things we cannot produce without it:",
-          15, RGBColor(0xC9, 0xD1, 0xDC), spacing=1.5)
-
-    items = [
-        "A published Cloud-measured scaling curve — one node, two, four — "
-        "replacing the 1.66× from consumer Ethernet with a number from the "
-        "platform customers actually run on.",
-        "A reproducible walkthrough: a GKE cluster, a Helm install, and an "
-        "OpenAI-compatible endpoint in under an hour.",
-    ]
-    y = Inches(4.95)
-    for i, item in enumerate(items, start=1):
-        _text(s, Inches(0.9), y, Inches(0.35), Inches(0.4), str(i), 14, ACCENT, mono=True)
-        box = _text(s, Inches(1.35), y - Inches(0.02), Inches(4.95),
-                    Inches(0.95), item, 12,
-                    RGBColor(0xC9, 0xD1, 0xDC), spacing=1.45)
-        y += Inches(0.95)
-
-    _text(s, Inches(7.2), Inches(3.45), Inches(5.2), Inches(0.4),
-          "TRY IT NOW", 11, ACCENT_DIM, mono=True)
-    _text(s, Inches(7.2), Inches(3.95), Inches(5.4), Inches(1.6),
-          "pip install distributed-llm[cli,self-hosted]\n\n"
-          "distllm cluster start -m meta-llama/Llama-3.2-7B\n\n"
-          "distllm cluster join",
-          12, PAPER, mono=True, spacing=1.5)
-
-    _text(s, Inches(7.2), Inches(5.85), Inches(5.2), Inches(0.5),
-          "Apache 2.0 · on PyPI · 13,600+ tests green", 12, MUTED)
-    _footer(s, n, total)
+def four_cards(s, rows):
+    for (x, y), (title, body) in zip(
+        [(0.75, 2.98), (6.8, 2.98), (0.75, 4.83), (6.8, 4.83)], rows, strict=True
+    ):
+        rect(s, x, y, 5.77, 1.6, WHITE)
+        text(s, x + 0.24, y + 0.18, 5.25, 0.45, title, 25, INK, True)
+        text(s, x + 0.24, y + 0.78, 5.25, 0.78, body, 19, MUTED)
 
 
 def build(out: Path) -> Path:
     prs = Presentation()
-    prs.slide_width, prs.slide_height = W, H
-    total = 8
-    slide_title(prs, 1, total)
-    slide_problem(prs, 2, total)
-    slide_solution(prs, 3, total)
-    slide_traction(prs, 4, total)
-    slide_market(prs, 5, total)
-    slide_model(prs, 6, total)
-    slide_competition(prs, 7, total)
-    slide_cloud(prs, 8, total)
-    # 9 and 10 are deliberately not counted in `total` above; keep numbering honest.
-    slide_ai(prs, 9, 10)
-    slide_ask(prs, 10, 10)
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    prs.core_properties.title = "DistLLM: a trusted team GPU pool"
+    prs.core_properties.subject = "Measured preview and proposed product roadmap"
+    prs.core_properties.author = "DistLLM"
 
-    # Re-stamp the first eight so the deck reads 1–10 rather than 1–8 then 9–10.
-    # prs.slides has no slicing support, so take the prefix explicitly.
-    for slide in list(prs.slides)[:8]:
-        for shape in slide.shapes:
-            if shape.has_text_frame and "/ 8" in shape.text_frame.text:
-                for para in shape.text_frame.paragraphs:
-                    for run in para.runs:
-                        run.text = run.text.replace("/ 8", "/ 10")
+    s = slide(
+        prs,
+        "Product vision",
+        "One team. A shared model pool.",
+        "Combine available laptop GPUs for jobs that exceed one device.",
+        "Vision, not demonstrated multi-device capacity. The preview runs real inference "
+        "with two layer workers on one physical computer. See PRODUCT_ROADMAP.md.",
+        True,
+    )
+    text(
+        s,
+        0.8,
+        3.12,
+        9.8,
+        1.8,
+        "Chat. Code. Collaborate.\nOne application and API.",
+        42,
+        WHITE,
+        True,
+    )
+    rect(s, 0.8, 5.35, 11.7, 0.9, BLUE)
+    text(
+        s,
+        1.04,
+        5.56,
+        11.1,
+        0.45,
+        "TODAY: real single-computer preview  |  NEXT: independent-machine capacity proof",
+        19,
+        WHITE,
+        True,
+    )
 
+    s = slide(
+        prs,
+        "Customer hypotheses",
+        "Some jobs exceed one laptop.",
+        "Test the problem with teams that already control several suitable machines.",
+        "No adoption, market-size or willingness-to-pay claim. Select one pilot from interviews "
+        "and a repeatable workload, rather than three sales motions at once.",
+    )
+    for x, title, body in [
+        (
+            0.75,
+            "Development teams",
+            "A coding model, selected repository context and a shared team endpoint.",
+        ),
+        (
+            4.78,
+            "University labs",
+            "Model access, batch experiments and reproducible student projects.",
+        ),
+        (
+            8.81,
+            "Organizations",
+            "Controlled inference for internal document and assistant workflows.",
+        ),
+    ]:
+        card(s, x, 3.05, 3.77, title, body)
+    text(
+        s,
+        0.8,
+        6.08,
+        11.8,
+        0.45,
+        "Pilot selection: one urgent task, one supported model, measured acceptance criteria.",
+        19,
+        BLUE,
+    )
+
+    s = slide(
+        prs,
+        "Proposed capacity product",
+        "A model is placed across devices.",
+        "Each worker holds stages; a request traverses them in order.",
+        "Concept only. Fit depends on tensors, KV cache, activations, temporary buffers and "
+        "startup RAM. No pooled capacity or speedup result is claimed.",
+    )
+    for x, name, body in [
+        (1.0, "Laptop A", "First model stages"),
+        (5.0, "Laptop B", "Middle stages"),
+        (9.0, "Laptop C", "Final stages"),
+    ]:
+        card(s, x, 3.05, 3.25, name, body, PALE, 1.9)
+    text(s, 4.35, 3.65, 0.5, 0.65, "→", 30, BLUE)
+    text(s, 8.35, 3.65, 0.5, 0.65, "→", 30, BLUE)
+    text(
+        s,
+        1.0,
+        5.35,
+        11.3,
+        1.0,
+        "Capacity and speed are separate outcomes. Network latency, stage balance and runtime headroom must be measured.",
+        23,
+    )
+
+    s = slide(
+        prs,
+        "Demonstrated",
+        "Real inference, on this computer.",
+        "The browser streams a checkpoint response through an authenticated API and two layer workers.",
+        "Sources: LAUNCH_DEMO.md, launch-selective-bundle.json, launch-selective-loading.json. "
+        "SmolLM2 CPU workers hold layers 0–14 and 15–29. Separate GPU checks use two processes "
+        "sharing the same RTX 5060 Laptop GPU.",
+    )
+    card(
+        s,
+        0.75,
+        3.05,
+        5.77,
+        "One physical host",
+        "Coordinator + two workers\nCPU preview; separate shared-GPU checks\nPinned models and real HTTP/gRPC",
+        h=3.1,
+    )
+    card(
+        s,
+        6.8,
+        3.05,
+        5.77,
+        "Visible working flow",
+        "Credential entry and browser streaming\nWorker health and assigned layers\nOwned-process cleanup on shutdown",
+        PALE,
+        3.1,
+    )
+
+    s = slide(
+        prs,
+        "Demonstrated reliability",
+        "Failures have explicit behavior.",
+        "Installed-package checks cover real local and two-worker serving on Windows and Ubuntu.",
+        "Installed-package CI 52734036137 passed both OSes at e55a9112. These scoped checks "
+        "are not production certification. See launch validation JSON records.",
+    )
+    four_cards(
+        s,
+        [
+            ("Incomplete pipeline", "HTTP 503 before a response stream opens."),
+            ("Authentication and TLS", "Role, credential and certificate refusal checks."),
+            ("Concurrent streams", "JSON/SSE agreement and disconnect cleanup."),
+            ("Worker restart", "Controlled restart restores the same greedy answer."),
+        ],
+    )
+
+    s = slide(
+        prs,
+        "Bounded GPU observation",
+        "A short reliability probe, with limits.",
+        "Qwen2.5-0.5B-Instruct · float32 · two workers on one RTX 5060 Laptop GPU",
+        "Source: launch-gpu-resources.json. Four clients, fixed Paris prompt, max_tokens 32, "
+        "HTTPS and worker TLS. 175 accepted, zero rate-limited, 183.359 seconds. Median "
+        "4.172 s; p95 4.734 s; max 5.234 s. Latency includes queueing.",
+    )
+    for x, number, label in [
+        (1.0, "175", "accepted requests"),
+        (5.0, "183 s", "observed duration"),
+        (9.0, "4.734 s", "p95 request latency"),
+    ]:
+        text(s, x, 3.15, 3.6, 1.0, number, 49, BLUE, True)
+        text(s, x, 4.32, 3.4, 0.6, label, 21, MUTED)
+    rect(s, 0.8, 5.35, 11.7, 1.15, PALE)
+    text(
+        s,
+        1.04,
+        5.56,
+        11.15,
+        0.85,
+        "Fixed short prompt and four clients. This does not establish saturation, long-term reliability or production capacity.",
+        21,
+    )
+
+    s = slide(
+        prs,
+        "Measured loading improvement",
+        "Load a stage without the full model.",
+        "Isolated installed-wheel Qwen CPU runs; same retained stage storage in both paths.",
+        "Source: launch-selective-loading.json. Approximate peak process RSS includes imports. "
+        "Fresh sequential processes, first/last stages, float32; cache/order affect timing. "
+        "Nonlayer tensors remain; explicit quantization and unsupported formats/architectures "
+        "retain full-loader fallback. No speedup or concurrent-capacity claim.",
+    )
+    for y, label, value, width, color in [
+        (3.05, "Full checkpoint + extract", "3.17 GiB", 6.34, MUTED),
+        (4.2, "Selective stage load", "2.17 GiB", 4.34, BLUE),
+    ]:
+        text(s, 0.8, y, 3.7, 0.55, label, 22, color)
+        rect(s, 4.8, y, width, 0.62, color)
+        text(s, 5.08 + width, y + 0.03, 1.2, 0.4, value, 18, color, True)
+    text(
+        s,
+        0.8,
+        5.5,
+        11.7,
+        0.95,
+        "Single-process observations, including imports. Concurrent pool capacity and startup memory on independent devices remain unproven.",
+        22,
+    )
+
+    s = slide(
+        prs,
+        "Privacy design",
+        "Private chats need clear trust boundaries.",
+        "Compute contribution must never grant access to another user's conversation history.",
+        "PRIVACY_MODEL.md. Current history/settings use plaintext browser localStorage. "
+        "Conversation ACLs are planned. Ordinary workers cannot hide computation from host "
+        "admins. A supported confidential platform and attestation are a separate track; "
+        "no such capability is validated on this laptop.",
+    )
+    rows = [
+        ("Other app users", "Owner-only chats; explicit sharing permissions", "PLANNED"),
+        ("Network observers", "HTTPS and worker-TLS verifier checks", "DEMONSTRATED"),
+        ("Host administrators", "Trusted under the initial team-pool policy", "LIMIT"),
+        ("Untrusted GPU lenders", "Protected execution and attestation", "RESEARCH"),
+    ]
+    for i, (actor, control, status) in enumerate(rows):
+        y = 2.95 + i * 0.83
+        rect(s, 0.75, y, 11.83, 0.7, WHITE if i % 2 == 0 else PALE)
+        text(s, 0.95, y + 0.17, 2.7, 0.38, actor, 18, INK, True)
+        text(s, 3.75, y + 0.17, 6.5, 0.4, control, 18, MUTED)
+        text(s, 10.7, y + 0.2, 1.7, 0.35, status, 12, GREEN if i == 1 else AMBER, True)
+
+    s = slide(
+        prs,
+        "Application roadmap",
+        "One product, four essential controls.",
+        "A working inference endpoint is the foundation; account and collaboration controls follow.",
+        "PRODUCT_ROADMAP.md, PRIVACY_MODEL.md. Admin key creation/list/revocation exists "
+        "with salted verification hashes. Reviewed dynamic operations are in memory. "
+        "User ownership, durable storage, expiry and scopes remain planned.",
+    )
+    four_cards(
+        s,
+        [
+            ("Personal workspace", "Private chats, saved projects and explicit retention."),
+            ("Collaboration", "Invited shared chats and permissioned documents."),
+            ("Developer access", "Durable user keys, model scopes and quotas."),
+            ("Owner controls", "Pause lending, reserve capacity and drain safely."),
+        ],
+    )
+
+    s = slide(
+        prs,
+        "Training roadmap",
+        "Start with adapters. Prove the whole loop.",
+        "Training is a separate execution and memory problem from serving a forward pass.",
+        "PEFT LoRA freezes base weights; base-model/runtime memory still matters. Existing "
+        "training/federated components are not end-to-end launch proof. PRODUCT_ROADMAP.md "
+        "links the Hugging Face PEFT and PyTorch FSDP2 primary references.",
+    )
+    card(
+        s,
+        0.75,
+        3.05,
+        3.77,
+        "1  LoRA workflow",
+        "Train on one suitable device. Save, reload, evaluate and serve the adapter.",
+        PALE,
+    )
+    card(
+        s,
+        4.78,
+        3.05,
+        3.77,
+        "2  Independent jobs",
+        "Schedule trials or adapters across devices that each fit the task.",
+    )
+    card(
+        s,
+        8.81,
+        3.05,
+        3.77,
+        "3  Research tracks",
+        "Model-parallel training and federated adaptation need distinct validation.",
+    )
+    text(
+        s,
+        0.8,
+        6.08,
+        11.8,
+        0.45,
+        "Full pretraining and a public GPU marketplace stay outside the first launch.",
+        19,
+        BLUE,
+    )
+
+    s = slide(
+        prs,
+        "Delivery gates",
+        "The next proof is physical capacity.",
+        "Only this computer is currently available. Local workers cannot replace the next hardware test.",
+        "LAUNCH_READINESS.md, PRODUCT_ROADMAP.md. Declare the single-device configuration "
+        "and pooled setup, model/dtype/revision, offload baseline, context, concurrency, "
+        "startup/steady RAM/VRAM, link conditions, quality, latency and failures in advance.",
+    )
+    rows = [
+        ("01", "Engineering preview", "Real packaged inference, browser and evidence", GREEN),
+        ("02", "Two physical machines", "Fit a declared job that exceeds one device", BLUE),
+        ("03", "Private pilot", "Identity, scoped keys and a useful customer workflow", MUTED),
+        ("04", "Commercial delivery", "Independent reproduction, updates and operations", MUTED),
+    ]
+    for i, (num, name, body, color) in enumerate(rows):
+        y = 2.92 + i * 0.86
+        text(s, 0.85, y, 0.6, 0.5, num, 24, color, True)
+        text(s, 1.65, y, 3.7, 0.5, name, 24, color, True)
+        text(s, 5.6, y + 0.06, 6.7, 0.55, body, 19)
+
+    s = slide(
+        prs,
+        "Pilot proposal",
+        "Bring one real task and two machines.",
+        "Agree on quality, capacity, latency and trust requirements before the experiment.",
+        "Proposed ask, not an existing pilot/contract. Quality is unproven. Fictional triage: "
+        "SmolLM2 0/6, Qwen 3/6; Qwen matches its direct baseline. Both fail the illustrative gate.",
+        True,
+    )
+    text(
+        s,
+        0.85,
+        3.12,
+        6.1,
+        2.8,
+        "We provide\nA reproducible preview, measurement tools and a scoped engineering plan.",
+        29,
+        WHITE,
+        True,
+    )
+    text(
+        s,
+        7.35,
+        3.12,
+        5.0,
+        2.8,
+        "We need to learn\nDoes pooling unblock useful work, with acceptable privacy and effort?",
+        29,
+        PALE,
+        True,
+    )
+    text(
+        s,
+        0.85,
+        6.12,
+        11.5,
+        0.42,
+        "Customer adoption, revenue, savings and endorsements remain unverified.",
+        18,
+        PALE,
+    )
+
+    s = slide(
+        prs,
+        "Evidence appendix",
+        "Every claim has a scope.",
+        "Use the repository records and exact tested revision when presenting.",
+        "Primary sources: https://docs.pytorch.org/docs/2.16/distributed/pipelining.html ; "
+        "https://huggingface.co/docs/peft/package_reference/lora ; "
+        "https://docs.nvidia.com/confidential-computing/virtual-machines/threat-model ; "
+        "https://github.com/bigscience-workshop/petals ; "
+        "https://github.com/exo-explore/exo/blob/main/README.md ; "
+        "https://github.com/ggml-org/llama.cpp/blob/master/tools/rpc/README.md . "
+        "Full research and source audit references: PRODUCT_ROADMAP.md.",
+    )
+    rows = [
+        ("Run the preview", "docs/LAUNCH_DEMO.md · docs/demo-script.md"),
+        (
+            "Reliability and remaining gates",
+            "docs/LAUNCH_READINESS.md · docs/validation/launch-*.json",
+        ),
+        ("GPU and loading evidence", "launch-gpu-resources.json · launch-selective-loading.json"),
+        ("Product and privacy design", "docs/PRODUCT_ROADMAP.md · docs/PRIVACY_MODEL.md"),
+        ("Known quality limits", "docs/EVALUATION.md · launch-evaluation*.json"),
+    ]
+    for i, (name, path) in enumerate(rows):
+        y = 2.98 + i * 0.65
+        text(s, 0.85, y, 4.3, 0.45, name, 20, INK, True)
+        text(s, 5.25, y + 0.04, 7.2, 0.4, path, 17, MUTED)
+    text(
+        s,
+        0.85,
+        6.38,
+        11.6,
+        0.3,
+        "Primary research links are in speaker notes and PRODUCT_ROADMAP.md.",
+        13,
+        BLUE,
+    )
+    if len(prs.slides) != TOTAL:
+        raise ValueError("Slide count and footer count differ")
     out.parent.mkdir(parents=True, exist_ok=True)
     prs.save(out)
     return out
@@ -497,5 +491,5 @@ def build(out: Path) -> Path:
 
 if __name__ == "__main__":
     dest = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("docs/DistLLM-Pitch-Deck.pptx")
-    path = build(dest)
-    print(f"wrote {path} ({path.stat().st_size / 1024:.0f} KiB, 10 slides)")
+    result = build(dest)
+    print(f"Wrote {result} ({result.stat().st_size:,} bytes, {TOTAL} slides)")

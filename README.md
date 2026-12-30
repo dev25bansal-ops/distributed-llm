@@ -9,6 +9,13 @@ against real checkpoint inference, installable packages and independent worker
 processes. See [launch readiness](docs/LAUNCH_READINESS.md) for the evidence and
 remaining work before a public launch.
 
+The intended product combines laptop GPUs for jobs that exceed one device,
+with private conversations, explicit shared chats and API access. See the
+[product roadmap](docs/PRODUCT_ROADMAP.md) for the proposed scope and
+[privacy model](docs/PRIVACY_MODEL.md) for trust boundaries. The current
+preview uses one physical computer; ordinary worker execution requires
+trust in the administrators of participating machines.
+
 ## Start with a reproducible check
 
 Use Python 3.11 in a virtual environment. From this checkout:

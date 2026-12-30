@@ -1,0 +1,98 @@
+{
+  "observed_at": "2026-12-30T11:24:10.440005+00:00",
+  "scope": "Targeted product audit, primary-source research, roadmap and presentation; no new runtime inference claim",
+  "base_commit": "f7f11095",
+  "product_vision": "Pool GPUs across laptops for oversized model jobs, chat/coding, private conversations, explicit collaboration, delegatable API access and later training",
+  "opportunity_count": 52,
+  "current_gaps": [
+    "One physical computer only",
+    "Plaintext localStorage history and settings in reviewed client stores",
+    "No reviewed multi-user conversation/sharing ACL service in launch path",
+    "Admin dynamic API-key operations reviewed are in-memory; no user/workspace/model scopes in creation request",
+    "No retained complete training-to-evaluation-to-serving evidence",
+    "Ordinary worker and coordinator administrators remain trusted"
+  ],
+  "deliverables": [
+    "docs/PRODUCT_ROADMAP.md",
+    "docs/PRIVACY_MODEL.md",
+    "docs/YC_STARTUP_PACKAGE.md",
+    "docs/demo-script.md"
+  ],
+  "artifacts": [
+    {
+      "path": "docs/DistLLM-Pitch-Deck.pptx",
+      "bytes": 70634,
+      "sha256": "15ce11fe505ec07edb5cf3e7a767bf9e512da3ca7e2650b149a7fd08e5e42435"
+    },
+    {
+      "path": "docs/DistLLM-Pitch-Deck.pdf",
+      "bytes": 80389,
+      "sha256": "893511719d6225a7b8947a60709163b1ebe03ca87b9114dd6ad194d8c483508d"
+    }
+  ],
+  "presentation_validation": {
+    "slides": 13,
+    "native_renderer": "Microsoft PowerPoint COM; only owned presentation closed",
+    "exported_png_size": [
+      1600,
+      900
+    ],
+    "pdf_exported": true,
+    "native_text_overflow_candidates": 0,
+    "visual_review": "All 13 slides inspected in rendered contact sheet; final speaker-note URL change did not alter visible content",
+    "bounds_numbering_notes_obsolete_claim_checks": "passed"
+  },
+  "document_validation": {
+    "local_links": "passed",
+    "package_references_checked": 10,
+    "unresolved_package_references": 0,
+    "cli_invocations_in_targeted_audit": 0,
+    "ruff_check": "passed",
+    "ruff_format_check": "passed"
+  },
+  "primary_sources": [
+    {
+      "url": "https://docs.pytorch.org/docs/2.16/distributed/pipelining.html",
+      "finding": "Documents cross-host pipeline support and slower interconnects"
+    },
+    {
+      "url": "https://huggingface.co/docs/peft/package_reference/lora",
+      "finding": "Describes frozen base weights and smaller trained adapters"
+    },
+    {
+      "url": "https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html",
+      "finding": "Documents sharding, parameter gathers and gradient reductions"
+    },
+    {
+      "url": "https://github.com/bigscience-workshop/petals",
+      "finding": "Documents distributed inference/fine-tuning and recommends trusted private swarms for sensitive data"
+    },
+    {
+      "url": "https://github.com/exo-explore/exo/blob/main/README.md",
+      "finding": "Documents discovery, topology-aware placement, APIs and platform-specific requirements"
+    },
+    {
+      "url": "https://github.com/ggml-org/llama.cpp/blob/master/tools/rpc/README.md",
+      "finding": "Documents remote devices and warns that RPC is insecure proof-of-concept functionality"
+    },
+    {
+      "url": "https://docs.vllm.ai/en/latest/usage/security/",
+      "finding": "Documents distributed-service trust and network boundaries"
+    },
+    {
+      "url": "https://docs.nvidia.com/confidential-computing/virtual-machines/threat-model",
+      "finding": "Documents platform/workload trust boundary, CPU/GPU evidence, secret release and exclusions"
+    },
+    {
+      "url": "https://docs.nvidia.com/confidential-computing/virtual-machines/v1.0.0/supported-platforms",
+      "finding": "Specifies supported complete confidential VM hardware/software configurations"
+    }
+  ],
+  "limits": [
+    "Product priority is a proposal, not customer or demand evidence",
+    "No independent-machine capacity proof",
+    "No host-administrator confidentiality established",
+    "No comparison benchmark or pricing/savings claim",
+    "Financial and other historical collateral remains outside this presentation replacement"
+  ]
+}

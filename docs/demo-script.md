@@ -20,7 +20,7 @@ demo running with its browser client served by Python.
 
 Say: "We are building DistLLM for developers and organizations that want to
 run language models on hardware they control. The goal is to combine available
-model memory across machines behind one API. Today I can demonstrate the
+model capacity across laptops for chat, coding and API access. Today I can demonstrate the
 inference pipeline on this computer, with two independent worker processes."
 
 Show the actual machine and the saved report. State the model name:
@@ -83,3 +83,15 @@ Use [launch readiness](LAUNCH_READINESS.md) for the current status.
 Do not present invented customers, revenue, benchmarks, hardware savings or
 external endorsements. A YC application also needs the founders' own customer
 research and business evidence.
+
+## Product direction after the demo
+
+Use the [roadmap](PRODUCT_ROADMAP.md), [privacy design](PRIVACY_MODEL.md) and
+updated [deck](DistLLM-Pitch-Deck.pdf) for the longer discussion. Explain that
+personal conversations, explicit shared chats and scoped user API keys are
+product requirements; the preview does not yet establish those workflows.
+GPU contribution must grant no chat-history access through the application.
+Ordinary worker and coordinator administrators remain trusted, so the
+preview cannot promise hidden computation from a lender's machine owner.
+The first training expansion is a measured LoRA train/evaluate/serve loop,
+followed by independent training jobs where each device fits the task.

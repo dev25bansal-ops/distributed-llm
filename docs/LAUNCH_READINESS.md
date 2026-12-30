@@ -4,6 +4,15 @@ The launch goal is a reliable product and reproducible demonstration for
 prospective users and organizations. Completion requires evidence for the
 gates below. This is an active engineering checklist, not a launch approval.
 
+The founder has clarified the destination: pooled laptop GPUs for jobs that
+exceed one laptop, personal and explicitly shared chats, user-issued API
+access and eventual training workflows. The [product roadmap](PRODUCT_ROADMAP.md)
+records 52 prioritized proposals; the [privacy design](PRIVACY_MODEL.md)
+separates app-user isolation from trust in machine administrators. These
+product capabilities require their own validation and are not implied by
+the existing serving checks. The [review deck](DistLLM-Pitch-Deck.pdf) now
+uses measured scope and replaces the historical unsupported claims.
+
 ## Implementation baseline
 
 Work starts from release commit 6e41f34a (0.7.0), on branch launch/readiness.
@@ -27,8 +36,11 @@ JSON, SSE, SDK, evaluator and restart checks pass. Isolated installed-wheel
 Qwen stage-loading runs observed about 2.17 GiB peak process RSS with selective
 loading versus 3.17 GiB with full extraction, retaining the same stage storage.
 These sequential observations are not concurrent capacity or memory bounds.
-See [the loading record](validation/launch-selective-loading.json). Hosted
-confirmation of this newer work remains pending.
+See [the loading record](validation/launch-selective-loading.json).
+At e55a9112, installed-package run 52734036137 passes both Windows and Ubuntu,
+including the newer evaluator/loader regressions and real-model inference.
+Container API run 52734035992 also passes. Broad CI run 52734036054 is still
+running at the time of this update; its finished jobs have no failures.
 
 Earlier retained evidence follows.
 

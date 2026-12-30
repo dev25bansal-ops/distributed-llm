@@ -3,14 +3,23 @@
 Engineering status checked December 30, 2026 (Asia/Kolkata).
 This document replaces the earlier speculative application package. Its market
 sizes, customer claims, revenue plans and competitor comparisons were not
-validated. The PowerPoint deck and financial planning files are historical
-planning material and need a separate review before external use.
+validated. The PowerPoint deck has now been replaced by a measured preview
+and proposed product roadmap. Financial planning files remain historical
+material and need separate review before external use.
 
 ## One sentence
 
-DistLLM is an open-source effort to run model inference across hardware a team
-controls, with a working preview that splits a real model between two layer
-workers behind an authenticated API.
+DistLLM aims to combine a team's laptop GPUs into a model service for chat,
+coding and other jobs that exceed one laptop's capacity, with private
+conversations, explicit collaboration and API access. The working preview
+splits a real model between two layer workers on one physical computer.
+
+Read the [product roadmap and 52-idea opportunity map](PRODUCT_ROADMAP.md)
+and [privacy boundaries](PRIVACY_MODEL.md). The recommended first product is
+a trusted team pool. GPU contribution must grant no application access to
+other users' histories. Ordinary laptop execution still requires trust in
+the coordinator and GPU-host administrators; it does not hide computation
+from them. Confidential execution is a separate unvalidated deployment track.
 
 ## The problem to validate
 
@@ -46,7 +55,9 @@ general assistant quality or a customer workflow succeeding.
 | Four-client CPU load probe | Three minutes per mode; mixed JSON/SSE; unique IDs; sampled RSS for owned process trees |
 | Windows CUDA checks | One RTX 5060 Laptop GPU; two worker processes share the same adapter |
 | Portable engineering bundle | Wheel, built client, launcher and evidence; excludes model weights and credentials |
-| Custom JSONL evaluator | Real local/two-worker execution, workload hash, saved predictions and failure exits; the fictional support-triage example scores 0/6 with the tiny demo model |
+| Custom JSONL evaluator | Real local/two-worker execution, workload hash, saved predictions and failure exits; fictional triage scores 0/6 with SmolLM2 and 3/6 with Qwen, both failing the illustrative gate |
+| Selective stage loading | Common dense safetensors checkpoints avoid full model loading; isolated Qwen CPU observations show about 2.17 GiB peak process RSS versus 3.17 GiB full extraction |
+| Bounded Qwen GPU probe | Four clients, 175 accepted short requests in 183.359 s; p95 4.734 s; one shared GPU, not a production throughput result |
 
 Read [launch readiness](LAUNCH_READINESS.md) and its linked JSON records for
 exact tested commits, artifact hashes, dependency versions and remaining gates.
@@ -54,6 +65,11 @@ The preview lives in draft PR #36 on launch/readiness; it is not a new published
 release. Use the specific run status for the commit you present.
 
 ## A short presentation
+
+Use the updated [13-slide PowerPoint](DistLLM-Pitch-Deck.pptx) or
+[PDF](DistLLM-Pitch-Deck.pdf). The generator is
+`scripts/make_pitch_deck.py`; measurements and qualifications are retained
+in speaker notes and the linked validation records.
 
 1. **Problem hypothesis:** Teams with existing hardware may need more control
    over model inference and a simpler way to operate multiple workers.
@@ -79,8 +95,10 @@ Use the [workload evaluator](EVALUATION.md) to retain expected answers,
 predictions and an explicit quality threshold. The included examples are
 fictional and have not established customer suitability.
 
-The first independent-machine milestone must also check model-loading peaks:
-a worker can load the full checkpoint before extracting its layer range.
+The first independent-machine milestone must check model-loading peaks.
+Selective dense safetensors loading now passes real-checkpoint tests;
+nonlayer tensors remain loaded, and unsupported formats/architectures or
+explicit quantization can use the full-checkpoint fallback.
 Synchronous distributed decode currently recomputes prefixes when worker KV
 state is unavailable, which adds a performance cost.
 

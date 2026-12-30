@@ -15,5 +15,11 @@
   "scanner_disabled": false,
   "local_rescan": "No new secrets detected",
   "executable_syntax_unchanged": true,
-  "hosted_fix_confirmation": "pending next push"
+  "hosted_fix_confirmation": {
+    "head": "e55a911211f6dba83f9cd152dc9ce7d8fd14ceb1",
+    "security_secrets": "success in CI 52734036054",
+    "installed_package": "52734036137 success on Windows and Ubuntu",
+    "container_api": "52734035992 success",
+    "broad_ci": "52734036054 still running; no failures in finished jobs at this update"
+  }
 }
