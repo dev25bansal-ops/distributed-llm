@@ -116,11 +116,16 @@ integrations/*/dist/
 # hypothesis property-test artifacts
 .hypothesis/
 
-# generated protobuf modules (make proto; CI regenerates)
+# Generated protobuf modules; the serving node protocol is committed below.
+/distributed_llm-*/
 node_pb2.py
 node_pb2_grpc.py
 *_pb2.py
 *_pb2_grpc.py
+# The serving entry points import these directly. Keep the node protocol in
+# source control so editable installs and wheels built from Git work.
+!src/distllm/dist/node_pb2.py
+!src/distllm/dist/node_pb2_grpc.py
 .model_versions.json
 
 # agent scratch / fleet residue (audit runs, probes, interim outputs) — never commit

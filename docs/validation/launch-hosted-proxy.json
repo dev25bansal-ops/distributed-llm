@@ -1,0 +1,318 @@
+{
+  "status": "passed",
+  "run_id": 52632205494,
+  "head_sha": "dc289d0934449ce7487dbe4d626777726aaf1e76",
+  "scope": "Installed-package CI on two hosted platforms; two CPU worker processes per computer",
+  "platforms": {
+    "ubuntu": {
+      "serving_tests_passed": 353,
+      "isolated_rate_limit_integration_tests_passed": 25,
+      "models": [
+        {
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "local_distributed_greedy_match": true
+        },
+        {
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "local_distributed_greedy_match": true
+        }
+      ],
+      "built_instruction_browser": {
+        "passed": true,
+        "created_at": "2026-12-29T23:02:19.774Z",
+        "errors": [],
+        "browser": "148.0.7778.96",
+        "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+        "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+        "prompt": "What is the capital of France? Answer in one sentence.",
+        "max_tokens": 32,
+        "completion": "The capital of France is Paris.",
+        "worker_layers": [
+          "0-14",
+          "15-29"
+        ],
+        "demo_layout": true,
+        "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+        "ui_serving": "api",
+        "checks": [
+          "production UI build",
+          "built assets served from the API without Vite",
+          "same-origin browser POST accepted with Origin header",
+          "fresh browser requires API key",
+          "invalid key rejected without displaying a running cluster",
+          "API key entered through Settings",
+          "credential correction reconnects immediately",
+          "saved credential survives page reload",
+          "real model resolution",
+          "zero temperature preserved",
+          "empty system prompt omitted",
+          "real SSE completion",
+          "greedy UI/HTTP equality",
+          "two workers and their layer ranges displayed",
+          "no unhandled browser errors"
+        ]
+      },
+      "proxy": [
+        {
+          "mode": "local",
+          "transport": "HTTPS client to Caddy; verified HTTPS upstream; worker TLS",
+          "software": "v2.10.2 h1:g/gTYjGMD0dec+UgMw8SnfmJ3I9+M2TdvoRL/Ovu6U8=",
+          "checks": [
+            "reverse proxy refuses missing API credential",
+            "reverse proxy refuses incorrect API credential",
+            "reverse proxy JSON matches direct greedy output",
+            "reverse proxy Origin check returns 200",
+            "reverse proxy Origin check returns 403",
+            "reverse proxy certificate rejects an untrusted CA",
+            "reverse proxy certificate rejects wrong hostname",
+            "reverse proxy serves built browser assets",
+            "eight mixed requests with four concurrent clients preserve greedy output",
+            "concurrent requests have distinct response IDs",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "fresh inference after disconnects matches baseline",
+            "service remains ready after disconnects"
+          ],
+          "browser": null
+        },
+        {
+          "mode": "distributed",
+          "transport": "HTTPS client to Caddy; verified HTTPS upstream; worker TLS",
+          "software": "v2.10.2 h1:g/gTYjGMD0dec+UgMw8SnfmJ3I9+M2TdvoRL/Ovu6U8=",
+          "checks": [
+            "reverse proxy refuses missing API credential",
+            "reverse proxy refuses incorrect API credential",
+            "reverse proxy JSON matches direct greedy output",
+            "reverse proxy Origin check returns 200",
+            "reverse proxy Origin check returns 403",
+            "reverse proxy certificate rejects an untrusted CA",
+            "reverse proxy certificate rejects wrong hostname",
+            "reverse proxy serves built browser assets",
+            "eight mixed requests with four concurrent clients preserve greedy output",
+            "concurrent requests have distinct response IDs",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "fresh inference after disconnects matches baseline",
+            "service remains ready after disconnects",
+            "reverse proxy browser streams real inference and displays both workers"
+          ],
+          "browser": {
+            "passed": true,
+            "created_at": "2026-12-29T23:03:12.522Z",
+            "errors": [],
+            "browser": "148.0.7778.96",
+            "model": "roneneldan/TinyStories-1M",
+            "revision": "77f1b168e219585646439073245fe87e56b3023e",
+            "prompt": "Once upon a time",
+            "max_tokens": 16,
+            "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+            "worker_layers": [
+              "0-3",
+              "4-7"
+            ],
+            "demo_layout": true,
+            "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+            "ui_serving": "api",
+            "browser_tls": "Ephemeral server SPKI exception scoped to this browser; strict CA and hostname verification checked separately by the Python runner",
+            "checks": [
+              "built assets served from the API without Vite",
+              "same-origin browser POST accepted with Origin header",
+              "fresh browser requires API key",
+              "invalid key rejected without displaying a running cluster",
+              "API key entered through Settings",
+              "credential correction reconnects immediately",
+              "saved credential survives page reload",
+              "real model resolution",
+              "zero temperature preserved",
+              "empty system prompt omitted",
+              "real SSE completion",
+              "greedy UI/HTTP equality",
+              "two workers and their layer ranges displayed",
+              "no unhandled browser errors"
+            ]
+          }
+        }
+      ]
+    },
+    "windows": {
+      "serving_tests_passed": 353,
+      "isolated_rate_limit_integration_tests_passed": 25,
+      "models": [
+        {
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "local_distributed_greedy_match": true
+        },
+        {
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "local_distributed_greedy_match": true
+        }
+      ],
+      "built_instruction_browser": {
+        "passed": true,
+        "created_at": "2026-12-29T23:08:16.252Z",
+        "errors": [],
+        "browser": "148.0.7778.96",
+        "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+        "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+        "prompt": "What is the capital of France? Answer in one sentence.",
+        "max_tokens": 32,
+        "completion": "The capital of France is Paris.",
+        "worker_layers": [
+          "0-14",
+          "15-29"
+        ],
+        "demo_layout": true,
+        "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+        "ui_serving": "api",
+        "checks": [
+          "production UI build",
+          "built assets served from the API without Vite",
+          "same-origin browser POST accepted with Origin header",
+          "fresh browser requires API key",
+          "invalid key rejected without displaying a running cluster",
+          "API key entered through Settings",
+          "credential correction reconnects immediately",
+          "saved credential survives page reload",
+          "real model resolution",
+          "zero temperature preserved",
+          "empty system prompt omitted",
+          "real SSE completion",
+          "greedy UI/HTTP equality",
+          "two workers and their layer ranges displayed",
+          "no unhandled browser errors"
+        ]
+      },
+      "proxy": [
+        {
+          "mode": "local",
+          "transport": "HTTPS client to Caddy; verified HTTPS upstream; worker TLS",
+          "software": "v2.10.2 h1:g/gTYjGMD0dec+UgMw8SnfmJ3I9+M2TdvoRL/Ovu6U8=",
+          "checks": [
+            "reverse proxy refuses missing API credential",
+            "reverse proxy refuses incorrect API credential",
+            "reverse proxy JSON matches direct greedy output",
+            "reverse proxy Origin check returns 200",
+            "reverse proxy Origin check returns 403",
+            "reverse proxy certificate rejects an untrusted CA",
+            "reverse proxy certificate rejects wrong hostname",
+            "reverse proxy serves built browser assets",
+            "eight mixed requests with four concurrent clients preserve greedy output",
+            "concurrent requests have distinct response IDs",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "fresh inference after disconnects matches baseline",
+            "service remains ready after disconnects"
+          ],
+          "browser": null
+        },
+        {
+          "mode": "distributed",
+          "transport": "HTTPS client to Caddy; verified HTTPS upstream; worker TLS",
+          "software": "v2.10.2 h1:g/gTYjGMD0dec+UgMw8SnfmJ3I9+M2TdvoRL/Ovu6U8=",
+          "checks": [
+            "reverse proxy refuses missing API credential",
+            "reverse proxy refuses incorrect API credential",
+            "reverse proxy JSON matches direct greedy output",
+            "reverse proxy Origin check returns 200",
+            "reverse proxy Origin check returns 403",
+            "reverse proxy certificate rejects an untrusted CA",
+            "reverse proxy certificate rejects wrong hostname",
+            "reverse proxy serves built browser assets",
+            "eight mixed requests with four concurrent clients preserve greedy output",
+            "concurrent requests have distinct response IDs",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "disconnect probe is registered while stream is live",
+            "disconnected stream releases parameter state",
+            "fresh inference after disconnects matches baseline",
+            "service remains ready after disconnects",
+            "reverse proxy browser streams real inference and displays both workers"
+          ],
+          "browser": {
+            "passed": true,
+            "created_at": "2026-12-29T23:09:35.814Z",
+            "errors": [],
+            "browser": "148.0.7778.96",
+            "model": "roneneldan/TinyStories-1M",
+            "revision": "77f1b168e219585646439073245fe87e56b3023e",
+            "prompt": "Once upon a time",
+            "max_tokens": 16,
+            "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+            "worker_layers": [
+              "0-3",
+              "4-7"
+            ],
+            "demo_layout": true,
+            "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+            "ui_serving": "api",
+            "browser_tls": "Ephemeral server SPKI exception scoped to this browser; strict CA and hostname verification checked separately by the Python runner",
+            "checks": [
+              "built assets served from the API without Vite",
+              "same-origin browser POST accepted with Origin header",
+              "fresh browser requires API key",
+              "invalid key rejected without displaying a running cluster",
+              "API key entered through Settings",
+              "credential correction reconnects immediately",
+              "saved credential survives page reload",
+              "real model resolution",
+              "zero temperature preserved",
+              "empty system prompt omitted",
+              "real SSE completion",
+              "greedy UI/HTTP equality",
+              "two workers and their layer ranges displayed",
+              "no unhandled browser errors"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "limits": [
+    "Each hosted runner is one physical or virtual host; this does not prove physical device pooling",
+    "Small pinned checkpoints and bounded reliability probes; public hosting and customer workload validation remain open",
+    "The browser uses a generated server-SPKI exception; strict CA/name refusals are checked separately",
+    "General repository CI is a separate run and was pending when this evidence was saved"
+  ]
+}

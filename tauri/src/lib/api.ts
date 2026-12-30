@@ -56,6 +56,51 @@ async function getJson<T>(path: string, authenticated = true): Promise<T> {
   return (await res.json()) as T;
 }
 
+export type ApiKeyRole = "admin" | "user-admin" | "model-admin" | "inference-only" | "read-only" | "auditor";
+
+export interface ApiKeyMetadata {
+  id: string;
+  label: string;
+  role: ApiKeyRole;
+  created_at: string;
+  expires_at: string | null;
+}
+
+export interface ApiKeyList {
+  data: ApiKeyMetadata[];
+  persistent: boolean;
+}
+
+export interface CreatedApiKey extends ApiKeyMetadata {
+  key: string;
+  persistent: boolean;
+}
+
+/** Credentials returned by creation stay with the caller, never in settings. */
+async function apiKeyRequest<T>(method: string, path: string, signal: AbortSignal, body?: unknown): Promise<T> {
+  const res = await fetch(`${apiBaseUrl()}/v1/api-keys${path}`, {
+    method, signal, cache: "no-store",
+    headers: { ...authHeaders(), ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (res.status === 403) throw new Error("An admin API key is required to manage access.");
+  if (res.status === 401) throw new Error("Save a valid admin API key in the connection settings first.");
+  if (!res.ok) throw await httpError(res);
+  return await res.json() as T;
+}
+
+export function listApiKeys(signal: AbortSignal): Promise<ApiKeyList> {
+  return apiKeyRequest("GET", "", signal);
+}
+
+export function createApiKey(label: string, role: ApiKeyRole, expires_at: string, signal: AbortSignal): Promise<CreatedApiKey> {
+  return apiKeyRequest("POST", "", signal, { label, role, expires_at });
+}
+
+export function revokeApiKey(id: string, signal: AbortSignal): Promise<{ id: string }> {
+  return apiKeyRequest("DELETE", `/${encodeURIComponent(id)}`, signal);
+}
+
 interface NodeApiInfo {
   node_id?: string;
   host?: string;
@@ -149,13 +194,17 @@ export async function getClusterStatus(): Promise<ClusterStatus> {
     return invoke<ClusterStatus>("get_cluster_status");
   }
 
-  // Browser: the coordinator's /health endpoint is the liveness signal.
+  // Browser: public liveness alone does not validate the saved credential.
+  // Model listing is available to authenticated users, including non-admins.
   // Never throw — cluster-store polls this every 3 s and expects a value.
   const base = apiBaseUrl();
   let running = false;
   try {
-    const res = await fetch(`${base}/health`);
-    running = res.ok;
+    const [health, models] = await Promise.all([
+      fetch(`${base}/health`),
+      fetch(`${base}/v1/models`, { headers: authHeaders() }),
+    ]);
+    running = health.ok && models.ok;
   } catch {
     running = false;
   }

@@ -24,19 +24,20 @@
   import { onDestroy, onMount } from "svelte";
   import type { Page } from "./lib/types";
 
-  let currentPage = $state<Page>("dashboard");
+  const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
+  let currentPage = $state<Page>(demoMode ? "chat" : "dashboard");
   let traySource = $state<string | null>(null);
   let grafanaToggle = $state(0);
   let connectAddr = $state<string | null>(null);
   // 5.1: Show onboarding wizard on first launch
-  let showWizard = $state(!localStorage.getItem("distllm_onboarded"));
+  let showWizard = $state(!demoMode && !localStorage.getItem("distllm_onboarded"));
 
   const unlisten = listenEvent<string>("navigate", (payload) => {
     traySource = payload;
     if (payload === "create_cluster" || payload === "join_cluster") {
       currentPage = "cluster";
     } else if (payload === "show") {
-      currentPage = "dashboard";
+      currentPage = demoMode ? "chat" : "dashboard";
     }
   });
 
@@ -91,7 +92,8 @@
 
     // Ctrl+1-9: Navigate to page
     if (isCtrl && !e.shiftKey && !e.altKey && !e.key.match(/[^1-9]/)) {
-      const target = pageMap[e.key];
+      const demoPages: Record<string, Page> = { "1": "chat", "2": "cluster", "3": "settings" };
+      const target = (demoMode ? demoPages : pageMap)[e.key];
       if (target) {
         e.preventDefault();
         currentPage = target;
@@ -272,7 +274,7 @@
     {:else if currentPage === "cluster"}
       <Cluster initialAction={traySource} {connectAddr} />
     {:else if currentPage === "chat"}
-      <Chat />
+      <Chat onOpenSettings={() => navigate("settings")} />
     {:else if currentPage === "models"}
       <Models />
     {:else if currentPage === "benchmark"}

@@ -1,0 +1,530 @@
+{
+  "source_commit": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+  "observed_at": "2026-12-30T09:17:17.750325+00:00",
+  "general_ci": {
+    "run_id": 52641286537,
+    "status": "completed",
+    "conclusion": "success",
+    "updated_at": "2026-12-30T00:47:50Z",
+    "jobs": [
+      {
+        "name": "lint (ubuntu-latest)",
+        "conclusion": "success",
+        "job_id": 162903453602
+      },
+      {
+        "name": "security-sast",
+        "conclusion": "success",
+        "job_id": 162904103430
+      },
+      {
+        "name": "test-macos",
+        "conclusion": "success",
+        "job_id": 162904103495
+      },
+      {
+        "name": "chaos-tests",
+        "conclusion": "success",
+        "job_id": 162904103507
+      },
+      {
+        "name": "security-deps",
+        "conclusion": "success",
+        "job_id": 162904103516
+      },
+      {
+        "name": "test (ubuntu-latest, 3.11)",
+        "conclusion": "success",
+        "job_id": 162904103526
+      },
+      {
+        "name": "test (ubuntu-latest, 3.12)",
+        "conclusion": "success",
+        "job_id": 162904103570
+      },
+      {
+        "name": "security-secrets",
+        "conclusion": "success",
+        "job_id": 162904103605
+      },
+      {
+        "name": "real-import-gate",
+        "conclusion": "success",
+        "job_id": 162904103619
+      },
+      {
+        "name": "validate-k8s",
+        "conclusion": "success",
+        "job_id": 162904103629
+      },
+      {
+        "name": "security-container",
+        "conclusion": "success",
+        "job_id": 162904103634
+      },
+      {
+        "name": "mutation-testing",
+        "conclusion": "success",
+        "job_id": 162904103676
+      },
+      {
+        "name": "test (windows-latest, 3.12)",
+        "conclusion": "success",
+        "job_id": 162904103702
+      },
+      {
+        "name": "test (windows-latest, 3.11)",
+        "conclusion": "success",
+        "job_id": 162904103722
+      },
+      {
+        "name": "test-terraform",
+        "conclusion": "success",
+        "job_id": 162904103737
+      },
+      {
+        "name": "test-integrations (ollama_compat)",
+        "conclusion": "success",
+        "job_id": 162904103779
+      },
+      {
+        "name": "vscode-extension",
+        "conclusion": "success",
+        "job_id": 162904103781
+      },
+      {
+        "name": "test-integrations (llamaindex)",
+        "conclusion": "success",
+        "job_id": 162904103784
+      },
+      {
+        "name": "test-integrations (autogen)",
+        "conclusion": "success",
+        "job_id": 162904103791
+      },
+      {
+        "name": "docker-compose-integration",
+        "conclusion": "success",
+        "job_id": 162904103812
+      },
+      {
+        "name": "test-integrations (langchain)",
+        "conclusion": "success",
+        "job_id": 162904103854
+      },
+      {
+        "name": "test-integrations (litellm)",
+        "conclusion": "success",
+        "job_id": 162904103867
+      },
+      {
+        "name": "test-integrations (haystack)",
+        "conclusion": "success",
+        "job_id": 162904103872
+      },
+      {
+        "name": "test-integrations (grpc_client)",
+        "conclusion": "success",
+        "job_id": 162904103905
+      },
+      {
+        "name": "test-integrations (semantic_kernel)",
+        "conclusion": "success",
+        "job_id": 162904103906
+      },
+      {
+        "name": "test-integrations (crewai)",
+        "conclusion": "success",
+        "job_id": 162904103914
+      },
+      {
+        "name": "test-dist",
+        "conclusion": "success",
+        "job_id": 162904103921
+      },
+      {
+        "name": "test-integrations (fastapi_middleware)",
+        "conclusion": "success",
+        "job_id": 162904103988
+      },
+      {
+        "name": "fuzz-test",
+        "conclusion": "success",
+        "job_id": 162904104046
+      },
+      {
+        "name": "build-docker (12.6)",
+        "conclusion": "success",
+        "job_id": 162919682552
+      },
+      {
+        "name": "benchmark",
+        "conclusion": "success",
+        "job_id": 162919682558
+      },
+      {
+        "name": "build-docker (12.8)",
+        "conclusion": "success",
+        "job_id": 162919682573
+      },
+      {
+        "name": "build-docker (12.1)",
+        "conclusion": "success",
+        "job_id": 162919682596
+      },
+      {
+        "name": "load-test",
+        "conclusion": "success",
+        "job_id": 162926040196
+      },
+      {
+        "name": "performance-report",
+        "conclusion": "success",
+        "job_id": 162928866588
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "conclusion": "success",
+      "databaseId": 52641286562,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:00:06Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286562",
+      "workflowName": "Memory Profile"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286529,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-29T23:57:53Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286529",
+      "workflowName": "install.sh smoke"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286525,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-29T23:57:55Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286525",
+      "workflowName": "Dependency Scan"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286453,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-29T23:58:27Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286453",
+      "workflowName": "Website preview"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286490,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-29T23:59:40Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286490",
+      "workflowName": "Pre-commit Auto-Fix"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286534,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:00:16Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286534",
+      "workflowName": "Chaos Engineering"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286488,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:00:15Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286488",
+      "workflowName": "Benchmark Regression"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286513,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:10:27Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286513",
+      "workflowName": "Installed package inference"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286602,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:06:01Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286602",
+      "workflowName": "Load Testing"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286473,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:21:26Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286473",
+      "workflowName": "Quality Gates"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286564,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:44:54Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286564",
+      "workflowName": "Publish Docker image"
+    },
+    {
+      "conclusion": "cancelled",
+      "databaseId": 52641286492,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:27:40Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286492",
+      "workflowName": "Distributed Integration Test"
+    },
+    {
+      "conclusion": "success",
+      "databaseId": 52641286537,
+      "headSha": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+      "status": "completed",
+      "updatedAt": "2026-12-30T00:47:50Z",
+      "url": "https://github.com/dev25bansal-ops/distributed-llm/actions/runs/52641286537",
+      "workflowName": "CI"
+    }
+  ],
+  "container_api_timeout": {
+    "run_id": 52641286492,
+    "conclusion": "cancelled",
+    "annotation": "The job has exceeded the maximum execution time of 30m0s",
+    "last_step": "Upload image artifact",
+    "api_tests_executed": false,
+    "follow_up": "Build and exercise the image on one runner; remove image artifact transfer; require authenticated inference readiness",
+    "follow_up_hosted_validation": "passed"
+  },
+  "limits": [
+    "The successful Compose integration uses containers on one hosted computer, not independent physical devices",
+    "The original container API image-transfer timeout remains a failed attempt; the same-runner replacement passes at eca7cdbe",
+    "Passing engineering workflows does not establish production capacity or customer workload quality"
+  ],
+  "container_api_follow_up": {
+    "source_commit": "eca7cdbe4241ef4b55f295bed4424dcdd5edd7fe",
+    "run_id": 52709394858,
+    "status": "passed",
+    "scope": "Built container local API; separate real two-worker Compose coverage belongs to general CI",
+    "checks": [
+      "Authenticated inference readiness",
+      "Health",
+      "Models",
+      "Chat JSON",
+      "Text JSON",
+      "SSE",
+      "Invalid model refusal"
+    ],
+    "updated_at": "2026-12-30T08:42:41Z"
+  },
+  "installed_package_follow_up": {
+    "source_commit": "eca7cdbe4241ef4b55f295bed4424dcdd5edd7fe",
+    "run_id": 52709394818,
+    "status": "passed",
+    "platforms": [
+      "Installed wheel (ubuntu-24.04)",
+      "Installed wheel (windows-latest)"
+    ]
+  },
+  "general_ci_follow_up": {
+    "source_commit": "eca7cdbe4241ef4b55f295bed4424dcdd5edd7fe",
+    "run_id": 52709394795,
+    "status": "completed",
+    "conclusion": "success",
+    "updated_at": "2026-12-30T09:14:39Z",
+    "jobs": [
+      {
+        "name": "lint (ubuntu-latest)",
+        "conclusion": "success",
+        "job_id": 163127613212
+      },
+      {
+        "name": "docker-compose-integration",
+        "conclusion": "success",
+        "job_id": 163128177791
+      },
+      {
+        "name": "security-sast",
+        "conclusion": "success",
+        "job_id": 163128177836
+      },
+      {
+        "name": "test-macos",
+        "conclusion": "success",
+        "job_id": 163128177839
+      },
+      {
+        "name": "test (windows-latest, 3.12)",
+        "conclusion": "success",
+        "job_id": 163128177899
+      },
+      {
+        "name": "chaos-tests",
+        "conclusion": "success",
+        "job_id": 163128177916
+      },
+      {
+        "name": "test-dist",
+        "conclusion": "success",
+        "job_id": 163128177925
+      },
+      {
+        "name": "real-import-gate",
+        "conclusion": "success",
+        "job_id": 163128177932
+      },
+      {
+        "name": "test (ubuntu-latest, 3.12)",
+        "conclusion": "success",
+        "job_id": 163128177942
+      },
+      {
+        "name": "security-secrets",
+        "conclusion": "success",
+        "job_id": 163128177944
+      },
+      {
+        "name": "test (windows-latest, 3.11)",
+        "conclusion": "success",
+        "job_id": 163128177949
+      },
+      {
+        "name": "vscode-extension",
+        "conclusion": "success",
+        "job_id": 163128177954
+      },
+      {
+        "name": "mutation-testing",
+        "conclusion": "success",
+        "job_id": 163128177955
+      },
+      {
+        "name": "test (ubuntu-latest, 3.11)",
+        "conclusion": "success",
+        "job_id": 163128177975
+      },
+      {
+        "name": "validate-k8s",
+        "conclusion": "success",
+        "job_id": 163128177988
+      },
+      {
+        "name": "security-deps",
+        "conclusion": "success",
+        "job_id": 163128177993
+      },
+      {
+        "name": "test-terraform",
+        "conclusion": "success",
+        "job_id": 163128178021
+      },
+      {
+        "name": "fuzz-test",
+        "conclusion": "success",
+        "job_id": 163128178039
+      },
+      {
+        "name": "security-container",
+        "conclusion": "success",
+        "job_id": 163128178133
+      },
+      {
+        "name": "test-integrations (semantic_kernel)",
+        "conclusion": "success",
+        "job_id": 163128178227
+      },
+      {
+        "name": "test-integrations (autogen)",
+        "conclusion": "success",
+        "job_id": 163128178342
+      },
+      {
+        "name": "test-integrations (litellm)",
+        "conclusion": "success",
+        "job_id": 163128178366
+      },
+      {
+        "name": "test-integrations (fastapi_middleware)",
+        "conclusion": "success",
+        "job_id": 163128178372
+      },
+      {
+        "name": "test-integrations (haystack)",
+        "conclusion": "success",
+        "job_id": 163128178385
+      },
+      {
+        "name": "test-integrations (langchain)",
+        "conclusion": "success",
+        "job_id": 163128178394
+      },
+      {
+        "name": "test-integrations (grpc_client)",
+        "conclusion": "success",
+        "job_id": 163128178412
+      },
+      {
+        "name": "test-integrations (llamaindex)",
+        "conclusion": "success",
+        "job_id": 163128178532
+      },
+      {
+        "name": "test-integrations (crewai)",
+        "conclusion": "success",
+        "job_id": 163128178537
+      },
+      {
+        "name": "test-integrations (ollama_compat)",
+        "conclusion": "success",
+        "job_id": 163128178570
+      },
+      {
+        "name": "benchmark",
+        "conclusion": "success",
+        "job_id": 163149186041
+      },
+      {
+        "name": "build-docker (12.6)",
+        "conclusion": "success",
+        "job_id": 163149186045
+      },
+      {
+        "name": "build-docker (12.8)",
+        "conclusion": "success",
+        "job_id": 163149186066
+      },
+      {
+        "name": "build-docker (12.1)",
+        "conclusion": "success",
+        "job_id": 163149186151
+      },
+      {
+        "name": "load-test",
+        "conclusion": "success",
+        "job_id": 163157267848
+      },
+      {
+        "name": "performance-report",
+        "conclusion": "success",
+        "job_id": 163159924952
+      }
+    ],
+    "scope": "Same-runner Compose, tests, benchmarks, CUDA image builds/scans and bounded load checks; independent machines and production capacity remain unverified."
+  }
+}

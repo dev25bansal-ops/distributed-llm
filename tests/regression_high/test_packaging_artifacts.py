@@ -214,6 +214,31 @@ def test_compose_gpu_merges_resolve_to_image_and_gpu():
         assert any(d.get("driver") == "nvidia" for d in devices), name
 
 
+@pytest.mark.parametrize("relative", [
+    "docker-compose.yml",
+    "docker-compose.gpu.yml",
+    "docker-compose.pro.yml",
+    "tests/dist/integration/docker-compose.yml",
+])
+def test_container_workers_select_a_reachable_bind(relative):
+    """Host loopback defaults cannot connect workers in separate containers."""
+    import ipaddress
+    import shlex
+
+    document = yaml.safe_load((REPO_ROOT / relative).read_text(encoding="utf-8"))
+    workers = 0
+    for name, service in document["services"].items():
+        command = service.get("command", [])
+        args = shlex.split(command) if isinstance(command, str) else command
+        if not args or args[0] != "distllm-node":
+            continue
+        workers += 1
+        assert "--host" in args, f"{relative}: {name} needs an explicit network bind"
+        host = args[args.index("--host") + 1]
+        assert not ipaddress.ip_address(host).is_loopback, f"{relative}: {name} binds loopback"
+    assert workers, f"{relative}: no worker commands checked"
+
+
 # ===========================================================================
 # kustomize: patches entries point at single-document files
 # ===========================================================================

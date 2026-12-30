@@ -1,0 +1,56 @@
+{
+  "status": "passed",
+  "scope": "Static homepage preview on Windows; Chromium desktop and Pixel 5 emulation; no public deployment claim",
+  "tested_base_commit": "528aeb199ca7403fe5c70265d1afa1383c8eb72b",
+  "changes_tested": "Working-tree homepage and browser test changes; normalized file hashes identify the tested inputs",
+  "normalized_source_sha256": {
+    "website/index.html": "7a3d77e224f0e51ae7e2b38889383fb9fda664a434b03c6ccf6d5edf2b048310",
+    "website/js/home.js": "386fe62f3d166576a1c97f42bfe184bed7f857918a2bfcb7d0bd0026a3302eec",
+    "website/playwright.config.js": "cced560dc8b687be1f9485356897967a093a4a922871ec65d011f554cf99478f",
+    "website/tests/integration.spec.js": "e9af3437e6f7036573e72cec858d19261be37d167f4c04221f3dd223439dd809",
+    "website/tests/security.spec.js": "a5f381424518111c7812900514dccf150091ef8e1beb176f516f82ff3d3a5272",
+    "website/og-image.svg": "900879ac8c9b858197b4fa3d1b12a0ad5fe8d6c1090188f91ecf841e2457b536"
+  },
+  "node_version": "v24.22.3",
+  "playwright_version": "1.60.0",
+  "unit_tests_passed": 64,
+  "browser_checks_passed": 70,
+  "browser_projects": [
+    "chromium",
+    "mobile-chrome"
+  ],
+  "homepage_snapshots_regenerated": 8,
+  "snapshot_review": "Desktop 1440px and mobile 320px captures inspected; the snapshot update records intentional copy and layout changes",
+  "checks": [
+    "Navigation and setup tabs",
+    "Copy button with granted clipboard permissions",
+    "Native FAQ interaction",
+    "Both pinned two-worker layer layouts",
+    "Visible FAQ matches FAQPage metadata",
+    "Labels, focus, keyboard interaction and reduced motion checks",
+    "Local static-server security headers",
+    "Script origin restrictions"
+  ],
+  "server_isolation": "Test runner starts its own loopback server on a selected port; refuses to reuse an existing service",
+  "social_preview_sha256": "8bd96e3958c066afbadc1ab599f84bf471b0a3375906103c2c38615f67bde3a9",
+  "reproduction": [
+    "npm ci --ignore-scripts",
+    "npx eslint js/home.js --max-warnings 0",
+    "npm run test:unit",
+    "npx playwright install --with-deps --only-shell chromium",
+    "npx playwright test tests/integration.spec.js tests/accessibility.spec.js tests/security.spec.js --project chromium --project mobile-chrome --reporter=line"
+  ],
+  "limits": [
+    "Browser checks are targeted regressions, not a complete accessibility or security audit",
+    "Mobile Chrome is browser emulation, not a physical phone",
+    "Windows snapshot baselines were intentionally refreshed; this does not establish Linux pixel equivalence",
+    "Other website pages and historical presentation/financial artifacts need a separate claims review"
+  ],
+  "hosted_confirmation": {
+    "run_id": 52625919943,
+    "head_sha": "51be0efb4886592ff511fceb35d45f5457b92fe7",
+    "conclusion": "success",
+    "unit_tests_passed": 64,
+    "browser_checks_passed": 70
+  }
+}

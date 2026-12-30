@@ -1,0 +1,174 @@
+name: Installed package inference
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: launch-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wheel-inference:
+    name: Installed wheel (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pin Linux to Playwright's supported browser-test image.
+        include:
+          - os: ubuntu-24.04
+            caddy_archive: caddy_2.10.2_linux_amd64.tar.gz
+            caddy_executable: caddy
+            caddy_sha256: 5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd
+          - os: windows-latest
+            caddy_archive: caddy_2.10.2_windows_amd64.zip
+            caddy_executable: caddy.exe
+            caddy_sha256: 9fd1ef9be5d9b05852b66ccc25f96f23d8651bcab20779861a745bdffa273722
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: ./.github/actions/generate-protobuf
+      - name: Build wheel through source distribution
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Install core and CLI from wheel
+        run: python -m pip install "$(ls dist/*.whl)[cli]"
+      - name: Verify serving imports without the ML stack
+        run: |
+          python -c "import importlib.util; assert importlib.util.find_spec('torch') is None; from distllm.dist import node_pb2, node_pb2_grpc; import distllm.api.server"
+          distllm-api --help
+      - name: Install CPU inference dependencies
+        run: |
+          python -m pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "$(ls dist/*.whl)[cli,self-hosted]" transformers==5.13.1 torch==2.16.0
+          python -m pip install "cryptography>=41.0"
+      - name: Exercise real local and distributed inference
+        run: >-
+          python scripts/verify_launch.py
+          --tls
+          --reliability
+          --access-control
+          --revision 77f1b168e219585646439073245fe87e56b3023e
+          --output .distllm/validation/ci
+      - name: Run serving regressions against the installed wheel
+        run: |
+          python -m pip install pytest pytest-asyncio pytest-timeout
+          python -m pytest -q --timeout=90 tests/correctness/test_pipeline_decode_context.py tests/correctness/test_serving_topology.py tests/core/test_serving_readiness.py tests/core/test_registration_tokenizer.py tests/api/test_circuit_breaker.py tests/api/test_circuit_breaker_feature_503.py tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/api/test_streaming_no_backend.py tests/api/test_completion_roles.py tests/dist/test_pipeline_health_rpc.py tests/dist/test_pipeline_orchestrator.py tests/dist/pipeline/test_drain_filter.py tests/regression_high/test_packaging_artifacts.py tests/security/test_serving_tls.py tests/regression_high/test_launch_listeners.py tests/api/test_web_ui.py tests/api/test_telemetry_headers.py tests/security/test_proxy_client_identity.py tests/api/test_streaming.py tests/regression_high/test_m2_xff_trust.py tests/regression_high/test_c15_ratelimit_keying.py
+          python -m pytest -q --timeout=90 tests/models/test_selective_checkpoint_loading.py
+          python -m pytest -q --timeout=90 tests/core/test_api_key_persistence.py tests/core/test_api_key_store.py tests/core/test_api_key_store_reuse.py tests/core/test_api_key_rotation.py tests/core/test_auth_cache.py tests/api/test_api_key_persistence.py tests/api/test_api_keys_routes.py
+          # Integration conftest installs synthetic packages; isolate its process.
+          python -m pytest -q --timeout=90 tests/integration/test_rate_limiter_backpressure.py
+          python -m pytest --noconftest -q --timeout=45 tests/regression_high/test_verifier_process_cleanup.py
+          python -m pytest -q --timeout=90 tests/core/test_evaluation_execution.py tests/core/test_evaluation_harness.py tests/api/test_eval.py tests/cli/test_prompt_eval_json.py
+      - name: Verify durable keys across real API restarts
+        run: python scripts/verify_key_persistence.py --output .distllm/validation/ci/api-keys
+      - name: Verify team accounts and conversation permissions in the installed wheel
+        run: >-
+          python -m pytest -q --timeout=90
+          tests/core/test_team_store.py tests/api/test_team_conversations.py
+          tests/regression_high/test_m3_api_key_argon2.py
+      - name: Exercise a pinned instruction model
+        run: >-
+          python scripts/verify_launch.py
+          --evaluation
+          --model HuggingFaceTB/SmolLM2-135M-Instruct
+          --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+          --layers 30 --max-tokens 32
+          --prompt "What is the capital of France? Answer in one sentence."
+          --output .distllm/validation/ci/instruction
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tauri/package-lock.json
+      - name: Install browser verification dependencies
+        run: |
+          npm ci --prefix tauri
+          npm audit --prefix tauri --audit-level=high
+          npm exec --prefix tauri -- playwright install --with-deps chromium
+      - name: Exercise real browser streaming
+        run: python scripts/verify_launch_ui.py --record-video --output .distllm/validation/ci/ui
+      - name: Exercise instruction model in the built browser client
+        run: >-
+          python scripts/verify_launch_ui.py --offline
+          --built-ui
+          --model HuggingFaceTB/SmolLM2-135M-Instruct
+          --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+          --layers 30 --max-tokens 32
+          --prompt "What is the capital of France? Answer in one sentence."
+          --expected-text "The capital of France is Paris."
+          --output .distllm/validation/ci/ui-instruction
+      - name: Exercise personal and shared chats with two real browser users
+        run: >-
+          python scripts/verify_launch_ui.py --offline --built-ui --team-accounts
+          --model HuggingFaceTB/SmolLM2-135M-Instruct
+          --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+          --layers 30 --max-tokens 32
+          --prompt "What is the capital of France? Answer in one sentence."
+          --expected-text "The capital of France is Paris."
+          --output .distllm/validation/ci/ui-team
+      - name: Fetch the pinned Caddy test proxy and verify its archive digest
+        env:
+          CADDY_ARCHIVE: ${{ matrix.caddy_archive }}
+          CADDY_EXECUTABLE: ${{ matrix.caddy_executable }}
+          CADDY_SHA256: ${{ matrix.caddy_sha256 }}
+        run: |
+          python - <<'PY'
+          import hashlib, io, os, tarfile, urllib.request, zipfile
+          from pathlib import Path
+          archive = os.environ['CADDY_ARCHIVE']
+          url = f'https://github.com/caddyserver/caddy/releases/download/v2.10.2/{archive}'
+          with urllib.request.urlopen(url, timeout=90) as response:
+              data = response.read()
+          assert hashlib.sha256(data).hexdigest() == os.environ['CADDY_SHA256'], 'Caddy archive digest mismatch'
+          executable = os.environ['CADDY_EXECUTABLE']
+          if archive.endswith('.zip'):
+              with zipfile.ZipFile(io.BytesIO(data)) as source:
+                  binary = source.read(executable)
+          else:
+              with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as source:
+                  binary = source.extractfile(executable).read()
+          target = Path('.distllm/tools') / executable
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_bytes(binary)
+          target.chmod(0o755)
+          PY
+      - name: Exercise HTTPS reverse proxy, disconnects and built browser streaming
+        run: >-
+          python scripts/verify_launch_proxy.py
+          --caddy .distllm/tools/${{ matrix.caddy_executable }}
+          --ui-dir .distllm/validation/ci/ui-instruction/web
+          --frontend-dir tauri
+          --offline --access-control
+          --revision 77f1b168e219585646439073245fe87e56b3023e
+          --output .distllm/validation/ci/proxy
+      - name: Exercise instruction-model HTTPS proxy and recording
+        run: >-
+          python scripts/verify_launch_proxy.py
+          --caddy .distllm/tools/${{ matrix.caddy_executable }}
+          --ui-dir .distllm/validation/ci/ui-instruction/web
+          --frontend-dir tauri
+          --offline --access-control --record-video
+          --model HuggingFaceTB/SmolLM2-135M-Instruct
+          --revision 12fd25f77366fa6b3b4b768ec3050bf629380bac
+          --layers 30 --max-tokens 32
+          --prompt "What is the capital of France? Answer in one sentence."
+          --output .distllm/validation/ci/proxy-instruction
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-evidence-${{ matrix.os }}
+          path: .distllm/validation/ci/

@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Page } from "./types";
+  import { version } from "../../package.json";
 
   let { currentPage, onNavigate }: { currentPage: Page; onNavigate: (p: Page) => void } = $props();
+  const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
 
   // One stroke style, 16px, currentColor. Emoji and geometric glyphs rendered
   // differently on every platform (and one of them was a corrupted character),
@@ -21,10 +23,11 @@
     { id: "logs", label: "Logs", d: "M4 6h16M4 12h16M4 18h10" },
     { id: "settings", label: "Settings", d: "M12 15a3 3 0 100-6 3 3 0 000 6zM19 12a7 7 0 00-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 00-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 00-1.7 1l-2.4-1-2 3.4L5.1 11a7 7 0 000 2l-2 1.6 2 3.4 2.4-1a7 7 0 001.7 1l.3 2.6h5l.3-2.6a7 7 0 001.7-1l2.4 1 2-3.4-2-1.6a7 7 0 00.1-1z" },
   ];
+  const visibleItems = demoMode ? items.filter((item) => ["chat", "cluster", "settings"].includes(item.id)) : items;
 </script>
 
 <nav class="sidebar" aria-label="Main">
-  <button class="logo" onclick={() => onNavigate("dashboard")} aria-label="Go to Dashboard">
+  <button class="logo" onclick={() => onNavigate(demoMode ? "chat" : "dashboard")} aria-label={demoMode ? "Go to Chat" : "Go to Dashboard"}>
     <span class="logo-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6l9-3 9 3-9 3zM3 12l9-3 9 3-9 3zM3 18l9-3 9 3-9 3z"/></svg>
     </span>
@@ -32,7 +35,7 @@
   </button>
 
   <div class="nav-items">
-    {#each items as item}
+    {#each visibleItems as item}
       <button
         class="nav-item"
         class:active={currentPage === item.id}
@@ -50,7 +53,7 @@
   </div>
 
   <div class="sidebar-footer">
-    <span class="version">v0.6.2.2</span>
+    <span class="version">v{version}</span>
   </div>
 </nav>
 

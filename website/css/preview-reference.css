@@ -1,0 +1,35 @@
+/* Shared layout for the preview API reference and walkthrough. */
+.reference-page .page { padding-top: 112px; padding-bottom: 64px; max-width: 1080px; }
+.reference-page h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; margin: 16px 0; }
+.reference-page h2 { font-size: 1.5rem; margin-bottom: 16px; }
+.reference-page h3 { font-size: 1.1rem; margin: 24px 0 12px; }
+.reference-page p, .reference-page li { line-height: 1.75; }
+.reference-page p { margin: 16px 0; }
+.reference-page .subtitle { color: var(--dim); font-size: 1.1rem; }
+.reference-page a:not(.btn):not(.api-nav-item):not(.api-endpoint) { color: var(--green); }
+.reference-page p code { overflow-wrap: anywhere; }
+.reference-page .api-nav { margin-top: 24px; }
+.reference-page .api-section { margin-top: 40px; padding-top: 32px; }
+.reference-page .api-explorer-container { grid-template-columns: 200px minmax(0, 1fr); }
+.reference-page .api-explorer-content { min-width: 0; max-height: none; overflow: visible; }
+.reference-page .api-endpoint-header { flex-wrap: wrap; }
+.reference-page .api-endpoint-header h3 { overflow-wrap: anywhere; }
+.reference-page .api-params { overflow: auto; }
+.reference-page .api-params-table { min-width: 560px; }
+.reference-page .api-params-table td { vertical-align: top; }
+.reference-page .api-code pre, .reference-page .walkthrough-steps pre { max-width: 100%; overflow: auto; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.reference-page .api-code-header { gap: 12px; }
+.reference-page .copy-btn { padding: 8px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--text); cursor: pointer; }
+.reference-page .walkthrough-steps { padding-left: 24px; }
+.reference-page .walkthrough-steps > li { padding-left: 8px; margin-bottom: 24px; }
+.reference-page ul { padding-left: 24px; }
+.reference-page .request-flow { list-style: none; padding: 0; display: grid; gap: 12px; }
+.reference-page .request-flow li { display: grid; grid-template-columns: minmax(160px, 1fr) 3fr; gap: 16px; border-left: 3px solid var(--green); background: var(--surface); padding: 16px; }
+.reference-page :is(pre, .api-params):focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+@media (max-width: 768px) {
+    .preview-reference-page .nav-right .nav-cta { position: static; padding: 7px 12px; font-size: 13px; border-radius: 4px; box-shadow: none; }
+    .reference-page .api-explorer-container { grid-template-columns: minmax(0, 1fr); }
+    .reference-page .api-explorer-sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+    .reference-page .api-explorer-content { padding: 16px; }
+    .reference-page .request-flow li { grid-template-columns: 1fr; gap: 4px; }
+}

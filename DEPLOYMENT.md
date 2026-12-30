@@ -201,7 +201,7 @@ services:
     volumes:
       - hf-cache:/root/.cache/huggingface
     command: >
-      distllm-node --node-id worker1
+      distllm-node --host 0.0.0.0 --node-id worker1
       --model ${MODEL_NAME}
       --start-layer 0 --end-layer 15 --total-layers 32
       --coordinator-host coordinator --coordinator-port 50050
@@ -220,7 +220,7 @@ services:
     volumes:
       - hf-cache:/root/.cache/huggingface
     command: >
-      distllm-node --node-id worker2
+      distllm-node --host 0.0.0.0 --node-id worker2
       --model ${MODEL_NAME}
       --start-layer 16 --end-layer 31 --total-layers 32
       --coordinator-host coordinator --coordinator-port 50050
@@ -377,6 +377,8 @@ spec:
           image: distllm:latest
           args:
             - "distllm-node"
+            - "--host"
+            - "0.0.0.0"
             - "--node-id"
             - "worker-0"
             - "--model"

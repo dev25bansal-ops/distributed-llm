@@ -6,6 +6,7 @@ Extracted from :mod:`distllm.core.evaluation_harness`.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -56,7 +57,12 @@ class EvalDB:
     """
 
     def __init__(self, db_path: str | Path = "") -> None:
-        self._db_path = Path(str(db_path) if db_path else _DEFAULT_DB_PATH)
+        default_path = (
+            Path(os.environ["DISTLLM_DATA_DIR"]) / "eval_results.db"
+            if os.environ.get("DISTLLM_DATA_DIR")
+            else _DEFAULT_DB_PATH
+        )
+        self._db_path = Path(db_path) if db_path else default_path
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None

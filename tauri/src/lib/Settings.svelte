@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
-  import { settingsStore } from "./stores";
+  import { clusterStore, settingsStore } from "./stores";
   import { applyTheme } from "./stores/settings-store";
   import { Card, Input, ErrorBanner, toastStore } from "./ui";
   import type { AppSettings } from "./stores/settings-store";
   import { checkForUpdates, installUpdate, initNotifications, notify } from "./api";
   import type { UpdateCheckResult } from "./api";
+  import ApiKeyManager from "./ApiKeyManager.svelte";
+  import TeamAccount from "./TeamAccount.svelte";
+
+  const demoMode = import.meta.env.VITE_DISTLLM_DEMO === "1";
 
   let settings = $state<AppSettings>({
     defaultClusterPort: 8000,
@@ -27,6 +31,8 @@
     updateServerUrl: "https://releases.distributed-llm.dev",
   });
   let error = $state<string | null>(null);
+  let saving = $state(false);
+  let connectionStatus = $state("");
   const themes: AppSettings["theme"][] = ["dark", "light", "auto"];
   let unsubscribe: (() => void) | undefined;
 
@@ -43,8 +49,25 @@
 
   onDestroy(() => unsubscribe?.());
 
-  function save() {
+  async function save() {
+    const previous = settingsStore.getSnapshot();
+    const reconnect = demoMode || previous.apiEndpoint !== settings.apiEndpoint || previous.apiKey !== settings.apiKey;
+    error = null;
+    connectionStatus = "";
     settingsStore.update(settings);
+    if (reconnect) {
+      saving = true;
+      try {
+        await clusterStore.refresh();
+        if (!clusterStore.getSnapshot().cluster?.running) {
+          error = "Could not connect. Check the API endpoint and key, then save again.";
+          return;
+        }
+        connectionStatus = "Connected to coordinator";
+      } finally {
+        saving = false;
+      }
+    }
     toastStore.success("Settings saved");
   }
 
@@ -116,6 +139,7 @@
   <ErrorBanner message={error ?? ""} ondismiss={() => (error = null)} />
 
   <!-- Cluster Settings -->
+  {#if !demoMode}
   <Card title="Cluster">
     <div class="form-row">
       <label class="form-label" for="set-port">Default Cluster Port</label>
@@ -139,6 +163,7 @@
       </label>
     </div>
   </Card>
+  {/if}
 
   <!-- Appearance -->
   <Card title="Appearance">
@@ -168,7 +193,7 @@
         bind:value={settings.apiEndpoint}
         placeholder="http://localhost:8000"
       />
-      <span class="field-hint">Override the default coordinator API URL</span>
+      <span class="field-hint">{demoMode ? "Leave empty to connect to the local demo." : "Override the default coordinator API URL"}</span>
     </div>
     <div class="form-row">
       <label class="form-label" for="set-api-key">API Key</label>
@@ -178,8 +203,9 @@
         bind:value={settings.apiKey}
         placeholder="Bearer token for the coordinator"
       />
-      <span class="field-hint">Sent as the Authorization header (required in browser mode)</span>
+      <span class="field-hint">{demoMode ? "Use the temporary key from the credential file shown in the demo terminal. Saved in this browser." : "Sent as the Authorization header (required in browser mode)"}</span>
     </div>
+    {#if !demoMode}
     <div class="form-row">
       <label class="form-label" for="set-grafana">Grafana URL</label>
       <Input
@@ -196,8 +222,10 @@
         placeholder="/usr/bin/python3"
       />
     </div>
+    {/if}
   </Card>
 
+  {#if !demoMode}
   <!-- Downloads -->
   <Card title="Downloads">
     <div class="form-row">
@@ -321,17 +349,24 @@
       {/if}
     </div>
   </Card>
+  {/if}
 
   <!-- Actions -->
   <div class="actions">
-    <button class="btn btn-primary" onclick={save}>Save Settings</button>
-    <button class="btn btn-ghost" onclick={resetDefaults}>Reset to Defaults</button>
+    <button class="btn btn-primary" onclick={save} disabled={saving}>{saving ? "Connecting..." : "Save Settings"}</button>
+    <button class="btn btn-ghost" onclick={resetDefaults} disabled={saving}>Reset to Defaults</button>
   </div>
+  {#if connectionStatus}<p class="update-status update-ok" role="status">{connectionStatus}</p>{/if}
+
+  <div class="api-access-section"><TeamAccount /><ApiKeyManager /></div>
 </div>
 
 <style>
   .settings-page {
     max-width: 600px;
+  }
+  .api-access-section {
+    margin-top: 24px;
   }
   .form-row {
     margin-bottom: 16px;

@@ -4,18 +4,18 @@
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>API Playground — DistLLM</title>
-    <meta name="description" content="Interactive API playground to explore DistLLM's OpenAI-compatible chat completions API.">
-    <meta property="og:title" content="API Playground — DistLLM">
-    <meta property="og:description" content="Interactive API playground to explore DistLLM's OpenAI-compatible chat completions API.">
+    <title>API Request Builder — DistLLM</title>
+    <meta name="description" content="Build curl, Python and JavaScript request examples for the verified local DistLLM demo. Run generated examples from your terminal.">
+    <meta property="og:title" content="API Request Builder — DistLLM">
+    <meta property="og:description" content="Build curl, Python and JavaScript request examples for the verified local DistLLM demo. Run generated examples from your terminal.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/playground.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <meta property="og:site_name" content="DistLLM">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
-    <meta name="twitter:title" content="API Playground — DistLLM">
-    <meta name="twitter:description" content="Interactive API playground to explore DistLLM's OpenAI-compatible chat completions API.">
+    <meta name="twitter:title" content="API Request Builder — DistLLM">
+    <meta name="twitter:description" content="Build curl, Python and JavaScript request examples for the verified local DistLLM demo. Run generated examples from your terminal.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/playground.html">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -56,6 +56,7 @@
         .code-tabs{display:flex;border-bottom:1px solid var(--border)}
         .code-tab{padding:8px 16px;font-size:12px;font-weight:600;color:var(--dim);background:none;border:none;border-bottom:2px solid transparent;cursor:pointer;transition:all 0.15s}.code-tab:hover{color:var(--text-secondary)}.code-tab.active{color:var(--green);border-bottom-color:var(--green)}
         .code-body{padding:16px;font-family:var(--font-mono);font-size:12px;line-height:1.7;color:var(--text-secondary);white-space:pre-wrap;word-break:break-all;max-height:400px;overflow-y:auto}
+        .code-body:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
         .send-btn{width:100%;padding:12px;background:var(--green);color:#000;border:none;border-radius:var(--radius-sm);font-weight:700;font-size:14px;cursor:pointer;transition:opacity 0.15s;margin-top:8px}.send-btn:hover{opacity:0.85}
         .response-area{margin-top:16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:16px;font-family:var(--font-mono);font-size:12px;line-height:1.7;color:var(--text-secondary);min-height:80px}
         footer{border-top:1px solid var(--border);margin-top:80px}
@@ -97,9 +98,9 @@
     </nav>
     <main id="main">
         <div class="wrap page">
-            <div class="tag">Interactive</div>
-            <h1>API Playground</h1>
-            <p class="subtitle">Explore DistLLM's OpenAI-compatible API. Configure parameters and see the generated code.</p>
+            <div class="tag">Request examples</div>
+            <h1>API Request Builder</h1>
+            <p class="subtitle">Build a request for your local demo, then run it in your terminal. Parameters and messages stay in this browser while you edit.</p>
 
             <div class="playground">
                 <div class="panel">
@@ -107,30 +108,26 @@
                     <div class="form-group">
                         <label for="model">Model</label>
                         <select id="model">
-                            <option>meta-llama/Llama-3.2-1B</option>
-                            <option selected>meta-llama/Llama-3.1-8B</option>
-                            <option>meta-llama/Llama-3.1-70B</option>
-                            <option>mistralai/Mistral-7B-v0.3</option>
-                            <option>Qwen/Qwen2.5-7B</option>
-                            <option>deepseek-ai/DeepSeek-V2-Lite</option>
+                            <option selected>HuggingFaceTB/SmolLM2-135M-Instruct</option>
+                            <option>roneneldan/TinyStories-1M</option>
                         </select>
                     </div>
                     <div class="form-group">
                         <label for="message">Message</label>
-                        <textarea id="message" placeholder="Enter your message...">Explain distributed LLM inference in simple terms.</textarea>
+                        <textarea id="message" placeholder="Enter your message...">What is the capital of France? Answer in one sentence.</textarea>
                     </div>
                     <div class="form-group">
-                        <label for="temperature">Temperature: <span id="tempVal">0.7</span></label>
+                        <label for="temperature">Temperature: <span id="tempVal">0</span></label>
                         <div class="slider-row">
-                            <input type="range" id="temperature" min="0" max="2" step="0.1" value="0.7">
-                            <span class="slider-val" id="tempDisplay">0.7</span>
+                            <input type="range" id="temperature" min="0" max="2" step="0.1" value="0">
+                            <span class="slider-val" id="tempDisplay">0</span>
                         </div>
                     </div>
                     <div class="form-group">
-                        <label for="maxTokens">Max Tokens: <span id="maxTokensVal">256</span></label>
+                        <label for="maxTokens">Max Tokens: <span id="maxTokensVal">32</span></label>
                         <div class="slider-row">
-                            <input type="range" id="maxTokens" min="1" max="4096" step="1" value="256">
-                            <span class="slider-val" id="maxDisplay">256</span>
+                            <input type="range" id="maxTokens" min="1" max="4096" step="1" value="32">
+                            <span class="slider-val" id="maxDisplay">32</span>
                         </div>
                     </div>
                     <div class="form-group">
@@ -146,14 +143,14 @@
                     <h2>Generated Code</h2>
                     <div class="code-panel">
                         <div class="code-tabs">
-                            <button class="code-tab active" data-lang="curl">cURL</button>
+                            <button class="code-tab active" data-lang="curl">cURL (Bash)</button>
                             <button class="code-tab" data-lang="python">Python</button>
                             <button class="code-tab" data-lang="javascript">JavaScript</button>
                         </div>
-                        <div class="code-body" id="codeOutput"></div>
+                        <div class="code-body" id="codeOutput" tabindex="0" role="region" aria-label="Generated request example"></div>
                     </div>
                     <div class="response-area" id="responseArea">
-                        <span style="color:var(--dim)">Response will appear here when you send a request...</span>
+                        <p>Start the <a href="docs.html#quick-start">local demo</a> first and select the same model as your running server. In your terminal, set <code>DISTLLM_API_KEY</code> to its generated credential, then run an example. Python uses its standard library; JavaScript uses Node.js 24. Examples print the raw JSON or SSE response.</p>
                     </div>
                 </div>
             </div>
@@ -170,13 +167,5 @@
         </div>
     </footer>
     <script type="module" src="js/playground-page.js"></script>
-    <!-- Interactive Model Playground -->
-    <section class="section" id="model-playground" style="display:none;">
-      <div class="wrap">
-        <div class="sec-h fade-up"><div class="tag">Try It</div><h2>Interactive Model Playground</h2></div>
-        <p class="sec-p fade-up">Select a model, tune parameters, and see simulated streaming output with multi-SDK code generation.</p>
-        <div id="modelPlayground" data-lazy-module="modelPlayground"></div>
-      </div>
-    </section>
 </body>
 </html>

@@ -512,18 +512,17 @@ class TestSequentialPipeline:
     def test_skips_unhealthy_tail_node(
         self, orch: PipelineOrchestrator, sample_tensor: torch.Tensor
     ) -> None:
-        """The health filter still skips a non-entry unhealthy node."""
+        """A missing tail must not return hidden states as model logits."""
         register_two_nodes(orch)
         orch.mark_node_unhealthy("node-1")
         with patch(
             "distllm.dist.node_client.forward_request", side_effect=_sync_echo
         ) as fwd:
-            result = orch.run_pipeline(
-                sample_tensor, {"node-0": None, "node-1": None}, "r1"
-            )
-        assert fwd.call_count == 1
-        assert fwd.call_args[1]["host"] == "10.0.0.1"
-        assert result is not None
+            with pytest.raises(RuntimeError, match="missing model layers 16-31"):
+                orch.run_pipeline(
+                    sample_tensor, {"node-0": None, "node-1": None}, "r1"
+                )
+        fwd.assert_not_called()
 
     def test_updates_latency(
         self, orch: PipelineOrchestrator, sample_tensor: torch.Tensor, kv_default: dict

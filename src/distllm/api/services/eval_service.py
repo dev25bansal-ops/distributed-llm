@@ -18,15 +18,15 @@ from typing import Any
 
 from loguru import logger
 
-from distllm.core.evaluation_harness import EvalReport, EvalRunner
+from distllm.core.evaluation_harness import EvalReport, EvalRunner, EvalSample
 
 
 class EvalService:
     """Orchestrates LLM evaluation benchmarks.
 
     The constructor takes a *coordinator* (not importing from ``api_state``).
-    Provides a unified interface to run MMLU, GSM8K, HumanEval, MT-Bench,
-    and Chatbot Arena evaluations.
+    Runs custom expected-answer workloads and pinned MMLU/GSM8K subsets.
+    Legacy HumanEval, MT-Bench and Arena names return unavailable reports.
 
     The underlying ``EvalRunner`` is lazily created on first use and reused
     across subsequent calls.
@@ -64,14 +64,16 @@ class EvalService:
         coordinator_url: str = "",
         model_b: str = "",
         coordinator_url_b: str = "",
+        samples: list[dict[str, str]] | None = None,
+        workload_name: str = "customer-workload",
     ) -> dict[str, dict[str, Any]]:
         """Run one or more evaluation benchmarks.
 
         Args:
             model_id: Identifier for the primary model being evaluated.
             benchmarks: List of benchmarks to run. Supported values are
-                ``"mmlu"``, ``"gsm8k"``, ``"humaneval"``, ``"mt_bench"``,
-                and ``"arena"``. Defaults to all five.
+                ``"custom"``, ``"mmlu"`` and ``"gsm8k"``. Defaults to
+                MMLU and GSM8K. Legacy names produce failed reports.
             max_tokens: Maximum generation tokens per sample.
             temperature: Sampling temperature.
             num_samples: Number of samples for HEIM and Arena benchmarks.
@@ -87,7 +89,7 @@ class EvalService:
             ``EvalReport`` dict.
         """
         if benchmarks is None:
-            benchmarks = ["mmlu", "gsm8k", "humaneval", "mt_bench", "arena"]
+            benchmarks = ["mmlu", "gsm8k"]
 
         runner = self._get_runner()
         results: dict[str, dict[str, Any]] = {}
@@ -95,36 +97,57 @@ class EvalService:
         for benchmark in benchmarks:
             logger.info("Running benchmark: {} (model={})", benchmark, model_id)
 
-            if benchmark in ("mmlu", "gsm8k", "humaneval"):
-                report = runner.run_heim(
-                    benchmark=benchmark,
-                    model_id=model_id,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                    coordinator_url=coordinator_url,
-                    num_samples=num_samples,
+            try:
+                if benchmark == "custom":
+                    report = runner.run_custom(
+                        samples=[EvalSample(**row) for row in (samples or [])],
+                        workload_name=workload_name,
+                        model_id=model_id,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        coordinator_url=coordinator_url,
+                    )
+                elif benchmark in ("mmlu", "gsm8k", "humaneval"):
+                    report = runner.run_heim(
+                        benchmark=benchmark,
+                        model_id=model_id,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        coordinator_url=coordinator_url,
+                        num_samples=num_samples,
+                    )
+                elif benchmark == "mt_bench":
+                    report = runner.run_mt_bench(
+                        model_id=model_id,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        coordinator_url=coordinator_url,
+                        num_categories=min(num_samples, 8),
+                    )
+                elif benchmark == "arena":
+                    report = runner.run_arena(
+                        model_a=model_id,
+                        model_b=model_b,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        coordinator_url_a=coordinator_url,
+                        coordinator_url_b=coordinator_url_b,
+                        num_samples=num_samples,
+                    )
+                else:
+                    raise ValueError(f"Unknown benchmark: {benchmark}")
+            except Exception as exc:
+                report = runner.record_failure(
+                    model_id,
+                    benchmark,
+                    str(exc),
+                    {
+                        "benchmark": benchmark,
+                        "max_tokens": max_tokens,
+                        "temperature": temperature,
+                        "requested_samples": num_samples,
+                    },
                 )
-            elif benchmark == "mt_bench":
-                report = runner.run_mt_bench(
-                    model_id=model_id,
-                    max_tokens=max_tokens or 1024,
-                    temperature=temperature or 0.7,
-                    coordinator_url=coordinator_url,
-                    num_categories=min(num_samples, 8),
-                )
-            elif benchmark == "arena":
-                report = runner.run_arena(
-                    model_a=model_id,
-                    model_b=model_b or f"{model_id}_opponent",
-                    max_tokens=max_tokens or 512,
-                    temperature=temperature or 0.7,
-                    coordinator_url_a=coordinator_url,
-                    coordinator_url_b=coordinator_url_b,
-                    num_samples=num_samples,
-                )
-            else:
-                logger.warning("Unknown benchmark: {}, skipping", benchmark)
-                continue
 
             results[benchmark] = self._report_to_dict(report)
 
@@ -158,6 +181,13 @@ class EvalService:
     def delete_report(self, report_id: str) -> bool:
         """Delete a report and its associated results."""
         return self._get_runner().delete_report(report_id)
+
+    def close(self) -> None:
+        """Release a request-owned evaluation database connection."""
+        with self._runner_lock:
+            if self._runner is not None:
+                self._runner.close()
+                self._runner = None
 
     # -- serialization ---------------------------------------------------------
 

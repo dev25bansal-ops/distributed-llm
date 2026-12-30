@@ -98,6 +98,7 @@ _EXEMPT_PATHS: frozenset[str] = frozenset({
     "/v1/auth/token",
     "/v1/auth/refresh",
     "/v1/auth/revoke",
+    "/v1/auth/invitation",
 })
 
 #: Default rate limits per role (requests per window).
@@ -533,6 +534,15 @@ class AuthPlugin(PluginBase):
             }
 
         required = METHOD_ROLE_MAP.get(method, "read-only")
+        path = context.get("path", "")
+        if path in ("/v1/account", "/v1/conversations") or path.startswith((
+            "/v1/account/", "/v1/conversations/",
+        )):
+            # These routes independently require a personal team session and
+            # enforce conversation ownership/membership. An editor renaming
+            # a chat is not changing cluster models; an owner deleting their
+            # own history does not require cluster administrator authority.
+            required = "inference-only"
         if not self._role_has_access(role, required):
             return {
                 "_reject": {

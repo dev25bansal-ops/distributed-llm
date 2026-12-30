@@ -8,6 +8,7 @@ from __future__ import annotations
 import concurrent.futures
 import re
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -26,8 +27,11 @@ class _WorkerPool:
     def run(
         self,
         samples: list[EvalSample],
-        generate_fn: Callable[[str], tuple[str, float, int, int]],  # (prediction, latency, prompt_tokens, gen_tokens)
+        generate_fn: Callable[
+            [str], tuple[str, float, int, int]
+        ],  # (prediction, latency, prompt_tokens, gen_tokens)
         progress_cb: Callable[[int, int], None] | None = None,
+        format_fn: Callable[[EvalSample], str] | None = None,
     ) -> list[EvalResult]:
         """Evaluate samples in parallel using a thread pool."""
         results: list[EvalResult | None] = [None] * len(samples)
@@ -35,8 +39,10 @@ class _WorkerPool:
         lock = threading.RLock()
 
         def _evaluate(idx: int, sample: EvalSample) -> None:
+            started = time.monotonic()
             try:
-                prediction, latency, ptokens, gtokens = generate_fn(sample.question)
+                prompt = format_fn(sample) if format_fn else sample.question
+                prediction, latency, ptokens, gtokens = generate_fn(prompt)
                 with lock:
                     results[idx] = EvalResult(
                         sample=sample,
@@ -55,19 +61,28 @@ class _WorkerPool:
                         sample=sample,
                         prediction="",
                         error=str(exc),
+                        latency_ms=(time.monotonic() - started) * 1000,
                     )
                     completed[0] += 1
                     if progress_cb:
                         progress_cb(completed[0], len(samples))
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers) as pool:
-            futures = [
-                pool.submit(_evaluate, i, sample)
-                for i, sample in enumerate(samples)
-            ]
+            futures = [pool.submit(_evaluate, i, sample) for i, sample in enumerate(samples)]
             concurrent.futures.wait(futures)
 
-        return [r for r in results if r is not None]
+        return [
+            (
+                result
+                if result is not None
+                else EvalResult(
+                    sample=samples[index],
+                    prediction="",
+                    error="Evaluation worker did not return a result",
+                )
+            )
+            for index, result in enumerate(results)
+        ]
 
 
 # ---------------------------------------------------------------------------

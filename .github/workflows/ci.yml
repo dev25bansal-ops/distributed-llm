@@ -328,12 +328,10 @@ jobs:
       - name: Start cluster
         run: |
           docker compose -f tests/dist/integration/docker-compose.yml up --build -d coordinator node_0 node_1
-          # -f so a 503 (server up, no model loaded yet) does not count as
-          # success: /v1/health returns 503 until the coordinator is ready,
-          # and without -f curl exits 0 on any HTTP response, so the loop
-          # would break on "listening" instead of "ready".
+          # Public health can pass before workers are reachable. Wait for
+          # authenticated inference readiness after Compose starts them.
           for i in $(seq 1 60); do
-            curl -sf http://localhost:8000/v1/health > /dev/null 2>&1 && break
+            curl -sf -H 'Authorization: Bearer integration-test-api-key' http://localhost:8000/ready > /dev/null 2>&1 && break
             sleep 5
           done
           # Dump the containers' own output before failing. The coordinator ran
@@ -341,7 +339,7 @@ jobs:
           # printed was "dependency failed to start" -- the actual message
           # ("unexpected extra argument --model") was inside the container and
           # never surfaced. ps + logs costs two lines and ends that blindness.
-          if ! curl -sf http://localhost:8000/v1/health; then
+          if ! curl -sf -H 'Authorization: Bearer integration-test-api-key' http://localhost:8000/ready; then
             echo "Cluster failed to start; container state and logs follow"
             docker compose -f tests/dist/integration/docker-compose.yml ps
             docker compose -f tests/dist/integration/docker-compose.yml logs --no-color --tail=200

@@ -154,6 +154,8 @@ class Coordinator:
                 max_tokens_per_batch=kwargs.get("max_tokens_per_batch", 1024),
                 pipeline_timeout=kwargs.get("pipeline_timeout", 30.0),
                 cluster_key=kwargs.get("cluster_key"),
+                pipeline_tls=kwargs.get("pipeline_tls", False),
+                tls_ca_cert=kwargs.get("tls_ca_cert"),
                 model_cache_dir=kwargs.get("model_cache_dir"),
                 metrics_exporter=kwargs.get("metrics_exporter"),
                 discovery_mode=kwargs.get("discovery_mode"),
@@ -196,6 +198,8 @@ class Coordinator:
             resource_mgr=self._resource_mgr,
             pipeline_timeout=self.config.pipeline_timeout,
             redundancy=self.config.redundancy,
+            use_tls=self.config.pipeline_tls,
+            ca_cert=self.config.tls_ca_cert,
         )
         self._batch_scheduler = BatchScheduler(
             max_batch_size=self.config.max_batch_size,

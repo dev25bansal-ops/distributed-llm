@@ -21,9 +21,10 @@ from typing import Any
 
 from loguru import logger
 
-from distllm.core.param_update_channel import ParamUpdateChannel
+from distllm.core.param_update_channel import GenerationParams, ParamUpdateChannel
 from distllm.core.streaming_generator import StreamChunk
 from distllm.core.token_streaming_buffer import TokenStreamingBuffer
+from distllm.dist.pipeline.decode import pipeline_decode_input
 from distllm.errors import ConfigError
 
 # Imported at module scope, not inside _stream_response. Starlette has already
@@ -34,6 +35,8 @@ from distllm.errors import ConfigError
 # absent -- every streamed completion came back empty. Failing at import time
 # instead surfaces as a normal 500 with a traceback.
 from distllm.observability.spans import async_span_generation, record_ttft
+
+from .ip_utils import get_client_ip
 
 
 def _get_client_id(request: Any) -> str:
@@ -46,12 +49,7 @@ def _get_client_id(request: Any) -> str:
     if auth.startswith("Bearer "):
         digest = hashlib.sha256(auth[7:].encode("utf-8")).hexdigest()[:24]
         return f"auth:{digest}"
-    forwarded = request.headers.get("x-forwarded-for") if (
-        os.environ.get("DISTLLM_TRUST_PROXY_HEADERS") == "1" or os.environ.get("PYTEST_CURRENT_TEST")
-    ) else None
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 import threading
 
@@ -449,7 +447,7 @@ async def _generate_tokens(
                     include_logprobs = getattr(params, 'include_logprobs', False)
                     top_logprobs_n = getattr(params, 'top_logprobs', 0)
 
-            step_input = generated_ids[:, :gen_pos] if step == 0 else generated_ids[:, gen_pos - 1:gen_pos]
+            step_input = pipeline_decode_input(generated_ids[:, :gen_pos], node_kv_caches)
 
             logits = await asyncio.to_thread(
                 local_coord._pipeline.run_pipeline,
@@ -522,194 +520,203 @@ async def _stream_response(
         include_usage = getattr(request, 'include_usage', False)
 
     local_coord = g.coordinator
+    max_tokens = getattr(request, "max_tokens", None)
+    temperature = getattr(request, "temperature", None)
+    top_p = getattr(request, "top_p", None)
+    initial_params = GenerationParams(
+        max_tokens=max_tokens if max_tokens is not None else 512,
+        temperature=temperature if temperature is not None else 1.0,
+        top_p=top_p if top_p is not None else 1.0,
+        top_k=getattr(request, "top_k", None) or 0,
+    )
     if local_coord:
         puc = getattr(local_coord, '_param_update_channel', None)
         if puc is not None:
-            puc.register(request_id)
+            puc.register(request_id, initial_params)
 
-    model_name = request.model
-    # ``request`` here is the pydantic BODY model (no .state); guard the
-    # tenant lookup so a missing state can't crash the SSE generator
-    # (an exception mid-generator yields an empty stream).
-    _state = getattr(request, 'state', None)
-    user_id = (
-        getattr(_state, 'tenant', None)
-        or getattr(_state, 'user', None)
-        or getattr(request, 'user', None)
-        or 'default'
-    )
-    local_tokenizer = getattr(local_coord, 'tokenizer', None) if local_coord else None
-    prompt_len = len(local_tokenizer.encode(prompt)) if local_tokenizer else 0
-
-    # Initialize streaming cost tracking. Off unless explicitly enabled:
-    # the per-token cost event is a private DistLLM extension and must not
-    # appear in an OpenAI-compatible stream by default.
-    cost_helper = None
-    _cost_on = False
     try:
-        from distllm.api.api_settings import get_api_settings
-        _cost_on = bool(get_api_settings().cost_tracking)
-    except ImportError:
-        # The settings module is part of the package; if it cannot be imported
-        # the install is broken, and silently reporting "cost tracking off"
-        # would hide that. Cost tracking itself stays off (the safe default),
-        # but the reason is recorded rather than swallowed.
-        logger.warning(
-            "distllm.api.api_settings unavailable; streaming cost tracking is "
-            "disabled. This indicates a broken installation."
+        model_name = request.model
+        # ``request`` here is the pydantic BODY model (no .state); guard the
+        # tenant lookup so a missing state can't crash the SSE generator
+        # (an exception mid-generator yields an empty stream).
+        _state = getattr(request, 'state', None)
+        user_id = (
+            getattr(_state, 'tenant', None)
+            or getattr(_state, 'user', None)
+            or getattr(request, 'user', None)
+            or 'default'
         )
-    except Exception:
-        logger.opt(exception=True).warning(
-            "could not read cost-tracking setting; assuming off")
-    if _cost_on:
+        local_tokenizer = getattr(local_coord, 'tokenizer', None) if local_coord else None
+        prompt_len = len(local_tokenizer.encode(prompt)) if local_tokenizer else 0
+
+        # Initialize streaming cost tracking. Off unless explicitly enabled:
+        # the per-token cost event is a private DistLLM extension and must not
+        # appear in an OpenAI-compatible stream by default.
+        cost_helper = None
+        _cost_on = False
         try:
-            from distllm.api.cost_middleware import StreamingCostMiddleware
-            cost_helper = StreamingCostMiddleware()
-            cost_helper.start_request(request_id, prompt_len, model_name)
+            from distllm.api.api_settings import get_api_settings
+            _cost_on = bool(get_api_settings().cost_tracking)
         except ImportError:
-            pass
-
-    stream_start = time.monotonic()
-    ttft_recorded = None
-
-    async with async_span_generation(request_id, model_name, prompt_len, user_id) as gen_span:
-        yield _build_chunk(request_id, object_type, model_name, include_role=True).to_sse()
-
-        if not local_coord:
-            yield _build_chunk(request_id, object_type, model_name, finish_reason="stop").to_sse()
-            yield StreamChunk.data_done()
-            return
-
-        token_buffer = TokenStreamingBuffer(max_batch_size=1)
-        completion_tokens = 0
-        full_text = ""  # Accumulate full text for post-generation tool call detection
-        async for token_text, logprob_data, ttft in _generate_tokens(
-            prompt, request_id, getattr(request, "max_tokens", None) or 512,
-            getattr(request, "temperature", None) or 1.0,
-            getattr(request, "top_p", None) or 1.0,
-            getattr(request, "top_k", None) or 0,
-            response_format=response_format,
-        ):
-            completion_tokens += 1
-            full_text += token_text
-
-            # Track streaming cost. The event is *not* attached to the
-            # chunk: the OpenAI streaming format has no per-chunk cost
-            # field, and only the final usage chunk (below, under
-            # stream_options.include_usage) may carry a usage object.
-            if cost_helper:
-                cost_helper.record_token(request_id)
-
-            if ttft is not None:
-                ttft_recorded = ttft
-                record_ttft(gen_span, ttft)
-                gen_span.set_attribute("generation.ttft_s", ttft)
-
-            batch = token_buffer.add_token(token_text)
-            if batch:
-                chunk = _build_chunk(
-                    request_id, object_type, model_name,
-                    token_text=batch.text,
-                    logprob_data=logprob_data,
-                )
-                yield chunk.to_sse()
-
-        batch = token_buffer.finish()
-
-        # Detect tool calls in the generated full text and emit
-        # a delta.tool_calls chunk if found.
-        # This runs before the final finish chunk so the correct
-        # finish_reason ("tool_calls" vs "stop") is emitted.
-        tool_calls_data = None
-        _full_text_trimmed = full_text.strip()
-        if _full_text_trimmed and ('"tool_calls"' in _full_text_trimmed or '<tool_call>' in _full_text_trimmed):
+            # The settings module is part of the package; if it cannot be imported
+            # the install is broken, and silently reporting "cost tracking off"
+            # would hide that. Cost tracking itself stays off (the safe default),
+            # but the reason is recorded rather than swallowed.
+            logger.warning(
+                "distllm.api.api_settings unavailable; streaming cost tracking is "
+                "disabled. This indicates a broken installation."
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "could not read cost-tracking setting; assuming off")
+        if _cost_on:
             try:
-                from distllm.api.tool_calling import ToolCallingEngine
-                _tc_engine = ToolCallingEngine()
-                parsed_calls = _tc_engine.extract_tool_calls(_full_text_trimmed)
-                if parsed_calls:
-                    tool_calls_data = []
-                    for tc in parsed_calls:
-                        tc_id = tc.get("id", f"call_{uuid.uuid4().hex[:24]}")
-                        func = tc.get("function", {})
-                        args = func.get("arguments", {})
-                        tool_calls_data.append({
-                            "index": len(tool_calls_data),
-                            "id": tc_id,
-                            "type": "function",
-                            "function": {
-                                "name": func.get("name", ""),
-                                "arguments": json.dumps(args) if isinstance(args, dict) else str(args),
-                            },
-                        })
-            except Exception:
-                logger.opt(exception=True).debug(
-                    f"Tool call extraction failed for request {request_id}"
-                )
+                from distllm.api.cost_middleware import StreamingCostMiddleware
+                cost_helper = StreamingCostMiddleware()
+                cost_helper.start_request(request_id, prompt_len, model_name)
+            except ImportError:
+                pass
 
-        # Emit final chunk with correct finish_reason
-        if tool_calls_data:
-            # Emit any remaining buffered text first (without finish_reason),
-            # then the tool_calls chunk with finish_reason="tool_calls"
-            if batch:
+        stream_start = time.monotonic()
+        ttft_recorded = None
+
+        async with async_span_generation(request_id, model_name, prompt_len, user_id) as gen_span:
+            yield _build_chunk(request_id, object_type, model_name, include_role=True).to_sse()
+
+            if not local_coord:
+                yield _build_chunk(request_id, object_type, model_name, finish_reason="stop").to_sse()
+                yield StreamChunk.data_done()
+                return
+
+            token_buffer = TokenStreamingBuffer(max_batch_size=1)
+            completion_tokens = 0
+            full_text = ""  # Accumulate full text for post-generation tool call detection
+            async for token_text, logprob_data, ttft in _generate_tokens(
+                prompt, request_id, initial_params.max_tokens,
+                initial_params.temperature, initial_params.top_p, initial_params.top_k,
+                response_format=response_format,
+            ):
+                completion_tokens += 1
+                full_text += token_text
+
+                # Track streaming cost. The event is *not* attached to the
+                # chunk: the OpenAI streaming format has no per-chunk cost
+                # field, and only the final usage chunk (below, under
+                # stream_options.include_usage) may carry a usage object.
+                if cost_helper:
+                    cost_helper.record_token(request_id)
+
+                if ttft is not None:
+                    ttft_recorded = ttft
+                    record_ttft(gen_span, ttft)
+                    gen_span.set_attribute("generation.ttft_s", ttft)
+
+                batch = token_buffer.add_token(token_text)
+                if batch:
+                    chunk = _build_chunk(
+                        request_id, object_type, model_name,
+                        token_text=batch.text,
+                        logprob_data=logprob_data,
+                    )
+                    yield chunk.to_sse()
+
+            batch = token_buffer.finish()
+
+            # Detect tool calls in the generated full text and emit
+            # a delta.tool_calls chunk if found.
+            # This runs before the final finish chunk so the correct
+            # finish_reason ("tool_calls" vs "stop") is emitted.
+            tool_calls_data = None
+            _full_text_trimmed = full_text.strip()
+            if _full_text_trimmed and ('"tool_calls"' in _full_text_trimmed or '<tool_call>' in _full_text_trimmed):
+                try:
+                    from distllm.api.tool_calling import ToolCallingEngine
+                    _tc_engine = ToolCallingEngine()
+                    parsed_calls = _tc_engine.extract_tool_calls(_full_text_trimmed)
+                    if parsed_calls:
+                        tool_calls_data = []
+                        for tc in parsed_calls:
+                            tc_id = tc.get("id", f"call_{uuid.uuid4().hex[:24]}")
+                            func = tc.get("function", {})
+                            args = func.get("arguments", {})
+                            tool_calls_data.append({
+                                "index": len(tool_calls_data),
+                                "id": tc_id,
+                                "type": "function",
+                                "function": {
+                                    "name": func.get("name", ""),
+                                    "arguments": json.dumps(args) if isinstance(args, dict) else str(args),
+                                },
+                            })
+                except Exception:
+                    logger.opt(exception=True).debug(
+                        f"Tool call extraction failed for request {request_id}"
+                    )
+
+            # Emit final chunk with correct finish_reason
+            if tool_calls_data:
+                # Emit any remaining buffered text first (without finish_reason),
+                # then the tool_calls chunk with finish_reason="tool_calls"
+                if batch:
+                    yield _build_chunk(
+                        request_id, object_type, model_name,
+                        token_text=batch.text,
+                    ).to_sse()
                 yield _build_chunk(
                     request_id, object_type, model_name,
-                    token_text=batch.text,
-                ).to_sse()
-            yield _build_chunk(
-                request_id, object_type, model_name,
-                tool_calls=tool_calls_data,
-                finish_reason="tool_calls",
-            ).to_sse()
-        else:
-            if batch:
-                yield _build_chunk(
-                    request_id, object_type, model_name,
-                    token_text=batch.text,
-                    finish_reason="stop",
+                    tool_calls=tool_calls_data,
+                    finish_reason="tool_calls",
                 ).to_sse()
             else:
-                yield _build_chunk(request_id, object_type, model_name, finish_reason="stop").to_sse()
+                if batch:
+                    yield _build_chunk(
+                        request_id, object_type, model_name,
+                        token_text=batch.text,
+                        finish_reason="stop",
+                    ).to_sse()
+                else:
+                    yield _build_chunk(request_id, object_type, model_name, finish_reason="stop").to_sse()
 
-        # Final cost summary in usage chunk
-        cost_summary = None
-        if cost_helper:
-            cost_summary = cost_helper.finish_request(request_id)
+            # Final cost summary in usage chunk
+            cost_summary = None
+            if cost_helper:
+                cost_summary = cost_helper.finish_request(request_id)
 
-        # Final usage chunk — OpenAI semantics: one chunk with an empty
-        # ``choices`` array, emitted only when the client asked for it via
-        # ``stream_options.include_usage``.
-        if include_usage:
-            usage_data = {
-                "prompt_tokens": prompt_len,
-                "completion_tokens": completion_tokens,
-                "total_tokens": prompt_len + completion_tokens,
-            }
-            # Merge cost summary into usage when cost tracking is enabled
-            if cost_summary:
-                usage_data["cost"] = cost_summary
-            usage_chunk = StreamChunk(
-                id=request_id,
-                object=object_type,
-                created=int(time.time()),
-                model=model_name,
-                choices=[],
-                usage=usage_data,
-            )
-            yield usage_chunk.to_sse()
+            # Final usage chunk — OpenAI semantics: one chunk with an empty
+            # ``choices`` array, emitted only when the client asked for it via
+            # ``stream_options.include_usage``.
+            if include_usage:
+                usage_data = {
+                    "prompt_tokens": prompt_len,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_len + completion_tokens,
+                }
+                # Merge cost summary into usage when cost tracking is enabled
+                if cost_summary:
+                    usage_data["cost"] = cost_summary
+                usage_chunk = StreamChunk(
+                    id=request_id,
+                    object=object_type,
+                    created=int(time.time()),
+                    model=model_name,
+                    choices=[],
+                    usage=usage_data,
+                )
+                yield usage_chunk.to_sse()
 
-        yield StreamChunk.data_done()
+            yield StreamChunk.data_done()
 
-        duration = time.monotonic() - stream_start
-        gen_span.set_attribute("generation.duration_s", duration)
-        gen_span.set_attribute("generation.completion_tokens", completion_tokens)
-        gen_span.add_event("generation_complete", {
-            "duration": duration,
-            "ttft": ttft_recorded or 0.0,
-            "tokens": completion_tokens,
-        })
+            duration = time.monotonic() - stream_start
+            gen_span.set_attribute("generation.duration_s", duration)
+            gen_span.set_attribute("generation.completion_tokens", completion_tokens)
+            gen_span.add_event("generation_complete", {
+                "duration": duration,
+                "ttft": ttft_recorded or 0.0,
+                "tokens": completion_tokens,
+            })
 
-    if local_coord:
-        puc = getattr(local_coord, '_param_update_channel', None)
-        if puc is not None:
-            puc.unregister(request_id)
+    finally:
+        if local_coord:
+            puc = getattr(local_coord, '_param_update_channel', None)
+            if puc is not None:
+                puc.unregister(request_id)

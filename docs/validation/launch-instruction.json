@@ -1,0 +1,125 @@
+{
+  "created_at": "2026-12-29T18:47:12.753986+00:00",
+  "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "platform": "win32",
+  "versions": {
+    "distributed-llm": "0.7.0",
+    "torch": "2.16.0+cpu",
+    "transformers": "5.13.1",
+    "grpcio": "1.86.1",
+    "protobuf": "7.37.1"
+  },
+  "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
+  "status": "passed",
+  "python": "3.11.9",
+  "installed_wheel": true,
+  "local_distributed_greedy_match": true,
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "sha256": "6899e1b1f1eb6688626c3b3d4bbce54d94271b738f4dcad565c8788d8b3977e9"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "sha256": "94eee74953413b02d648b57929fb293714f679b442ee54a2d72aec77c866ddaf"
+    }
+  ],
+  "normalized_source_manifest_sha256": "966cce6c68829c6192d61745b6c1ed0452e107d170a5fbbc3f6d7616b6c23776",
+  "verified_package_files": 729,
+  "prompt": "What is the capital of France? Answer in one sentence.",
+  "max_tokens": 32,
+  "hardware": {
+    "requested_device": "cpu"
+  },
+  "scenarios": [
+    {
+      "mode": "local",
+      "passed": true,
+      "checks": [
+        "server starts",
+        "inference readiness",
+        "requested model listed",
+        "API rejects missing credentials",
+        "real chat produces text",
+        "OpenAI completion envelope",
+        "token usage recorded",
+        "SSE content type",
+        "real stream produces text",
+        "greedy streaming matches non-streaming",
+        "stream has terminal event and DONE",
+        "OpenAI stream envelope",
+        "Python SDK completion matches HTTP",
+        "Python SDK stream matches HTTP"
+      ],
+      "elapsed_seconds": 79.765,
+      "completion_seconds": 7.407,
+      "greedy_text": "The capital of France is Paris.",
+      "usage": {
+        "prompt_tokens": 42,
+        "completion_tokens": 7,
+        "total_tokens": 49
+      }
+    },
+    {
+      "mode": "distributed",
+      "passed": true,
+      "checks": [
+        "server starts",
+        "empty cluster: /ready rejects traffic",
+        "empty cluster: /v1/health/readiness rejects traffic",
+        "empty cluster: /readyz rejects traffic",
+        "empty cluster: stream=False returns HTTP 503",
+        "empty cluster: stream=True returns HTTP 503",
+        "partial cluster: /ready rejects traffic",
+        "partial cluster: /v1/health/readiness rejects traffic",
+        "partial cluster: /readyz rejects traffic",
+        "partial cluster: stream=False returns HTTP 503",
+        "partial cluster: stream=True returns HTTP 503",
+        "all workers registered and healthy",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker accepts authenticated health probe",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker accepts authenticated health probe",
+        "inference readiness",
+        "requested model listed",
+        "API rejects missing credentials",
+        "real chat produces text",
+        "OpenAI completion envelope",
+        "token usage recorded",
+        "SSE content type",
+        "real stream produces text",
+        "greedy streaming matches non-streaming",
+        "stream has terminal event and DONE",
+        "OpenAI stream envelope",
+        "Python SDK completion matches HTTP",
+        "Python SDK stream matches HTTP",
+        "worker stopped: /ready rejects traffic",
+        "worker stopped: /v1/health/readiness rejects traffic",
+        "worker stopped: /readyz rejects traffic",
+        "worker stopped: stream=False returns HTTP 503",
+        "worker stopped: stream=True returns HTTP 503",
+        "worker restart restores identical greedy output"
+      ],
+      "elapsed_seconds": 260.782,
+      "completion_seconds": 7.485,
+      "greedy_text": "The capital of France is Paris.",
+      "usage": {
+        "prompt_tokens": 42,
+        "completion_tokens": 7,
+        "total_tokens": 49
+      }
+    }
+  ],
+  "limits": [
+    "One Windows host with CPU processes",
+    "Small instruction-model integration example; broad quality unmeasured",
+    "Fallback loader may load full checkpoint before extracting a subset"
+  ]
+}

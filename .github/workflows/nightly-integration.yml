@@ -38,10 +38,10 @@ jobs:
         run: |
           docker compose -f ${{ env.COMPOSE_FILE }} up --build -d coordinator node_0 node_1
           for i in $(seq 1 60); do
-            curl -sf http://localhost:8000/v1/health && break
+            curl -sf -H 'Authorization: Bearer integration-test-api-key' http://localhost:8000/ready && break
             sleep 5
           done
-          curl -sf http://localhost:8000/v1/health || { echo "Cluster failed to start"; exit 1; }
+          curl -sf -H 'Authorization: Bearer integration-test-api-key' http://localhost:8000/ready || { echo "Cluster failed to start"; exit 1; }
 
       # node_pb2*.py are gitignored build products; on a fresh runner checkout
       # tests/dist/integration/test_federation_suite.py and test_wan_scenario.py

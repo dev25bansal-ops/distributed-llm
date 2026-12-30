@@ -93,14 +93,15 @@ class TestGetClientId:
         assert _get_client_id(req1) != _get_client_id(req2)
 
     def test_x_forwarded_for(self, monkeypatch):
-        """X-Forwarded-For returns the leftmost IP when trust env is set."""
+        """Streaming uses the closest non-proxy address in the chain."""
         monkeypatch.setenv("PYTEST_CURRENT_TEST", "1")
+        monkeypatch.delenv("DISTLLM_TRUSTED_PROXIES", raising=False)
         req = _make_request(
             headers={"x-forwarded-for": "203.0.113.1, 10.0.0.1"},
             client_host="127.0.0.1",
         )
         cid = _get_client_id(req)
-        assert cid == "203.0.113.1"
+        assert cid == "10.0.0.1"
 
     def test_x_forwarded_for_single_ip(self, monkeypatch):
         """X-Forwarded-For with a single IP works."""
@@ -132,7 +133,7 @@ class TestGetClientId:
             client_host="127.0.0.1",
         )
         cid = _get_client_id(req)
-        assert cid == "10.0.0.99"
+        assert cid == "10.0.0.1"
 
     def test_direct_ip_fallback(self):
         """When no relevant headers are present, uses client.host."""
@@ -182,7 +183,7 @@ class TestGetClientId:
             client_host="127.0.0.1",
         )
         cid = _get_client_id(req)
-        assert cid == "2001:db8::1"
+        assert cid == "10.0.0.1"
 
 
 # ======================================================================

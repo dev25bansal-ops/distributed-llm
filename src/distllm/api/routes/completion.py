@@ -5,11 +5,12 @@ import json
 import time
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..api_state import g
+from ..auth_deps import require_role
 from ..errors import error_openapi_entry
 from ..streaming import (
     _get_client_id,
@@ -23,7 +24,7 @@ from ..streaming import (
 ERR_ENTRY = error_openapi_entry
 
 
-router = APIRouter(tags=["completion"])
+router = APIRouter(tags=["completion"], dependencies=[Depends(require_role("inference-only"))])
 
 
 class CompletionRequest(BaseModel):
@@ -113,9 +114,13 @@ async def completions(request: Request, body: CompletionRequest):
     request.state.model = body.model
     request.state.tenant = body.user or "default"
 
+    from distllm.core.serving_readiness import serving_unavailable_reason
+
     coord = g.coordinator
-    if coord is None:
-        raise HTTPException(status_code=503, detail="No model loaded")
+    reason = serving_unavailable_reason(coord)
+    if reason:
+        request.state.serving_unavailable = True
+        raise HTTPException(status_code=503, detail=reason)
 
     # Build schema constraint for structured output
     schema = None

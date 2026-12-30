@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' http://localhost:8000 https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>API Reference — DistLLM</title>
-    <meta name="description" content="Complete API reference for DistLLM. Interactive Swagger/OpenAPI explorer, SDK downloads, and playground.">
+    <meta name="description" content="Authentication, completions, readiness, and request examples for the DistLLM preview.">
     <meta property="og:title" content="API Reference — DistLLM">
-    <meta property="og:description" content="Complete API reference with interactive explorer, SDK downloads, and playground.">
+    <meta property="og:description" content="Authentication, completions, readiness, and request examples for the DistLLM preview.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/api.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
@@ -15,7 +15,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
     <meta name="twitter:title" content="API Reference — DistLLM">
-    <meta name="twitter:description" content="Complete API reference with interactive explorer, SDK downloads, and playground.">
+    <meta name="twitter:description" content="Authentication, completions, readiness, and request examples for the DistLLM preview.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/api.html">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="css/components.css">
     <link rel="stylesheet" href="css/themes.css">
     <link rel="stylesheet" href="css/advanced.css">
+    <link rel="stylesheet" href="css/preview-reference.css">
     <link rel="stylesheet" href="css/print.css" media="print">
 
     <!-- Structured data -->
@@ -41,7 +42,7 @@
     }
     </script>
 </head>
-<body>
+<body class="preview-reference-page">
     <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
         <symbol id="icon-github" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></symbol>
     </svg>
@@ -49,19 +50,20 @@
     <nav class="nav" role="navigation" aria-label="Main navigation">
         <div class="nav-in">
             <a href="index.html" class="logo"><div class="logo-icon">D</div>dist<b>llm</b></a>
-            <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="integrations.html">Integrations</a><a href="api.html" class="active">API</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+            <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="integrations.html">Integrations</a><a href="api.html" class="active">API</a><a href="pricing-compare.html">Evaluation budget</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
+                <a href="docs.html#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
-    <main id="main">
+    <main id="main" class="reference-page">
         <div class="wrap page">
-            <div class="tag">Developer Experience</div>
+            <div class="tag">Engineering preview</div>
             <h1>API Reference</h1>
-            <p class="subtitle">Complete API documentation with interactive explorer, SDK downloads, and live playground.</p>
+            <p class="subtitle">Authentication, completions, readiness, and executable examples for the engineering preview.</p>
 
+            <p>This reference follows <code>launch/readiness</code>. Use <a href="docs.html#installation">the preview installation</a>; the published 0.7.0 package does not include these changes.</p>
             <!-- API Navigation -->
             <div class="api-nav">
                 <a href="#explorer" class="api-nav-item active">API Explorer</a>
@@ -73,7 +75,7 @@
             <section id="explorer" class="api-section">
                 <div class="api-section-header">
                     <h2>API Explorer</h2>
-                    <p>Endpoint reference for the OpenAI-compatible API. Your server also serves OpenAPI docs at <code>/docs</code> (admin role required).</p>
+                    <p>The default demo listens at <code>http://127.0.0.1:8000</code>. Authenticated routes require <code>Authorization: Bearer &lt;key&gt;</code>. <a href="docs.html#quick-start">Start the demo and obtain its local credential</a>. Your server also serves <code>/docs</code> and <code>/openapi.json</code> with admin access when documentation is enabled.</p>
                 </div>
 
                 <div class="api-explorer-container">
@@ -126,9 +128,9 @@
                                 <span class="api-method-badge post">POST</span>
                                 <h3>/v1/chat/completions</h3>
                             </div>
-                            <p class="api-endpoint-desc">Create a chat completion. Compatible with OpenAI Chat Completions API.</p>
+                            <p class="api-endpoint-desc">Create a chat completion from role/content messages. Requires inference permission. Roles admin, model-admin and inference-only are allowed; user-admin, auditor and read-only are refused.</p>
 
-                            <div class="api-params">
+                            <div class="api-params" tabindex="0" role="region" aria-label="Chat request parameters">
                                 <h4>Request Body</h4>
                                 <table class="api-params-table">
                                     <thead>
@@ -143,8 +145,8 @@
                                         <tr>
                                             <td><code>model</code></td>
                                             <td>string</td>
-                                            <td>Yes</td>
-                                            <td>Model ID. Default: <code>"distributed-llm"</code> (routes to the loaded model). Unknown IDs are rejected with 400.</td>
+                                            <td>No</td>
+                                            <td>Use the loaded ID returned by /v1/models. Default: <code>"distributed-llm"</code> (routes to the loaded model). Unknown IDs are rejected with 400.</td>
                                         </tr>
                                         <tr>
                                             <td><code>messages</code></td>
@@ -175,255 +177,41 @@
                             </div>
 
                             <div class="api-example">
-                                <h4>Example Request</h4>
+                                <h4>Run the verified request</h4>
+                                <p>Start the demo first and set <code>DISTLLM_API_KEY</code> in your terminal to the launcher credential. Run this in Bash with curl installed. For PowerShell, use <a href="playground.html">the Python or Node.js example</a>.</p>
                                 <div class="api-code">
-                                    <div class="api-code-header">
-                                        <span>curl</span>
-                                        <button class="copy-btn" data-copy="curl -X POST http://localhost:8000/v1/chat/completions \
-  -H &quot;Content-Type: application/json&quot; \
-  -H &quot;Authorization: Bearer $API_KEY&quot; \
-  -d &#39;{
-    &quot;model&quot;: &quot;meta-llama/Llama-3.1-8B&quot;,
-    &quot;messages&quot;: [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;Hello!&quot;}],
-    &quot;temperature&quot;: 0.7
-  }&#39;">Copy</button>
-                                    </div>
-                                    <pre><code>curl -X POST http://localhost:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $API_KEY" \
-  -d '{
-    "model": "meta-llama/Llama-3.1-8B",
-    "messages": [{"role": "user", "content": "Hello!"}],
-    "temperature": 0.7
-  }'</code></pre>
+                                    <div class="api-code-header"><span>Bash / curl · raw JSON</span><button type="button" class="copy-btn" data-copy-target="apiRequestCode" aria-label="Copy chat request">Copy</button></div>
+                                    <pre tabindex="0" role="region" aria-label="Chat request example"><code id="apiRequestCode"></code></pre>
                                 </div>
-                            </div>
-
-                            <div class="api-example">
-                                <h4>Example Response</h4>
-                                <div class="api-code">
-                                    <div class="api-code-header">
-                                        <span>JSON</span>
-                                        <button class="copy-btn" data-copy="{
-  &quot;id&quot;: &quot;chatcmpl-abc123&quot;,
-  &quot;object&quot;: &quot;chat.completion&quot;,
-  &quot;created&quot;: 1717436800,
-  &quot;model&quot;: &quot;meta-llama/Llama-3.1-8B&quot;,
-  &quot;choices&quot;: [{
-    &quot;index&quot;: 0,
-    &quot;message&quot;: {
-      &quot;role&quot;: &quot;assistant&quot;,
-      &quot;content&quot;: &quot;Hello! How can I help you today?&quot;
-    },
-    &quot;finish_reason&quot;: &quot;stop&quot;
-  }],
-  &quot;usage&quot;: {
-    &quot;prompt_tokens&quot;: 10,
-    &quot;completion_tokens&quot;: 9,
-    &quot;total_tokens&quot;: 19
-  }
-}">Copy</button>
-                                    </div>
-                                    <pre><code>{
-  "id": "chatcmpl-abc123",
-  "object": "chat.completion",
-  "created": 1717436800,
-  "model": "meta-llama/Llama-3.1-8B",
-  "choices": [{
-    "index": 0,
-    "message": {
-      "role": "assistant",
-      "content": "Hello! How can I help you today?"
-    },
-    "finish_reason": "stop"
-  }],
-  "usage": {
-    "prompt_tokens": 10,
-    "completion_tokens": 9,
-    "total_tokens": 19
-  }
-}</code></pre>
-                                </div>
+                                <p id="copyStatus" role="status" aria-live="polite"></p>
+                                <p>The recorded <code>choices[0].message.content</code> is <strong>The capital of France is Paris.</strong> This small-model check establishes integration; evaluate your workload separately.</p>
                             </div>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <!-- SDKs -->
             <section id="sdks" class="api-section">
-                <div class="api-section-header">
-                    <h2>SDK Downloads</h2>
-                    <p>Client SDKs live in <code>sdk/</code> in the repository. Python is published on PyPI; the JS, Go and Rust SDKs are in-repo (not yet published to npm/crates.io).</p>
-                </div>
-
-                <div class="sdk-grid">
-                    <div class="sdk-card">
-                        <div class="sdk-header">
-                            <div class="sdk-logo">🐍</div>
-                            <div>
-                                <h3>Python</h3>
-                                <span class="sdk-version">v0.6.2.2</span>
-                            </div>
-                        </div>
-                        <div class="sdk-install">
-                            <code>pip install distributed-llm</code>
-                            <button class="copy-btn" data-copy="pip install distributed-llm">Copy</button>
-                        </div>
-                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">SDK ships inside the package as <code>distllm.sdk</code>.</p>
-                        <div class="sdk-links">
-                            <a href="https://pypi.org/project/distributed-llm/" target="_blank" rel="noopener noreferrer">PyPI</a>
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
-                            <a href="docs.html">Docs</a>
-                        </div>
-                    </div>
-
-                    <div class="sdk-card">
-                        <div class="sdk-header">
-                            <div class="sdk-logo">📦</div>
-                            <div>
-                                <h3>Node.js</h3>
-                                <span class="sdk-version">v1.0.0 (in-repo)</span>
-                            </div>
-                        </div>
-                        <div class="sdk-install">
-                            <code>cd sdk/js &amp;&amp; npm install &amp;&amp; npm run build</code>
-                            <button class="copy-btn" data-copy="cd sdk/js && npm install && npm run build">Copy</button>
-                        </div>
-                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">Package name <code>distllm-sdk</code> — not published to npm.</p>
-                        <div class="sdk-links">
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/sdk/js" target="_blank" rel="noopener noreferrer">sdk/js (in-repo)</a>
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
-                            <a href="docs.html">Docs</a>
-                        </div>
-                    </div>
-
-                    <div class="sdk-card">
-                        <div class="sdk-header">
-                            <div class="sdk-logo">🐹</div>
-                            <div>
-                                <h3>Go</h3>
-                                <span class="sdk-version">v1.0.0 (in-repo)</span>
-                            </div>
-                        </div>
-                        <div class="sdk-install">
-                            <code>cd sdk/go &amp;&amp; go build ./...</code>
-                            <button class="copy-btn" data-copy="cd sdk/go && go build ./...">Copy</button>
-                        </div>
-                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">Module <code>github.com/distributed-llm/distllm-sdk-go</code> — not published.</p>
-                        <div class="sdk-links">
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/sdk/go" target="_blank" rel="noopener noreferrer">sdk/go (in-repo)</a>
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
-                            <a href="docs.html">Docs</a>
-                        </div>
-                    </div>
-
-                    <div class="sdk-card">
-                        <div class="sdk-header">
-                            <div class="sdk-logo">🦀</div>
-                            <div>
-                                <h3>Rust</h3>
-                                <span class="sdk-version">v1.0.0 (in-repo)</span>
-                            </div>
-                        </div>
-                        <div class="sdk-install">
-                            <code>cd sdk/rust &amp;&amp; cargo build</code>
-                            <button class="copy-btn" data-copy="cd sdk/rust && cargo build">Copy</button>
-                        </div>
-                        <p style="font-size:12px;opacity:.75;margin:6px 0 0">Crate <code>distllm-sdk</code> — not published. Do not <code>cargo add distllm</code>: that crates.io name is an unrelated project.</p>
-                        <div class="sdk-links">
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/sdk/rust" target="_blank" rel="noopener noreferrer">sdk/rust (in-repo)</a>
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
-                            <a href="docs.html">Docs</a>
-                        </div>
-                    </div>
-
-                    <div class="sdk-card">
-                        <div class="sdk-header">
-                            <div class="sdk-logo">☕</div>
-                            <div>
-                                <h3>Java</h3>
-                                <span class="sdk-version">not published</span>
-                            </div>
-                        </div>
-                        <div class="sdk-install">
-                            <code>Not available — no Java SDK exists</code>
-                        </div>
-                        <div class="sdk-links">
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
-                            <a href="docs.html">Docs</a>
-                        </div>
-                    </div>
-
-                    <div class="sdk-card">
-                        <div class="sdk-header">
-                            <div class="sdk-logo">💎</div>
-                            <div>
-                                <h3>Ruby</h3>
-                                <span class="sdk-version">not published</span>
-                            </div>
-                        </div>
-                        <div class="sdk-install">
-                            <code>Not available — no Ruby SDK exists</code>
-                        </div>
-                        <div class="sdk-links">
-                            <a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a>
-                            <a href="docs.html">Docs</a>
-                        </div>
-                    </div>
-                </div>
+                <h2>Client options</h2>
+                <p>The bundled Python client, <code>distllm.sdk</code>, and built browser are covered by the recorded real-checkpoint checks. Follow <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">the preview runbook</a>.</p>
+                <p>The <a href="playground.html">request builder</a> generates Python 3.11 standard-library, Node.js 24 and Bash/curl examples. They are executed against an authenticated fixture for JSON and SSE; this check is separate from real-model inference.</p>
+                <p>Additional implementations live in <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/launch/readiness/sdk">the sdk directory</a>. Assess each language, distribution and workflow before depending on it.</p>
             </section>
-
-            <!-- Playground -->
             <section id="playground" class="api-section">
-                <div class="api-section-header">
-                    <h2>API Playground</h2>
-                    <p>Sends a request from your browser to <code>http://localhost:8000</code>. The server always requires an <code>Authorization: Bearer</code> key, and this page does not send one, so the request returns 401 unless you proxy localhost:8000 and inject the header (or allow this origin via <code>DISTLLM_CORS_ALLOWED_ORIGINS</code>).</p>
-                </div>
-
-                <div class="playground-container">
-                    <div class="playground-sidebar">
-                        <div class="playground-field">
-                            <label for="playgroundEndpoint">Endpoint</label>
-                            <select id="playgroundEndpoint">
-                                <option value="/v1/chat/completions">Chat Completions</option>
-                                <option value="/v1/embeddings">Embeddings</option>
-                                <option value="/v1/models">List Models</option>
-                            </select>
-                        </div>
-                        <div class="playground-field">
-                            <label for="playgroundModel">Model</label>
-                            <select id="playgroundModel">
-                                <option value="distributed-llm">distributed-llm (default route)</option>
-                                <option value="meta-llama/Llama-3.1-8B">Llama 3.1 8B</option>
-                                <option value="mistralai/Mistral-7B-v0.3">Mistral 7B</option>
-                            </select>
-                        </div>
-                        <div class="playground-field">
-                            <label for="playgroundTemp">Temperature</label>
-                            <input type="range" id="playgroundTemp" min="0" max="2" step="0.1" value="0.7">
-                            <span class="playground-range-value" id="playgroundTempValue">0.7</span>
-                        </div>
-                        <div class="playground-field">
-                            <label for="playgroundMaxTokens">Max Tokens</label>
-                            <input type="number" id="playgroundMaxTokens" value="100" min="1" max="4096">
-                        </div>
-                        <div class="playground-field">
-                            <label for="playgroundMessages">Messages</label>
-                            <textarea id="playgroundMessages" rows="4">[{"role": "user", "content": "Hello!"}]</textarea>
-                        </div>
-                        <button class="btn btn-primary" id="playgroundSend">Send Request</button>
-                        <button class="btn btn-secondary" id="playgroundShare">Share Link</button>
-                    </div>
-
-                    <div class="playground-response">
-                        <div class="playground-response-header">
-                            <span>Response</span>
-                            <span class="playground-status" id="playgroundStatus"></span>
-                        </div>
-                        <pre class="playground-output" id="playgroundOutput">Click "Send Request" to try the API...</pre>
-                    </div>
-                </div>
+                <h2>Build a request</h2>
+                <p>Choose a message, client language and streaming mode, then run the generated example in your terminal with your local credential.</p>
+                <p><a class="btn btn-primary" href="playground.html">Open request builder</a></p>
+                <p>For live chat, open the browser address printed by the local demo and enter its credential in Settings. <a href="docs.html#quick-start">Follow the complete install-to-answer flow</a>.</p>
+                <h3>Readiness, streaming and errors</h3>
+                <p>Public <code>GET /health</code> checks HTTP liveness. Authenticated <code>GET /ready</code> checks inference readiness, including complete worker coverage and a tokenizer. Wait for readiness before generating.</p>
+                <p>Chat and text completions support JSON and SSE. Set <code>stream</code> to true for <code>data:</code> events, with text in <code>choices[0].delta.content</code> and a final <code>data: [DONE]</code>.</p>
+                <ul>
+                    <li><strong>400:</strong> rejected input or an unknown model ID; inspect the error body.</li>
+                    <li><strong>401 / 403:</strong> missing or invalid credential, or insufficient role.</li>
+                    <li><strong>429:</strong> request or authentication rate limit; inspect retry information.</li>
+                    <li><strong>503:</strong> inference unavailable, including incomplete worker coverage.</li>
+                </ul>
+                <p>Schema limits describe accepted input, not model context capacity or quality. See <a href="docs.html#security">transport setup</a> and <a href="benchmarks.html">the measured validation scope</a>.</p>
             </section>
         </div>
     </main>

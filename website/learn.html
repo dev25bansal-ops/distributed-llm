@@ -5,9 +5,9 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://pypistats.org https://hub.docker.com; object-src 'none'; base-uri 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Learning Hub — DistLLM</title>
-    <meta name="description" content="Learn distributed LLM inference with interactive tutorials, video demos, and architecture deep-dives.">
+    <meta name="description" content="Follow the tested preview: a pinned instruction model, two CPU layer workers, authenticated browser chat, and reproducible shutdown.">
     <meta property="og:title" content="Learning Hub — DistLLM">
-    <meta property="og:description" content="Interactive tutorials, video demos, and architecture deep-dives for distributed LLM inference.">
+    <meta property="og:description" content="Follow the tested preview: a pinned instruction model, two CPU layer workers, authenticated browser chat, and reproducible shutdown.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/learn.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
@@ -15,7 +15,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
     <meta name="twitter:title" content="Learning Hub — DistLLM">
-    <meta name="twitter:description" content="Interactive tutorials, video demos, and architecture deep-dives for distributed LLM inference.">
+    <meta name="twitter:description" content="Follow the tested preview: a pinned instruction model, two CPU layer workers, authenticated browser chat, and reproducible shutdown.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/learn.html">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="css/components.css">
     <link rel="stylesheet" href="css/themes.css">
     <link rel="stylesheet" href="css/advanced.css">
+    <link rel="stylesheet" href="css/preview-reference.css">
     <link rel="stylesheet" href="css/print.css" media="print">
 
     <!-- Structured data -->
@@ -41,7 +42,7 @@
     }
     </script>
 </head>
-<body>
+<body class="preview-reference-page">
     <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
         <symbol id="icon-github" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></symbol>
     </svg>
@@ -49,399 +50,70 @@
     <nav class="nav" role="navigation" aria-label="Main navigation">
         <div class="nav-in">
             <a href="index.html" class="logo"><div class="logo-icon">D</div>dist<b>llm</b></a>
-            <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="learn.html" class="active">Learn</a><a href="index.html#pricing">Pricing</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+            <div class="nav-links"><a href="index.html">Home</a><a href="index.html#features">Features</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a><a href="learn.html" class="active">Learn</a><a href="pricing-compare.html">Evaluation budget</a><a href="https://github.com/dev25bansal-ops/distributed-llm" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="nav-right">
                 <a href="https://github.com/dev25bansal-ops/distributed-llm" class="gh-stars" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><use href="#icon-github"/></svg>Star</a>
-                <a href="https://github.com/dev25bansal-ops/distributed-llm#quick-start" class="nav-cta">Get Started</a>
+                <a href="docs.html#quick-start" class="nav-cta">Get Started</a>
             </div>
         </div>
     </nav>
-    <main id="main">
+    <main id="main" class="reference-page">
         <div class="wrap page">
-            <div class="tag">Learning Hub</div>
-            <h1>Learn Distributed LLM Inference</h1>
-            <p class="subtitle">Interactive tutorials, video demos, and architecture deep-dives to master distributed AI infrastructure.</p>
-
-            <!-- Learning Paths -->
-            <div class="learn-paths">
-                <div class="learn-path">
-                    <div class="learn-path-icon">🌱</div>
-                    <h2>Beginner</h2>
-                    <p>Get started with DistLLM in 10 minutes</p>
-                    <a href="#tutorial-quickstart" class="learn-path-link">Start Learning →</a>
-                </div>
-                <div class="learn-path">
-                    <div class="learn-path-icon">🔧</div>
-                    <h2>Intermediate</h2>
-                    <p>Multi-node clusters and optimization</p>
-                    <a href="#tutorial-multinode" class="learn-path-link">Start Learning →</a>
-                </div>
-                <div class="learn-path">
-                    <div class="learn-path-icon">🏗️</div>
-                    <h2>Advanced</h2>
-                    <p>Architecture deep-dives and custom backends</p>
-                    <a href="#architecture" class="learn-path-link">Start Learning →</a>
-                </div>
-            </div>
-
-            <!-- Interactive Tutorials -->
-            <section id="tutorials" class="learn-section">
-                <div class="learn-section-header">
-                    <h2>Interactive Tutorials</h2>
-                    <p>Step-by-step guided walkthroughs with embedded terminals.</p>
-                </div>
-
-                <div class="tutorial-grid">
-                    <!-- Tutorial 1: Quick Start -->
-                    <div id="tutorial-quickstart" class="tutorial-card">
-                        <div class="tutorial-header">
-                            <div class="tutorial-meta">
-                                <span class="tutorial-level beginner">Beginner</span>
-                                <span class="tutorial-time">10 min</span>
-                            </div>
-                            <h3>Quick Start: Your First Cluster</h3>
-                            <p>Install DistLLM and run your first distributed inference in 10 minutes.</p>
-                        </div>
-                        <div class="tutorial-steps">
-                            <div class="tutorial-step">
-                                <div class="step-number">1</div>
-                                <div class="step-content">
-                                    <h4>Install DistLLM</h4>
-                                    <div class="terminal" id="terminal1">
-                                        <div class="terminal-header">
-                                            <span class="terminal-title">Terminal</span>
-                                            <button class="terminal-copy" data-copy="pip install &quot;distributed-llm[cli,self-hosted]&quot;">Copy</button>
-                                        </div>
-                                        <div class="terminal-body">
-                                            <div class="terminal-line">
-                                                <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">pip install "distributed-llm[cli,self-hosted]"</span>
-                                            </div>
-                                            <div class="terminal-output">
-Collecting distributed-llm
-  Downloading distributed_llm-0.6.2.2-py3-none-any.whl
-Installing collected packages: distributed-llm
-Successfully installed distributed-llm-0.6.2.2
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <p style="font-size:13px;opacity:.8;margin-top:8px">Include <code>[cli]</code> for the <code>distllm</code> command (typer/rich) and <code>[self-hosted]</code> for torch/transformers. Authentication is always on: set <code>export API_KEY="choose-a-secret-value"</code> before starting the server; there is no <code>--no-auth</code> bypass.</p>
-                                </div>
-                            </div>
-                            <div class="tutorial-step">
-                                <div class="step-number">2</div>
-                                <div class="step-content">
-                                    <h4>Start the Coordinator</h4>
-                                    <div class="terminal">
-                                        <div class="terminal-header">
-                                            <span class="terminal-title">Terminal</span>
-                                            <button class="terminal-copy" data-copy="export API_KEY=&quot;choose-a-secret-value&quot; &amp;&amp; distllm cluster start --model Qwen/Qwen2.5-3B --local">Copy</button>
-                                        </div>
-                                        <div class="terminal-body">
-                                            <div class="terminal-line">
-                                                <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">export API_KEY="choose-a-secret-value"</span>
-                                            </div>
-                                            <div class="terminal-line">
-                                                <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">distllm cluster start --model Qwen/Qwen2.5-3B --local</span>
-                                            </div>
-                                            <div class="terminal-output">
-[INFO] Starting coordinator on port 50050
-[INFO] Loading model Qwen/Qwen2.5-3B...  <span style="opacity:.6">(illustrative)</span>
-[INFO] Model loaded in 12.3s
-[INFO] API server running on http://localhost:8000
-[INFO] Ready for connections!
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="tutorial-step">
-                                <div class="step-number">3</div>
-                                <div class="step-content">
-                                    <h4>Test It!</h4>
-                                    <div class="terminal">
-                                        <div class="terminal-header">
-                                            <span class="terminal-title">Terminal</span>
-                                            <button class="terminal-copy" data-copy="curl http://localhost:8000/v1/chat/completions \
-  -H &quot;Content-Type: application/json&quot; \
-  -H &quot;Authorization: Bearer $API_KEY&quot; \
-  -d &#39;{&quot;model&quot;:&quot;Qwen/Qwen2.5-3B&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello!&quot;}]}&#39;">Copy</button>
-                                        </div>
-                                        <div class="terminal-body">
-                                            <div class="terminal-line">
-                                                <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">curl http://localhost:8000/v1/chat/completions \</span>
-                                            </div>
-                                            <div class="terminal-line">
-                                                <span class="terminal-cmd">  -H "Content-Type: application/json" \</span>
-                                            </div>
-                                            <div class="terminal-line">
-                                                <span class="terminal-cmd">  -H "Authorization: Bearer $API_KEY" \</span>
-                                            </div>
-                                            <div class="terminal-line">
-                                                <span class="terminal-cmd">  -d '{"model":"Qwen/Qwen2.5-3B","messages":[{"role":"user","content":"Hello!"}]}'</span>
-                                            </div>
-                                            <div class="terminal-output">
-{
-  "choices": [{
-    "message": {
-      "role": "assistant",
-      "content": "Hello! How can I help you today?"
-    }
-  }],
-  "usage": {"prompt_tokens": 10, "completion_tokens": 9}
-}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="tutorial-complete">
-                            <span class="complete-icon">🎉</span>
-                            <span>Congratulations! You've set up your first DistLLM cluster.</span>
-                        </div>
-                    </div>
-
-                    <!-- Tutorial 2: Multi-Node -->
-                    <div id="tutorial-multinode" class="tutorial-card">
-                        <div class="tutorial-header">
-                            <div class="tutorial-meta">
-                                <span class="tutorial-level intermediate">Intermediate</span>
-                                <span class="tutorial-time">20 min</span>
-                            </div>
-                            <h3>Multi-Node Cluster Setup</h3>
-                            <p>Connect multiple machines for distributed inference with pipeline parallelism.</p>
-                        </div>
-                        <div class="tutorial-steps">
-                            <div class="tutorial-step">
-                                <div class="step-number">1</div>
-                                <div class="step-content">
-                                    <h4>Start Coordinator (Machine 1)</h4>
-                                    <div class="terminal">
-                                        <div class="terminal-header">
-                                            <span class="terminal-title">Machine 1</span>
-                                        </div>
-                                        <div class="terminal-body">
-                                            <div class="terminal-line">
-                                                <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">distllm cluster start --model meta-llama/Llama-3.1-70B --port 50050</span>
-                                            </div>
-                                            <div class="terminal-output">
-[INFO] Coordinator started on 0.0.0.0:50050
-[INFO] Waiting for workers to connect...
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="tutorial-step">
-                                <div class="step-number">2</div>
-                                <div class="step-content">
-                                    <h4>Join Workers (Machine 2-4)</h4>
-                                    <div class="terminal">
-                                        <div class="terminal-header">
-                                            <span class="terminal-title">Machine 2</span>
-                                        </div>
-                                        <div class="terminal-body">
-                                            <div class="terminal-line">
-                                                <span class="terminal-prompt">$</span>
-                                                <span class="terminal-cmd">distllm cluster join --coordinator 192.168.1.100:50050</span>
-                                            </div>
-                                            <div class="terminal-output">
-[INFO] Connected to coordinator at 192.168.1.100:50050
-[INFO] Assigned layers 0-15 (RTX 4090, 24GB VRAM)
-[INFO] Ready for inference!
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <div class="tag">Engineering preview walkthrough</div>
+            <h1>Run your first layer pipeline</h1>
+            <p class="subtitle">Use one computer, a pinned instruction model and two CPU workers to follow a request from browser to answer.</p>
+            <p>This walkthrough follows <code>launch/readiness</code>. Use <a href="docs.html#installation">the preview installation and exact dependencies</a>. The published 0.7.0 package does not contain these changes. First-run download and startup time depend on your computer and network.</p>
+            <nav class="api-nav" aria-label="Walkthrough sections">
+                <a href="#tutorial-quickstart" class="api-nav-item">Run the demo</a>
+                <a href="#architecture" class="api-nav-item">Trace a request</a>
+                <a href="#tutorial-multinode" class="api-nav-item">Plan a network pilot</a>
+                <a href="#videos" class="api-nav-item">Record a walkthrough</a>
+            </nav>
+            <section id="tutorials" class="api-section">
+                <h2 id="tutorial-quickstart">Run the demo</h2>
+                <ol class="walkthrough-steps">
+                    <li><h3>Prepare the preview</h3><p>Clone <code>launch/readiness</code>, create and activate a Python 3.11 environment, and install the pinned CPU dependencies using <a href="docs.html#installation">the installation guide</a>. Keep the same model cache for offline use.</p></li>
+                    <li><h3>Build and launch</h3><p>With Node.js 24 available, run these commands from the repository root:</p>
+                        <pre tabindex="0" role="region" aria-label="Build and launch commands"><code>npm ci --prefix tauri
+python scripts/build_demo_ui.py
+python scripts/run_demo.py --built-ui tauri/dist</code></pre>
+                        <p>The launcher waits for the API and both workers to become ready, then prints the browser address. It writes a temporary credential under <code>.distllm/demo/api-key</code>.</p></li>
+                    <li><h3>Connect the browser</h3><p>Open the printed address. In Settings, enter the launcher credential, leave API Endpoint empty and save. A wrong key shows a connection error; correct it and save again. Keep the credential out of screen recordings.</p></li>
+                    <li><h3>Ask the recorded question</h3><p>In Chat, clear System Prompt, set Temperature to <strong>0</strong> and Max Tokens to <strong>32</strong>. Ask: <strong>What is the capital of France? Answer in one sentence.</strong></p>
+                        <p>The recorded answer is <strong>The capital of France is Paris.</strong> This small-model check establishes the integration path; assess your own workload separately.</p></li>
+                    <li><h3>Inspect and stop</h3><p>In Cluster, inspect the two workers and their layer ranges. Return to the launcher terminal and press Ctrl+C. It stops its owned processes and removes the temporary credential. Logs and a session record remain under <code>.distllm/demo/</code>.</p></li>
+                </ol>
+                <p>For a terminal client, use <a href="playground.html">the authenticated request builder</a>. For preparation, offline startup and troubleshooting, follow <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">the complete demo runbook</a>.</p>
             </section>
-
-            <!-- Video Demos -->
-            <section id="videos" class="learn-section">
-                <div class="learn-section-header">
-                    <h2>Video Demos</h2>
-                    <p>Watch step-by-step video tutorials and demos.</p>
-                </div>
-
-                <div class="video-grid">
-                    <div class="video-card">
-                        <div class="video-thumbnail">
-                            <div class="video-play">▶</div>
-                            <div class="video-duration">12:34</div>
-                        </div>
-                        <div class="video-info">
-                            <h3>Getting Started with DistLLM</h3>
-                            <p>Complete walkthrough from installation to first inference.</p>
-                            <span class="video-meta">Beginner · June 2026</span>
-                        </div>
-                    </div>
-                    <div class="video-card">
-                        <div class="video-thumbnail">
-                            <div class="video-play">▶</div>
-                            <div class="video-duration">18:45</div>
-                        </div>
-                        <div class="video-info">
-                            <h3>Multi-Node Pipeline Parallelism</h3>
-                            <p>Deep-dive into how DistLLM splits models across GPUs.</p>
-                            <span class="video-meta">Intermediate · May 2026</span>
-                        </div>
-                    </div>
-                    <div class="video-card">
-                        <div class="video-thumbnail">
-                            <div class="video-play">▶</div>
-                            <div class="video-duration">25:10</div>
-                        </div>
-                        <div class="video-info">
-                            <h3>Production Deployment Guide</h3>
-                            <p>Security, monitoring, and scaling for production workloads.</p>
-                            <span class="video-meta">Advanced · May 2026</span>
-                        </div>
-                    </div>
-                </div>
+            <section id="architecture" class="api-section">
+                <h2>Trace a request</h2>
+                <p>The verified model is <code>HuggingFaceTB/SmolLM2-135M-Instruct</code> at revision <code>12fd25f77366fa6b3b4b768ec3050bf629380bac</code>. All components below run on the same computer.</p>
+                <ol class="request-flow" aria-label="Verified request path">
+                    <li><strong>Browser</strong><span>Sends authenticated chat and reads the streamed response.</span></li>
+                    <li><strong>Coordinator</strong><span>Checks permission and complete worker coverage, tokenizes the prompt and dispatches layer execution.</span></li>
+                    <li><strong>CPU worker 1</strong><span>Executes layers 0–14.</span></li>
+                    <li><strong>CPU worker 2</strong><span>Executes layers 15–29.</span></li>
+                    <li><strong>Coordinator → browser</strong><span>Generates the next token and streams text back to the client.</span></li>
+                </ol>
+                <p>The model's generated text agrees between the recorded local and two-worker runs. Stopping a required worker makes inference unavailable; the verifier checks refusal and recovery after restart.</p>
+                <p>Synchronous distributed decoding currently recomputes the prefix when a complete worker KV cache is unavailable. Loading a worker may materialize the full checkpoint before extracting layers. Measure latency and peak memory for any larger model. Tensor and sequence parallelism are outside this walkthrough's validated scope.</p>
+                <p>Review <a href="benchmarks.html">the correctness and bounded load observations</a>. Distributed speedup and pooled capacity across independent devices remain unmeasured.</p>
             </section>
-
-            <!-- Architecture Deep-Dive -->
-            <section id="architecture" class="learn-section">
-                <div class="learn-section-header">
-                    <h2>Architecture Deep-Dive</h2>
-                    <p>Animated explainers of distributed inference concepts.</p>
-                </div>
-
-                <div class="arch-explainers">
-                    <!-- Pipeline Parallelism -->
-                    <div class="arch-explainer">
-                        <div class="explainer-header">
-                            <h3>Pipeline Parallelism</h3>
-                            <p>How DistLLM splits model layers across GPUs in a pipeline.</p>
-                        </div>
-                        <div class="explainer-animation" id="pipelineAnimation">
-                            <div class="pipeline-demo">
-                                <div class="pipeline-stage">
-                                    <div class="stage-gpu">GPU 0</div>
-                                    <div class="stage-layers">Layers 0-7</div>
-                                    <div class="stage-token" id="token1">Token</div>
-                                </div>
-                                <div class="pipeline-arrow">→</div>
-                                <div class="pipeline-stage">
-                                    <div class="stage-gpu">GPU 1</div>
-                                    <div class="stage-layers">Layers 8-15</div>
-                                    <div class="stage-token" id="token2"></div>
-                                </div>
-                                <div class="pipeline-arrow">→</div>
-                                <div class="pipeline-stage">
-                                    <div class="stage-gpu">GPU 2</div>
-                                    <div class="stage-layers">Layers 16-23</div>
-                                    <div class="stage-token" id="token3"></div>
-                                </div>
-                                <div class="pipeline-arrow">→</div>
-                                <div class="pipeline-stage">
-                                    <div class="stage-gpu">GPU 3</div>
-                                    <div class="stage-layers">Layers 24-31</div>
-                                    <div class="stage-token" id="token4"></div>
-                                </div>
-                            </div>
-                            <button class="explainer-play" id="pipelinePlay">▶ Play Animation</button>
-                        </div>
-                        <div class="explainer-text">
-                            <h4>How It Works</h4>
-                            <p>Pipeline parallelism splits the model into sequential stages, each running on a different GPU. Tokens flow through the pipeline:</p>
-                            <ol>
-                                <li><strong>Stage 1 (GPU 0)</strong>: Processes layers 0-7, passes hidden states to next stage</li>
-                                <li><strong>Stage 2 (GPU 1)</strong>: Processes layers 8-15, continues the pipeline</li>
-                                <li><strong>Stage 3 (GPU 2)</strong>: Processes layers 16-23</li>
-                                <li><strong>Stage 4 (GPU 3)</strong>: Processes layers 24-31, produces output token</li>
-                            </ol>
-                            <p><strong>Trade-off</strong>: scaling is real but sub-linear. A reported measurement (not re-confirmed in this repository — see <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/master/docs/BENCHMARKS.md#throughput-benchmarks" target="_blank" rel="noopener noreferrer">BENCHMARKS.md</a>) puts 2 nodes at 1.66× throughput (83.2% efficiency) over 1&nbsp;GbE; we have not measured 4 GPUs. Expect gains to depend heavily on interconnect.</p>
-                        </div>
-                    </div>
-
-                    <!-- Tensor Parallelism -->
-                    <div class="arch-explainer">
-                        <div class="explainer-header">
-                            <h3>Tensor Parallelism</h3>
-                            <p>Splitting individual layers across multiple GPUs.</p>
-                        </div>
-                        <div class="explainer-animation">
-                            <div class="tensor-demo">
-                                <div class="tensor-layer">
-                                    <div class="tensor-gpu">
-                                        <div class="tensor-part" style="background: var(--green);"></div>
-                                        <span>GPU 0</span>
-                                    </div>
-                                    <div class="tensor-gpu">
-                                        <div class="tensor-part" style="background: var(--blue);"></div>
-                                        <span>GPU 1</span>
-                                    </div>
-                                    <div class="tensor-gpu">
-                                        <div class="tensor-part" style="background: var(--amber);"></div>
-                                        <span>GPU 2</span>
-                                    </div>
-                                    <div class="tensor-gpu">
-                                        <div class="tensor-part" style="background: var(--red);"></div>
-                                        <span>GPU 3</span>
-                                    </div>
-                                </div>
-                                <div class="tensor-label">Single Layer (e.g., Attention)</div>
-                            </div>
-                        </div>
-                        <div class="explainer-text">
-                            <h4>How It Works</h4>
-                            <p>Tensor parallelism splits individual matrix multiplications across GPUs. Each GPU computes a portion of the layer:</p>
-                            <ul>
-                                <li><strong>Column Parallel</strong>: Split weight matrix columns across GPUs</li>
-                                <li><strong>Row Parallel</strong>: Split weight matrix rows across GPUs</li>
-                                <li><strong>AllReduce</strong>: Combine results after each layer</li>
-                            </ul>
-                            <p><strong>Best for</strong>: GPUs with high-bandwidth interconnect (NVLink, InfiniBand).</p>
-                        </div>
-                    </div>
-
-                    <!-- Sequence Parallelism -->
-                    <div class="arch-explainer">
-                        <div class="explainer-header">
-                            <h3>Sequence Parallelism</h3>
-                            <p>Processing different parts of the input sequence in parallel.</p>
-                        </div>
-                        <div class="explainer-animation">
-                            <div class="sequence-demo">
-                                <div class="sequence-input">
-                                    <div class="seq-token" style="background: var(--green);">The</div>
-                                    <div class="seq-token" style="background: var(--green);">quick</div>
-                                    <div class="seq-token" style="background: var(--green);">brown</div>
-                                    <div class="seq-token" style="background: var(--blue);">fox</div>
-                                    <div class="seq-token" style="background: var(--blue);">jumps</div>
-                                    <div class="seq-token" style="background: var(--blue);">over</div>
-                                    <div class="seq-token" style="background: var(--amber);">the</div>
-                                    <div class="seq-token" style="background: var(--amber);">lazy</div>
-                                    <div class="seq-token" style="background: var(--amber);">dog</div>
-                                </div>
-                                <div class="sequence-gpus">
-                                    <span>GPU 0</span>
-                                    <span>GPU 1</span>
-                                    <span>GPU 2</span>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="explainer-text">
-                            <h4>How It Works</h4>
-                            <p>Sequence parallelism splits the input sequence across GPUs. Each GPU processes a different part of the sequence:</p>
-                            <ul>
-                                <li><strong>Long sequences</strong>: Split 8K+ token sequences across 4 GPUs</li>
-                                <li><strong>KV Cache</strong>: Each GPU maintains KV cache for its sequence portion</li>
-                                <li><strong>Communication</strong>: Minimal inter-GPU communication required</li>
-                            </ul>
-                            <p><strong>Best for</strong>: Long-context inference (8K-128K tokens).</p>
-                        </div>
-                    </div>
-                </div>
+            <section id="tutorial-multinode" class="api-section">
+                <h2>Plan a network pilot</h2>
+                <p>Independent physical-machine operation remains a launch gate. The current available demonstration uses one computer. Before attempting a network pilot:</p>
+                <ul>
+                    <li>Select a representative workload, checkpoint revision and explicit quality and latency targets.</li>
+                    <li>Measure each worker's loading peak, available memory and complete layer coverage.</li>
+                    <li>Configure reachable bind and advertised addresses, authentication and verified TLS using <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/TLS_DEPLOYMENT.md">the transport guide</a>.</li>
+                    <li>Verify local-versus-distributed output, JSON/SSE clients, readiness, worker failure and recovery on that exact hardware.</li>
+                </ul>
+                <p><a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md">Track the remaining launch gates</a> and <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/YC_STARTUP_PACKAGE.md">prepare the pilot and founder brief</a>.</p>
+            </section>
+            <section id="videos" class="api-section">
+                <h2>Record a walkthrough</h2>
+                <p>Use the running local app to show credential entry, the streamed answer and both worker ranges. The runbook documents repeatable browser checks and recording. Narration and an investor presentation still need preparation; this page does not host a published tutorial video.</p>
+                <p>State the checkpoint, commit and hardware used. Show the measured results and identify what the next customer pilot will test.</p>
             </section>
         </div>
     </main>
@@ -455,6 +127,5 @@ Successfully installed distributed-llm-0.6.2.2
             </div>
         </div>
     </footer>
-    <script type="module" src="js/learn-page.js"></script>
 </body>
 </html>

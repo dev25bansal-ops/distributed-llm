@@ -1,0 +1,216 @@
+{
+  "passed": true,
+  "run_id": 52641286513,
+  "source_commit": "eb0fde3366c0a4bcb75a259e642498b56aaed12d",
+  "scope": "Two CPU layer-worker processes on each hosted computer; independent physical-device networking is not covered",
+  "platforms": {
+    "ubuntu": {
+      "serving_regressions": 353,
+      "isolated_rate_limit_cases": 25,
+      "isolated_owned_process_regression": 1,
+      "inference_reports": {
+        "report.json": {
+          "sha256": "3868a25d3dd2ed77f2602a21568c6b2fede7ea8ce54bd078495f531b98b2bd42",
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            10.499,
+            29.417
+          ]
+        },
+        "instruction/report.json": {
+          "sha256": "5c4e6b7e5960b745b32137e3e51666e47629665c24606c1f1866f824504a1130",
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            9.433,
+            28.853
+          ]
+        },
+        "proxy/report.json": {
+          "sha256": "7fc76b1a5ab4e3f6f7c7397165d2f9d3172ef2a399bafe2df371ee7eb90784d6",
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            12.216,
+            38.721
+          ]
+        },
+        "proxy-instruction/report.json": {
+          "sha256": "c8f618a71f752e054e68adfc0ba523412e27cc2baee97f040eb40c969df50b78",
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            21.032,
+            79.262
+          ]
+        }
+      },
+      "browser_reports": {
+        "ui/report.json": {
+          "sha256": "03bffe8aff9eaf5b4e6341a0f3341628a3c6e3770b9d6b32f5efce1de8c86661",
+          "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+          "worker_layers": [
+            "0-3",
+            "4-7"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:00:59.525Z"
+          },
+          "recording_sha256": "6ffe078d3b6dcd4f4dbb5792749110f496807dd543425e69cc21152d0a16c9ed",
+          "recording_bytes": 724949
+        },
+        "ui-instruction/report.json": {
+          "sha256": "6a70b1db758d1bdbf1d2af5add26988a9dd075a38c90c8f15f988017fea70fdc",
+          "completion": "The capital of France is Paris.",
+          "worker_layers": [
+            "0-14",
+            "15-29"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:01:19.656Z"
+          }
+        },
+        "proxy/distributed/browser/report.json": {
+          "sha256": "59cd639db1d2cdcb83bbe63b205522bc0df05a5ade5edb9ed575b7d40d329dd4",
+          "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+          "worker_layers": [
+            "0-3",
+            "4-7"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:01:57.201Z"
+          }
+        },
+        "proxy-instruction/distributed/browser/report.json": {
+          "sha256": "39fb75f3f785fbe3687381600f62160a2006bb62b4e1875b20bf869c060b2abc",
+          "completion": "The capital of France is Paris.",
+          "worker_layers": [
+            "0-14",
+            "15-29"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:03:41.685Z"
+          },
+          "recording_sha256": "62c2441dcc5793a156c84c5bebb304c843e0be566a48485b134b27a4d1732bcd",
+          "recording_bytes": 472676
+        }
+      }
+    },
+    "windows": {
+      "serving_regressions": 353,
+      "isolated_rate_limit_cases": 25,
+      "isolated_owned_process_regression": 1,
+      "inference_reports": {
+        "report.json": {
+          "sha256": "b0c5f97907abbd499dd549dbe4c91db4806f8d1fc4558374a30d8f795f2af030",
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            13.75,
+            43.094
+          ]
+        },
+        "instruction/report.json": {
+          "sha256": "5b312553621bbe204a5dc73210f8f775a2bef1c1b26d717250a0a213857a6941",
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            21.078,
+            44.282
+          ]
+        },
+        "proxy/report.json": {
+          "sha256": "eb6428417ff560ccb0e13c97383188efea13b574c4931de7932ebe44302c0f9c",
+          "model": "roneneldan/TinyStories-1M",
+          "revision": "77f1b168e219585646439073245fe87e56b3023e",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            16.766,
+            63.39
+          ]
+        },
+        "proxy-instruction/report.json": {
+          "sha256": "975dc72b419ba3433f85c066cd0c070d6a831e55b11d7ee04db61f4bfe7d78cc",
+          "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+          "local_distributed_greedy_match": true,
+          "elapsed_seconds": [
+            27.109,
+            103.031
+          ]
+        }
+      },
+      "browser_reports": {
+        "ui/report.json": {
+          "sha256": "7cd4bd6dde0963795d13df2c88d0f7c49b2755d60c832906cd89ae1293b1fc9c",
+          "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+          "worker_layers": [
+            "0-3",
+            "4-7"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:06:22.818Z"
+          },
+          "recording_sha256": "1b6a1f4c6777ea3adfbb56206c1b1d2e6f35601ea44da0412fa0bef5facd5fa5",
+          "recording_bytes": 889478
+        },
+        "ui-instruction/report.json": {
+          "sha256": "543495c99227bb18b6ad34faad2973e05269bfa08e0dd09dfb5fbbd2cbafc6cd",
+          "completion": "The capital of France is Paris.",
+          "worker_layers": [
+            "0-14",
+            "15-29"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:06:49.039Z"
+          }
+        },
+        "proxy/distributed/browser/report.json": {
+          "sha256": "e59243f7e688d9f2f020abc83a3b337415e432db88c919775c2b335fe593c82d",
+          "completion": ", there was a little girl named Lily. She loved to play outside and explore",
+          "worker_layers": [
+            "0-3",
+            "4-7"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:07:50.990Z"
+          }
+        },
+        "proxy-instruction/distributed/browser/report.json": {
+          "sha256": "321bb79219d2084ac54344a9f3e56b219d433b67fa4cfabc3891af2b6daef4ea",
+          "completion": "The capital of France is Paris.",
+          "worker_layers": [
+            "0-14",
+            "15-29"
+          ],
+          "final_phase": {
+            "phase": "browser closed",
+            "at": "2026-12-30T00:10:02.369Z"
+          },
+          "recording_sha256": "5a0a2c000a88821ff6c7c9c0186ddff38c655e15c4a8d6164471173b0e0c0540",
+          "recording_bytes": 627769
+        }
+      }
+    }
+  },
+  "limits": [
+    "Chromium uses an exception restricted to the temporary server SPKI; Python separately checks strict certificate CA and name refusal",
+    "Earlier local instruction proxy timeouts remain failures; these are new hosted runs",
+    "Broad CI run 52641286537 passed; the separate container API workflow timed out transferring its image before testing",
+    "Public hosting, independent devices, capacity and customer workflow quality remain unverified"
+  ]
+}

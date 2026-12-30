@@ -23,6 +23,7 @@ from distllm.core.request_replay import DeterministicMode, RequestReplayBuffer, 
 from distllm.core.spec_verify import accept_token
 from distllm.core.token_generator import TokenGenerator
 from distllm.dist.latency import LatencyTracker
+from distllm.dist.pipeline.decode import pipeline_decode_input
 from distllm.dist.reputation import ReputationSystem
 from distllm.dist.straggler import StragglerDetector
 from distllm.errors import ConfigError
@@ -784,7 +785,7 @@ class InferenceEngine:
 
             for step in range(max_new_tokens):
                 if step > 0:
-                    step_input = generated_ids[:, pos-1:pos]
+                    step_input = pipeline_decode_input(generated_ids[:, :pos], node_kv_caches)
                     try:
                         logits = self._pipeline.run_pipeline(
                             step_input, node_kv_caches, request_id=gen_id,

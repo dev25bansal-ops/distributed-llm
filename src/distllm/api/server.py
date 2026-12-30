@@ -317,6 +317,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         # API versioning: tag versioned paths with the API version
         path = request.url.path
+        if path.startswith(("/v1/account", "/v1/team/", "/v1/conversations", "/v1/auth/invitation")):
+            # Include authentication/validation/storage rejections as well as
+            # successful responses; personal history and bearer exchanges
+            # must not enter a shared browser/proxy cache.
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
         for ver_prefix, ver_date in _API_VERSIONS.items():
             if path.startswith(f"/{ver_prefix}/"):
                 response.headers[_API_VERSION_HEADER] = ver_date
@@ -857,6 +863,12 @@ app.include_router(metrics_history_router)
 # prior regression left the router defined but never included, so every
 # /v1/api-keys request 404'd on the real server.
 app.include_router(api_keys_router)
+from .routes.team import router as team_router
+
+app.include_router(team_router)
+from .routes.conversation_generation import router as conversation_generation_router
+
+app.include_router(conversation_generation_router)
 
 # ── Routers mounted after the 2026-11-05 API-audit reconciliation ─────────
 # Each of these was previously defined in routes/ but never passed to
@@ -2003,6 +2015,8 @@ def main() -> None:
     parser.add_argument("--dtype", type=str, default=None, help="Model dtype (overrides config)")
     parser.add_argument("--local", action="store_true", help="Load model locally")
     parser.add_argument("--config", type=str, default=None, help="Path to config.yaml file")
+    parser.add_argument("--ui-dir", type=str, default=None,
+        help="Serve a built browser UI directory at /app/ (build with base /app/)")
     parser.add_argument("--debug", action="store_true", help="Enable debug mode with tensor shape logging")
     parser.add_argument("--validate-config", action="store_true", help="Validate configuration at startup and exit")
     parser.add_argument("--verify-plugins", action="store_true", help="Require SHA-256 hash verification for all plugins (fail-closed)")
@@ -2033,6 +2047,22 @@ def main() -> None:
     state.verify_plugins = getattr(args, "verify_plugins", False)
 
     settings = _load_settings(args)
+    serving_app = app
+    if args.ui_dir:
+        from .web_ui import with_web_ui
+
+        # Fail before initializing the model or coordinator.
+        serving_app = with_web_ui(app, args.ui_dir)
+    config = _build_uvicorn_config(
+        serving_app,
+        host=settings.coordinator.host,
+        port=settings.coordinator.api_port,
+        workers=args.workers,
+        limit_concurrency=args.limit_concurrency,
+        backlog=args.backlog,
+        timeout_keep_alive=args.timeout_keep_alive,
+        tls=getattr(settings, "tls", None),
+    )
 
     if args.debug:
         set_debug_mode(True)
@@ -2084,29 +2114,34 @@ def main() -> None:
             if in_flight > 0:
                 logger.info(f"Waiting for {in_flight} in-flight request(s) to complete...")
                 await asyncio.sleep(min(in_flight * 0.5, 10.0))
+        try:
+            await asyncio.to_thread(coord.stop)
+        finally:
+            node_server = getattr(coord, "_node_server", None)
+            if node_server is not None:
+                await asyncio.to_thread(node_server.stop)
         logger.info("Shutdown complete")
 
     # Register graceful shutdown handler via FastAPI lifespan (the legacy
     # `app.add_event_handler` was removed in Starlette >=0.40).
     import contextlib
 
+    # Keep the application's observability, plugins and metrics broadcaster.
+    # Replacing this context with only a yield silently skipped all startup
+    # hooks for every console-script/cluster launcher.
+    application_lifespan = app.router.lifespan_context
+
     @contextlib.asynccontextmanager
     async def _lifespan(_app):
-        yield
-        await _shutdown()
+        async with application_lifespan(_app) as lifespan_state:
+            try:
+                yield lifespan_state
+            finally:
+                await _shutdown()
 
     _app_obj = app
     _app_obj.router.lifespan_context = _lifespan
 
-    config = _build_uvicorn_config(
-        app,
-        host=settings.coordinator.host,
-        port=settings.coordinator.api_port,
-        workers=args.workers,
-        limit_concurrency=args.limit_concurrency,
-        backlog=args.backlog,
-        timeout_keep_alive=args.timeout_keep_alive,
-    )
     server = uvicorn.Server(config)
     server.run()
 

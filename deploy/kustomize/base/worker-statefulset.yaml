@@ -65,6 +65,8 @@ spec:
                   key: cluster-key
                   optional: true
           args:
+            - --host
+            - "0.0.0.0"
             - --node-id
             - $(POD_NAME)
             - --coordinator-host

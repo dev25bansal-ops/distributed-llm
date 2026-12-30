@@ -1,5 +1,7 @@
 import type { ChatMessage, ChatOptions, InferenceMetrics } from "../types";
 import { streamChatCompletion } from "../api";
+import { settingsStore } from "./settings-store";
+import { teamSession } from "../team-session";
 
 type ChatStoreData = {
   messages: ChatMessage[];
@@ -19,30 +21,9 @@ const DEFAULT_OPTIONS: ChatOptions = {
   system_prompt: "You are a helpful assistant.",
 };
 
-const STORAGE_KEY = "distllm-chat-history";
-
-function loadMessages(): ChatMessage[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      return JSON.parse(raw);
-    }
-  } catch {
-    // ignore
-  }
-  return [];
-}
-
-function saveMessages(messages: ChatMessage[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-100)));
-  } catch {
-    // ignore
-  }
-}
-
 let data: ChatStoreData = {
-  messages: loadMessages(),
+  // Unowned legacy localStorage history is deliberately not imported.
+  messages: [],
   options: { ...DEFAULT_OPTIONS },
   streaming: false,
   metrics: null,
@@ -96,7 +77,6 @@ export const chatStore = {
     data.streaming = true;
     data.metrics = null;
     data.error = null;
-    saveMessages(data.messages);
     notify();
 
     const controller = new AbortController();
@@ -109,22 +89,24 @@ export const chatStore = {
         content: data.options.system_prompt,
         timestamp: 0,
       };
-      const all = [systemMsg, ...data.messages.filter((m) => m.id !== assistantMsg.id)];
+      const history = data.messages.filter((m) => m.id !== assistantMsg.id);
+      const all = data.options.system_prompt.trim() ? [systemMsg, ...history] : history;
       return all;
     };
 
     streamChatCompletion(baseUrl, buildMessages(), data.options, {
       onToken: (token) => {
+        if (data.abortController !== controller) return;
         const msgs = [...data.messages];
         const last = msgs[msgs.length - 1];
         if (last && last.role === "assistant") {
           msgs[msgs.length - 1] = { ...last, content: last.content + token };
           data.messages = msgs;
-          saveMessages(data.messages);
           notify();
         }
       },
       onDone: (metrics) => {
+        if (data.abortController !== controller) return;
         data.streaming = false;
         data.abortController = null;
         data.metrics = {
@@ -134,10 +116,10 @@ export const chatStore = {
           total_tokens: metrics.total_tokens,
           total_time: metrics.total_time,
         };
-        saveMessages(data.messages);
         notify();
       },
       onError: (error) => {
+        if (data.abortController !== controller) return;
         data.streaming = false;
         data.abortController = null;
         data.error = error;
@@ -164,7 +146,6 @@ export const chatStore = {
     data.messages = [];
     data.metrics = null;
     data.error = null;
-    saveMessages(data.messages);
     notify();
   },
 
@@ -177,3 +158,13 @@ export const chatStore = {
     return { ...data.options };
   },
 };
+
+let savedConnection = "";
+settingsStore.subscribe((settings) => {
+  const next = JSON.stringify([settings.apiEndpoint, settings.apiKey]);
+  if (next !== savedConnection) {
+    savedConnection = next;
+    chatStore.stop(); chatStore.clearMessages();
+  }
+});
+teamSession.subscribe(() => { chatStore.stop(); chatStore.clearMessages(); });

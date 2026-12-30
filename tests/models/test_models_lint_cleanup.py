@@ -13,16 +13,14 @@ Each test pins the *behavior* behind one behavior-preserving lint fix:
   layers proportionally to profiled throughput with largest-remainder and
   always returns valid contiguous ranges (see ``TestFindOptimalPartition``).
 * ``partitioner.py`` SIM110 — same allowlist semantics as partition_planner.
-* ``partitioner.py`` SIM118 — the safetensors loaders still enumerate every
-  tensor key (``safe_open`` is not iterable, so the keys list must be kept).
+* ``partitioner.py`` SIM118 — real checkpoint key enumeration is covered in
+  ``test_selective_checkpoint_loading.py``.
 * ``partitioner.py`` F841 — ``forward()`` unchanged by dropping the dead
   ``batch_size`` local.
 """
 
 from __future__ import annotations
 
-import contextlib
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -324,92 +322,8 @@ class TestAllocateLayerCounts:
                     assert all(c >= 1 for c in counts)
 
 
-# ---------------------------------------------------------------------------
-# SIM118 — safetensors key iteration still loads every needed tensor
-# ---------------------------------------------------------------------------
-
-def _write_safetensors(path: Path, tensors: dict[str, torch.Tensor]) -> None:
-    from safetensors.torch import save_file
-    save_file(tensors, str(path))
-
-
-class TestSafetensorsLoadersKeepTensorKeys:
-    def test_try_load_single_safetensors_loads_requested_keys(self, monkeypatch, tmp_path):
-        st_path = tmp_path / "model.safetensors"
-        _write_safetensors(st_path, {"a": torch.ones(2), "b": torch.full((3,), 2.0)})
-
-        model = torch.nn.Module()
-        model.a = torch.nn.Parameter(torch.zeros(2))
-        model.b = torch.nn.Parameter(torch.zeros(3))
-
-        import accelerate
-        import huggingface_hub
-        import transformers
-
-        monkeypatch.setattr(accelerate, "init_empty_weights", contextlib.nullcontext)
-        monkeypatch.setattr(
-            huggingface_hub, "hf_hub_download", lambda *a, **k: str(st_path)
-        )
-
-        class FakeBuilder:
-            @staticmethod
-            def from_config(*a, **k):
-                return model
-
-        monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_config", FakeBuilder.from_config)
-
-        part = ModelPartitioner("org/model")
-        part.config = object()
-        ok = part._try_load_single_safetensors(
-            model, {"a"}, "cpu", torch.device("cpu"), torch.float32
-        )
-        assert ok is True
-        assert torch.equal(model.a.detach(), torch.ones(2))
-
-    def test_try_load_selective_loads_needed_shard_keys(self, monkeypatch, tmp_path):
-        shard = tmp_path / "model-00001-of-00001.safetensors"
-        _write_safetensors(
-            shard, {"model.layers.0.self_attn.q_proj.weight": torch.ones(2)}
-        )
-
-        import accelerate
-        import transformers
-
-        monkeypatch.setattr(accelerate, "init_empty_weights", contextlib.nullcontext)
-
-        model = torch.nn.Module()
-        model.layer_w = torch.nn.Parameter(torch.zeros(2))
-
-        class FakeBuilder:
-            @staticmethod
-            def from_config(*a, **k):
-                return model
-
-        monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_config", FakeBuilder.from_config)
-
-        class FakeIndex:
-            def get_keys_for_layer_range(self, s, e):
-                return {"model.layers.0.self_attn.q_proj.weight"}
-
-            def get_shards_for_layer_range(self, s, e):
-                return {"model-00001-of-00001.safetensors", "model.safetensors.index.json"}
-
-        import distllm.models.safetensors_index as si
-        monkeypatch.setattr(si.SafetensorsIndex, "from_hub", classmethod(lambda cls, *a, **k: FakeIndex()))
-
-        class FakeHub:
-            def download_layer_subset(self, *a, **k):
-                return str(tmp_path)
-
-        import distllm.models.model_hub as mh
-        monkeypatch.setattr(mh, "ModelHub", FakeHub)
-
-        part = ModelPartitioner("org/model")
-        part.config = object()
-        part._extract_subset = lambda *a, **k: None
-        ok = part._try_load_selective(0, 1, 4, "cpu", torch.float32, True)
-        assert ok is True
-        assert model.state_dict()["layer_w"].shape == (2,)
+# Safetensors key selection is covered with real tiny single-file and sharded
+# checkpoints in test_selective_checkpoint_loading.py.
 
 
 # ---------------------------------------------------------------------------

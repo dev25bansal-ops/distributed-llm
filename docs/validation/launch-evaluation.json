@@ -1,0 +1,263 @@
+{
+  "source_commit": "0692b11176576936a8a357a11d347e2ca5a8fbca",
+  "observed_at": "2026-12-30T10:05:16.660071+00:00",
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "bytes": 2875859,
+      "sha256": "162d5a077f9f3b955a925fb70e341da4dfce8354f8b0a0f32f9c68433d748ade"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "bytes": 2499186,
+      "sha256": "946b23abb32140425fda0554062493d92c75e192cb19be19cc330db6a4b8f23b"
+    }
+  ],
+  "verified_wheel_sdist_checkout_package_files": 745,
+  "normalized_package_manifest_sha256": "6909189c752590a6063f6c3ecd735e0c2e83977a05be9c1e46ed9e2c6887a129",
+  "tests": {
+    "source_focused": 126,
+    "installed_wheel_focused": 126,
+    "overlap": "Source and wheel runs exercise the same focused cases; do not add them together.",
+    "import_isolation_packaging_listeners": 108
+  },
+  "static_checks": {
+    "ruff": "passed; 370 findings against the existing 396 baseline",
+    "actionlint": "passed",
+    "docs_commands": {
+      "checked": 155,
+      "unresolved": 0
+    },
+    "docs_packages": {
+      "checked": 323,
+      "unresolved": 0
+    },
+    "workflow_selection": {
+      "passed": 69,
+      "files": [
+        "tests/benchmarks/test_workflow_script_targets.py",
+        "tests/regression_high/test_workflow_recipe_parity.py",
+        "tests/regression_high/test_workflow_dead_targets.py"
+      ],
+      "overlap": "Includes the earlier workflow audit cases."
+    }
+  },
+  "core_without_torch_import": "passed",
+  "dependency_check": "uv pip check passed for both isolated environments",
+  "dataset_loader_checks": [
+    {
+      "dataset": "mmlu",
+      "metadata": {
+        "source": "cais/mmlu",
+        "revision": "c30699e8356da336a370243923dbaf21066bb9fe",
+        "dataset_config": "all",
+        "split": "test",
+        "shuffle_seed": 42
+      },
+      "prompt_length": 425,
+      "reference_type": "str",
+      "reference_self_check": true,
+      "model_inference": false
+    },
+    {
+      "dataset": "gsm8k",
+      "metadata": {
+        "source": "openai/gsm8k",
+        "revision": "740312add88f781978c0658806c59bc2815b9866",
+        "dataset_config": "main",
+        "split": "test",
+        "shuffle_seed": 42
+      },
+      "prompt_length": 179,
+      "reference_type": "str",
+      "reference_self_check": true,
+      "model_inference": false
+    }
+  ],
+  "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "versions": {
+    "distributed-llm": "0.7.0",
+    "torch": "2.16.0+cpu",
+    "transformers": "5.13.1",
+    "grpcio": "1.86.1",
+    "protobuf": "7.37.1"
+  },
+  "platform": "win32",
+  "runtime_source": "Installed wheel, not source checkout",
+  "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
+  "local_distributed_greedy_match": true,
+  "scenarios": [
+    {
+      "mode": "local",
+      "passed": true,
+      "checks": [
+        "server starts",
+        "inference readiness",
+        "API and RPC listeners are bound to loopback",
+        "requested model listed",
+        "API rejects missing credentials",
+        "real chat produces text",
+        "OpenAI completion envelope",
+        "token usage recorded",
+        "SSE content type",
+        "real stream produces text",
+        "greedy streaming matches non-streaming",
+        "stream has terminal event and DONE",
+        "OpenAI stream envelope",
+        "Python SDK completion matches HTTP",
+        "Python SDK stream matches HTTP",
+        "evaluation completes real inference",
+        "evaluation matches chat template and greedy output",
+        "evaluation records checkpoint and input provenance",
+        "evaluation detail retains its sample",
+        "evaluation rejects missing credentials",
+        "evaluation refuses wrong-model",
+        "evaluation refuses unavailable-benchmark",
+        "evaluation CLI quality gate passed exit",
+        "evaluation CLI preserves passed evidence",
+        "evaluation CLI quality gate failed exit",
+        "evaluation CLI preserves failed evidence",
+        "evaluation executes the example workload"
+      ],
+      "elapsed_seconds": 26.641,
+      "evaluation": {
+        "passed": true,
+        "scope": "One model response used as its own reference to verify transport and scoring; not independent quality evidence.",
+        "dataset_sha256": "1bf175135323d5428e3c53b61286889b320dde2ccacc0378ba876d265a036d25",
+        "example_workload": {
+          "source_file": "support-triage.jsonl",
+          "metrics": {
+            "accuracy": 0.0,
+            "mean_score": 0.0,
+            "median_score": 0.0,
+            "std_score": 0.0,
+            "total_samples": 6,
+            "scored_samples": 6,
+            "error_samples": 0,
+            "error_rate": 0.0,
+            "latency_samples": 6,
+            "avg_latency_ms": 4286.33,
+            "p50_latency_ms": 4351.5,
+            "p95_latency_ms": 5125.0,
+            "p99_latency_ms": 5125.0,
+            "total_prompt_tokens": 464,
+            "total_generated_tokens": 132,
+            "duration_s": 5.12,
+            "billing_accuracy": 0.0,
+            "account_accuracy": 0.0,
+            "technical_accuracy": 0.0
+          },
+          "dataset_sha256": "b4d2678eb7d3a502cd00e073f31a7f7f521995ee386a5c9cd91746449ee80dba",
+          "quality_gate": {
+            "minimum_score": 1.0,
+            "passed": false
+          },
+          "scope": "Fictional example workload; threshold 1 is illustrative, not customer acceptance."
+        }
+      }
+    },
+    {
+      "mode": "distributed",
+      "passed": true,
+      "checks": [
+        "server starts",
+        "empty cluster: /ready rejects traffic",
+        "empty cluster: /v1/health/readiness rejects traffic",
+        "empty cluster: /readyz rejects traffic",
+        "empty cluster: stream=False returns HTTP 503",
+        "empty cluster: stream=True returns HTTP 503",
+        "partial cluster: /ready rejects traffic",
+        "partial cluster: /v1/health/readiness rejects traffic",
+        "partial cluster: /readyz rejects traffic",
+        "partial cluster: stream=False returns HTTP 503",
+        "partial cluster: stream=True returns HTTP 503",
+        "all workers registered and healthy",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker accepts authenticated health probe",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker rejects unauthorized health probe",
+        "worker rejects unauthorized forward",
+        "worker accepts authenticated health probe",
+        "inference readiness",
+        "API and RPC listeners are bound to loopback",
+        "requested model listed",
+        "API rejects missing credentials",
+        "real chat produces text",
+        "OpenAI completion envelope",
+        "token usage recorded",
+        "SSE content type",
+        "real stream produces text",
+        "greedy streaming matches non-streaming",
+        "stream has terminal event and DONE",
+        "OpenAI stream envelope",
+        "Python SDK completion matches HTTP",
+        "Python SDK stream matches HTTP",
+        "evaluation completes real inference",
+        "evaluation matches chat template and greedy output",
+        "evaluation records checkpoint and input provenance",
+        "evaluation detail retains its sample",
+        "evaluation rejects missing credentials",
+        "evaluation refuses wrong-model",
+        "evaluation refuses unavailable-benchmark",
+        "evaluation CLI quality gate passed exit",
+        "evaluation CLI preserves passed evidence",
+        "evaluation CLI quality gate failed exit",
+        "evaluation CLI preserves failed evidence",
+        "evaluation executes the example workload",
+        "worker stopped: /ready rejects traffic",
+        "worker stopped: /v1/health/readiness rejects traffic",
+        "worker stopped: /readyz rejects traffic",
+        "worker stopped: stream=False returns HTTP 503",
+        "worker stopped: stream=True returns HTTP 503",
+        "worker restart restores identical greedy output"
+      ],
+      "elapsed_seconds": 63.359,
+      "evaluation": {
+        "passed": true,
+        "scope": "One model response used as its own reference to verify transport and scoring; not independent quality evidence.",
+        "dataset_sha256": "1bf175135323d5428e3c53b61286889b320dde2ccacc0378ba876d265a036d25",
+        "example_workload": {
+          "source_file": "support-triage.jsonl",
+          "metrics": {
+            "accuracy": 0.0,
+            "mean_score": 0.0,
+            "median_score": 0.0,
+            "std_score": 0.0,
+            "total_samples": 6,
+            "scored_samples": 6,
+            "error_samples": 0,
+            "error_rate": 0.0,
+            "latency_samples": 6,
+            "avg_latency_ms": 15464.0,
+            "p50_latency_ms": 14485.0,
+            "p95_latency_ms": 22032.0,
+            "p99_latency_ms": 22032.0,
+            "total_prompt_tokens": 464,
+            "total_generated_tokens": 132,
+            "duration_s": 22.03,
+            "billing_accuracy": 0.0,
+            "account_accuracy": 0.0,
+            "technical_accuracy": 0.0
+          },
+          "dataset_sha256": "b4d2678eb7d3a502cd00e073f31a7f7f521995ee386a5c9cd91746449ee80dba",
+          "quality_gate": {
+            "minimum_score": 1.0,
+            "passed": false
+          },
+          "scope": "Fictional example workload; threshold 1 is illustrative, not customer acceptance."
+        }
+      }
+    }
+  ],
+  "limitations": [
+    "Transport parity uses one response as its own reference; it is not independent model-quality evidence.",
+    "The six fictional support-triage examples scored zero in both modes. This demo model has not passed that workload.",
+    "Customer data, customer-approved criteria, independent machines and a pilot remain unverified.",
+    "Hosted checks for this new source commit are pending."
+  ]
+}

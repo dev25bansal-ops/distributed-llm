@@ -1,0 +1,82 @@
+{
+  "passed": true,
+  "created_at": "2026-12-29T21:21:57.033Z",
+  "errors": [],
+  "browser": "159.0.8154.113",
+  "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "prompt": "What is the capital of France? Answer in one sentence.",
+  "max_tokens": 32,
+  "completion": "The capital of France is Paris.",
+  "worker_layers": [
+    "0-14",
+    "15-29"
+  ],
+  "demo_layout": true,
+  "scope": "Built Svelte UI served by the Python API with two real CPU workers on one host",
+  "ui_serving": "api",
+  "recording": {
+    "name": "demo.webm",
+    "bytes": 535013,
+    "sha256": "8e04b621dcc314ec997f49ebf77b5f359cfe3224b65b1e2759da4993c2cfb495",
+    "scope": "Silent automated walkthrough of authentication recovery, real model streaming and the worker table"
+  },
+  "checks": [
+    "production UI build",
+    "built assets served from the API without Vite",
+    "same-origin browser POST accepted with Origin header",
+    "fresh browser requires API key",
+    "invalid key rejected without displaying a running cluster",
+    "API key entered through Settings",
+    "credential correction reconnects immediately",
+    "saved credential survives page reload",
+    "real model resolution",
+    "zero temperature preserved",
+    "empty system prompt omitted",
+    "real SSE completion",
+    "greedy UI/HTTP equality",
+    "two workers and their layer ranges displayed",
+    "no unhandled browser errors"
+  ],
+  "installed_wheel": true,
+  "platform": "Windows",
+  "python": "3.11.9",
+  "matching_package_python_protocol_files": 730,
+  "normalized_source_manifest_sha256": "2b69c76297bb91c047a7dd051f78c20703e38eef883f0a75cb3fb17f3519a57b",
+  "source_manifest_format": "SHA-256 of compact JSON array of sorted [src-relative path, normalized file SHA-256] pairs",
+  "serving_regressions_passed": 290,
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "sha256": "56af62be8c6b801ebbb2094425f81bf7e89d33560829aa6ca9a21c5fb22514bc"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "sha256": "b36c6e98e58617386bef0d2c4c1bea44822b083ab54553377e4dc510a4bcc50b"
+    }
+  ],
+  "browser_assets": [
+    {
+      "name": "assets/index-BaCvcaio.js",
+      "sha256": "87ad415a85e432c30746a8c0d2a1798f7318325a30e6a4101d6fa98c43899a3b"
+    },
+    {
+      "name": "assets/index-BNeQRL3u.css",
+      "sha256": "c2431aec928a734323de52ef33c5217e07609cccd5155ee1e775fc9ecd22678b"
+    },
+    {
+      "name": "favicon.png",
+      "sha256": "93ed4f6c2fdb71de6a2ca67854e30835f9f22ac3ab3061361a92e2b09a0448d9"
+    },
+    {
+      "name": "index.html",
+      "sha256": "c452b7b55e8e340c639f308983cf5a4e2b0ba8545324002b4d43045a01065c85"
+    }
+  ],
+  "limits": [
+    "One computer with two CPU worker processes",
+    "Loopback HTTP for this browser run; separate evidence covers HTTPS and worker TLS",
+    "Public hosting, reverse proxies, signed desktop binaries and independent pilots unverified",
+    "Small instruction checkpoint does not establish large-model capacity or broad answer quality"
+  ]
+}

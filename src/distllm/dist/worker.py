@@ -94,6 +94,8 @@ class WorkerNode:
         compression_config=None,
         privacy_config: PrivacySplitConfig | None = None,
         vram_gb: float | None = None,
+        host: str = "127.0.0.1",
+        coordinator_api_url: str | None = None,
     ):
         self.node_id = node_id
         self.model_name = model_name
@@ -101,6 +103,9 @@ class WorkerNode:
         self.end_layer = end_layer
         self.total_layers = total_layers
         self.port = port
+        self.host = host
+        self.coordinator_api_url = coordinator_api_url
+        self._coordinator_ca_cert = None
         self.coordinator_host = coordinator_host
         self.coordinator_port = coordinator_port
         self.device = device
@@ -205,21 +210,10 @@ class WorkerNode:
             logger.warning(f"P2P weight transfer from {weight_source} failed, "
                            f"falling back to HuggingFace")
 
-        # Priority 3: HuggingFace download (layer-aware)
-        from distllm.models.model_hub import ModelHub
-
-        hub = ModelHub()
-
-        # Pre-download only the shards needed for our layer range.
-        # This ensures the HuggingFace cache has exactly the required
-        # shards before the partitioner tries to load them.
-        layer_path = hub.download_layer_subset(
-            self.model_name,
-            self.start_layer,
-            self.end_layer,
-        )
-        logger.info(f"[{self.node_id}] Layer-scoped cache at {layer_path}")
-
+        # Priority 3: the partitioner owns selective Hugging Face loading and
+        # the pinned revision. A separate ModelHub prefetch used a different
+        # cache and defaulted to main, so an offline worker failed even when
+        # its exact checkpoint was already in the Transformers cache.
         self.partitioner = ModelPartitioner(
             model_name=self.model_name,
             device=self.device,
@@ -334,10 +328,9 @@ class WorkerNode:
 
             self._server = NodeServer(
                 self, port=self.port, cluster_key=cluster_key,
+                host=self.host,
             )
-            self._server.start(
-                use_tls=False,  # Will be configured by caller if needed
-            )
+            self._server.start(**getattr(self, "_server_tls_options", {"use_tls": True}))
             logger.info(f"[{self.node_id}] Reconnected to new coordinator")
             return True
         except Exception as e:
@@ -446,7 +439,8 @@ class WorkerNode:
               cluster_key: str | None = None,
               model_cache_dir: str | None = None,
               max_workers: int = 16,
-              weight_source: str | None = None) -> None:
+              weight_source: str | None = None,
+              require_client_auth: bool = False) -> None:
         """Start the worker node gRPC server.
 
         Loads model layers, then starts a gRPC server that serves
@@ -456,7 +450,7 @@ class WorkerNode:
             use_tls: Enable TLS for gRPC.
             cert_file: TLS certificate path.
             key_file: TLS key path.
-            ca_cert: CA certificate path (unused for server).
+            ca_cert: CA for coordinator HTTPS and optional mTLS verification.
             cluster_key: Optional shared secret for node authentication.
             model_cache_dir: Optional shared model cache directory.
             max_workers: Max gRPC server thread pool workers.
@@ -464,15 +458,25 @@ class WorkerNode:
         """
 
         self.cluster_key = cluster_key  # store for load_model() P2P weight transfer
-        self.use_tls = use_tls  # store for coordinator registration URL scheme
+        self.use_tls = (use_tls if use_tls is not None else
+                        os.environ.get("DISTLLM_TLS_ENABLED", "").strip().lower() not in
+                        ("0", "false", "no", "off"))
+        self._coordinator_ca_cert = ca_cert
+        self._server_tls_options = dict(
+            use_tls=self.use_tls, cert_file=cert_file, key_file=key_file,
+            ca_cert=ca_cert, require_client_auth=require_client_auth,
+        )
+        self._coordinator_api_origin()  # Reject invalid origins before loading weights.
         self.load_model(model_cache_dir=model_cache_dir, weight_source=weight_source)
         self._ready = True  # Model loaded successfully — safe to accept work
         self._server = NodeServer(self, port=self.port, cluster_key=cluster_key,
-                                  max_workers=max_workers)
+                                  max_workers=max_workers, host=self.host)
         self._server.start(
             use_tls=use_tls,
             cert_file=cert_file,
             key_file=key_file,
+            ca_cert=ca_cert,
+            require_client_auth=require_client_auth,
         )
         logger.info(f"[{self.node_id}] Worker node serving on port {self.port}")
         logger.info(f"[{self.node_id}] Layers {self.start_layer}-{self.end_layer} of {self.total_layers}")
@@ -505,6 +509,31 @@ class WorkerNode:
             return {"Authorization": f"Bearer {api_key}"}
         return {}
 
+    def _coordinator_api_origin(self) -> str:
+        from urllib.parse import urlsplit
+
+        origin = self.coordinator_api_url or os.environ.get("DISTLLM_COORDINATOR_API_URL")
+        if origin is None:
+            scheme = "https" if getattr(self, "use_tls", False) else "http"
+            host = self.coordinator_host
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            origin = f"{scheme}://{host}:{int(os.environ.get('DISTLLM_API_PORT', 8000))}"
+        parsed = urlsplit(origin)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+            raise ValueError("Coordinator API URL must be an HTTP(S) origin without credentials or a path")
+        parsed.port  # Validate the port before any credential-bearing request.
+        return origin.rstrip("/")
+
+    def _coordinator_request_options(self) -> dict:
+        if self._coordinator_ca_cert:
+            import ssl
+
+            return {"verify": ssl.create_default_context(cafile=self._coordinator_ca_cert)}
+        return {}
+
     def _register_with_coordinator(self, cluster_key: str | None = None) -> None:
         """Register this worker with the coordinator's HTTP API.
 
@@ -512,11 +541,7 @@ class WorkerNode:
         so the coordinator knows about this worker.
         """
 
-        # API runs on port from DISTLLM_API_PORT env var, defaulting to 8000
-        import os
-        api_port = int(os.environ.get("DISTLLM_API_PORT", 8000))
-        scheme = "https" if (hasattr(self, 'use_tls') and self.use_tls) else "http"
-        url = f"{scheme}://{self.coordinator_host}:{api_port}/admin/v1/nodes/register"
+        url = f"{self._coordinator_api_origin()}/admin/v1/nodes/register"
         payload = {
             "node_id": self.node_id,
             "host": self._get_host_ip(),
@@ -533,7 +558,8 @@ class WorkerNode:
 
         try:
             import httpx
-            resp = httpx.post(url, json=payload, headers=headers, timeout=10.0)
+            resp = httpx.post(url, json=payload, headers=headers, timeout=10.0,
+                              **self._coordinator_request_options())
             if resp.status_code == 200:
                 logger.info(f"[{self.node_id}] Registered with coordinator at {url}")
             else:
@@ -550,20 +576,15 @@ class WorkerNode:
         its model layers and is safe to receive inference requests.
         """
 
-        import os
-        api_port = int(os.environ.get("DISTLLM_API_PORT", 8000))
-        scheme = "https" if (hasattr(self, 'use_tls') and self.use_tls) else "http"
-        url = (
-            f"{scheme}://{self.coordinator_host}:{api_port}"
-            f"/admin/v1/nodes/{self.node_id}/ready"
-        )
+        url = f"{self._coordinator_api_origin()}/admin/v1/nodes/{self.node_id}/ready"
         payload = {"ready": True}
         headers = {"Content-Type": "application/json"}
         headers.update(self._coordinator_auth_headers(cluster_key))
 
         try:
             import httpx
-            resp = httpx.post(url, json=payload, headers=headers, timeout=10.0)
+            resp = httpx.post(url, json=payload, headers=headers, timeout=10.0,
+                              **self._coordinator_request_options())
             if resp.status_code == 200:
                 logger.info(f"[{self.node_id}] Notified coordinator: worker is ready")
             else:
@@ -587,6 +608,9 @@ class WorkerNode:
         coordinator host.
         """
         import socket
+        # Recognizing a wildcard value here does not bind a listening socket.
+        if self.host not in ("0.0.0.0", "::", ""):  # nosec B104
+            return self.host
 
         def _is_bad(ip: str) -> bool:
             # Loopback and link-local (169.254.x APIPA) addresses are not
@@ -811,6 +835,8 @@ def main():
         compression_config=comp_config,
         privacy_config=privacy_config,
         vram_gb=getattr(args, "vram_gb", None),
+        host=args.host,
+        coordinator_api_url=args.coordinator_api_url,
     )
 
     if insecure:
@@ -830,6 +856,7 @@ def main():
             model_cache_dir=model_cache_dir,
             max_workers=args.max_workers,
             weight_source=args.weight_source,
+            require_client_auth=bool(settings and settings.tls.require_client_cert),
         )
     except OverflowError as e:
         logger.error(f"OverflowError: {e}")

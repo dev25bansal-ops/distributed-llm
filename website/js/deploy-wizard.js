@@ -99,7 +99,7 @@ services:
         reservations:
           devices:
             - capabilities: [gpu]
-    command: distllm-node --model meta-llama/Llama-3.2-1B --coordinator-host coordinator --coordinator-port 50050 --node-id worker${i} --start-layer 0 --end-layer 1 --total-layers 2 --port 50051 --insecure`;
+    command: distllm-node --host 0.0.0.0 --model meta-llama/Llama-3.2-1B --coordinator-host coordinator --coordinator-port 50050 --node-id worker${i} --start-layer 0 --end-layer 1 --total-layers 2 --port 50051 --insecure`;
     }
 
     // Generate K8s manifest
@@ -179,7 +179,7 @@ spec:
         env:
         - name: DISTLLM_ROLE
           value: worker
-        command: ["distllm-node", "--model", "meta-llama/Llama-3.2-1B", "--coordinator-host", "distllm-coordinator", "--coordinator-port", "50050", "--start-layer", "0", "--end-layer", "1", "--total-layers", "2"]`;
+        command: ["distllm-node", "--host", "0.0.0.0", "--model", "meta-llama/Llama-3.2-1B", "--coordinator-host", "distllm-coordinator", "--coordinator-port", "50050", "--start-layer", "0", "--end-layer", "1", "--total-layers", "2"]`;
 
     const cliCmd = `# Install
 pip install "distributed-llm[cli,self-hosted${pipExtra}]"

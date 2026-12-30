@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import time
 from collections.abc import Callable
@@ -68,6 +70,7 @@ class EvalRunner:
         api_key: str = "",
         judge_model: str = "gpt-4",
         judge_api_base: str = "https://api.openai.com/v1",
+        coordinator_api_key: str = "",
     ) -> None:
         self._coordinator = coordinator
         self._pool = _WorkerPool(max_workers=max_workers)
@@ -75,6 +78,7 @@ class EvalRunner:
         self._report_gen = ReportGenerator()
         raw_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self._api_key = _SecretStr(raw_key) if raw_key else _SecretStr("")
+        self._coordinator_api_key = _SecretStr(coordinator_api_key)
         self._judge_model = judge_model
         self._judge_api_base = judge_api_base.rstrip("/")
         self._db.initialize()
@@ -147,10 +151,15 @@ class EvalRunner:
         Returns:
             ``(prediction_text, latency_ms, prompt_tokens, generated_tokens)``
         """
-        if self._coordinator is not None:
-            return self._generate_local(prompt, max_tokens, temperature)
         if coordinator_url:
             return self._generate_remote(prompt, coordinator_url, model_id, max_tokens, temperature)
+        if self._coordinator is not None:
+            loaded_model = getattr(self._coordinator, "model_name", "")
+            if loaded_model and model_id not in ("", "distributed-llm", loaded_model):
+                raise ValueError(
+                    f"Requested model {model_id!r} differs from loaded model {loaded_model!r}"
+                )
+            return self._generate_local(prompt, max_tokens, temperature)
         raise RuntimeError(
             "No coordinator or API URL provided. Pass ``coordinator`` or set ``coordinator_url``."
         )
@@ -161,6 +170,12 @@ class EvalRunner:
         """Generate using the local coordinator."""
         if self._coordinator is None:
             raise RuntimeError("Coordinator not set")
+        from distllm.prompts.engine import TemplateEngine
+
+        prompt = TemplateEngine(tokenizer=getattr(self._coordinator, "tokenizer", None)).apply(
+            [{"role": "user", "content": prompt}],
+            add_generation_prompt=True,
+        )
 
         start = time.monotonic()
         prediction = self._coordinator.generate(
@@ -189,11 +204,16 @@ class EvalRunner:
         resp = httpx.post(
             f"{base_url}/v1/chat/completions",
             json={
-                "model": model_id or "default",
+                "model": model_id or "distributed-llm",
                 "messages": [{"role": "user", "content": prompt}],
                 "max_tokens": max_tokens,
                 "temperature": temperature,
             },
+            headers=(
+                {"Authorization": f"Bearer {self._coordinator_api_key.get()}"}
+                if self._coordinator_api_key.get()
+                else {}
+            ),
             timeout=_EVAL_TIMEOUT_S,
         )
         resp.raise_for_status()
@@ -230,7 +250,11 @@ class EvalRunner:
             An ``EvalReport`` with aggregated metrics.
         """
         if benchmark not in ("mmlu", "gsm8k", "humaneval"):
-            raise ValueError(f"HEIM benchmark must be one of: mmlu, gsm8k, humaneval, got {benchmark}")
+            raise ValueError(
+                f"HEIM benchmark must be one of: mmlu, gsm8k, humaneval, got {benchmark}"
+            )
+        if not 1 <= num_samples <= 500:
+            raise ValueError("num_samples must be between 1 and 500")
 
         logger.info("Starting HEIM benchmark: {} (model={})", benchmark, model_id)
 
@@ -248,6 +272,17 @@ class EvalRunner:
             "max_tokens": max_tokens,
             "temperature": temperature,
             "num_samples": len(samples),
+            "requested_samples": num_samples,
+            "dataset_source": getattr(loader, "dataset_id", benchmark),
+            "dataset_revision": getattr(loader, "revision", ""),
+            "split": "test",
+            "shuffle_seed": 42,
+            "scoring_method": (
+                "single_letter_exact_v1" if benchmark == "mmlu" else "final_number_exact_v1"
+            ),
+            "token_counts": "api_usage_or_estimate" if coordinator_url else "estimated",
+            "scope": "sampled benchmark; not an official full-suite result",
+            **self._generation_provenance(coordinator_url),
         }
 
         start_time = time.monotonic()
@@ -259,25 +294,133 @@ class EvalRunner:
         results = self._pool.run(
             samples=samples,
             generate_fn=lambda q: self._generate(
-                formatter.format(EvalSample(question=q)),
+                q,
                 model_id=model_id,
                 max_tokens=max_tokens,
                 temperature=temperature,
                 coordinator_url=coordinator_url,
             ),
             progress_cb=_progress,
+            format_fn=formatter.format,
         )
 
         # Score results
-        for r in results:
-            if r.error is None:
-                r.score = scorer.score(r.sample, r.prediction)
+        self._score_results(results, scorer)
 
         duration_s = time.monotonic() - start_time
         report = self._report_gen.generate(model_id, benchmark, config, results, duration_s)
 
         self._db.save_report(report)
         logger.info("HEIM {} complete: accuracy={}", benchmark, report.metrics.get("accuracy"))
+        return report
+
+    @staticmethod
+    def _score_results(results: list[EvalResult], scorer: Scorer) -> None:
+        for result in results:
+            if result.error is None:
+                try:
+                    result.score = scorer.score(result.sample, result.prediction)
+                except Exception as exc:
+                    result.error = f"Scoring failed: {exc}"
+                    result.score = 0.0
+
+    def run_custom(
+        self,
+        samples: list[EvalSample],
+        model_id: str = "",
+        workload_name: str = "customer-workload",
+        max_tokens: int = 256,
+        temperature: float = 0.0,
+        coordinator_url: str = "",
+    ) -> EvalReport:
+        """Evaluate explicit expected answers, sending each question as one user message.
+
+        All supplied rows run once. Exact matching ignores case and whitespace;
+        it does not judge open-ended answers or claim a public benchmark score.
+        """
+        if not 1 <= len(samples) <= 500:
+            raise ValueError("Custom workloads require between 1 and 500 samples")
+        if not workload_name.strip() or len(workload_name) > 128:
+            raise ValueError("workload_name must have 1 to 128 characters")
+        for sample in samples:
+            if not sample.question.strip() or sample.answer is None or not sample.answer.strip():
+                raise ValueError(
+                    "Every custom sample requires a nonempty question and expected answer"
+                )
+        rows = [
+            {"question": s.question, "answer": s.answer, "category": s.category} for s in samples
+        ]
+        digest = hashlib.sha256(
+            json.dumps(
+                rows,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        config = {
+            "benchmark": "custom",
+            "workload_name": workload_name,
+            "dataset_source": "user_supplied",
+            "dataset_sha256": digest,
+            "num_samples": len(samples),
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "scoring_method": "normalized_exact_match_v1",
+            "token_counts": "api_usage_or_estimate" if coordinator_url else "estimated",
+            "scope": "custom expected-answer workload; not a public benchmark",
+            **self._generation_provenance(coordinator_url),
+        }
+        start = time.monotonic()
+        results = self._pool.run(
+            samples=samples,
+            generate_fn=lambda prompt: self._generate(
+                prompt,
+                model_id=model_id,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                coordinator_url=coordinator_url,
+            ),
+        )
+        self._score_results(results, _ExactMatchScorer("custom"))
+        report = self._report_gen.generate(
+            model_id,
+            "custom",
+            config,
+            results,
+            time.monotonic() - start,
+        )
+        self._db.save_report(report)
+        return report
+
+    def _generation_provenance(self, coordinator_url: str) -> dict[str, Any]:
+        return {
+            "input_format": "single_user_chat",
+            "inference_target": "remote_api" if coordinator_url else "local_coordinator",
+            "loaded_model_id": (
+                getattr(self._coordinator, "model_name", None) if not coordinator_url else None
+            ),
+            "model_revision": (
+                getattr(self._coordinator, "model_revision", None) if not coordinator_url else None
+            ),
+        }
+
+    def record_failure(
+        self,
+        model_id: str,
+        benchmark: str,
+        error: str,
+        config: dict[str, Any],
+    ) -> EvalReport:
+        """Persist an unavailable run so a mixed request cannot hide its failure."""
+        report = self._report_gen.generate(
+            model_id,
+            benchmark,
+            {**config, "failure_reason": error},
+            [],
+            0.0,
+        )
+        self._db.save_report(report)
         return report
 
     def run_mt_bench(
@@ -288,57 +431,9 @@ class EvalRunner:
         coordinator_url: str = "",
         num_categories: int = 8,
     ) -> EvalReport:
-        """Run MT-Bench evaluation (multi-turn chat quality).
-
-        Args:
-            model_id: Identifier for the model being evaluated.
-            max_tokens: Maximum generation tokens per turn.
-            temperature: Sampling temperature for generation.
-            coordinator_url: Remote API URL. If empty, uses local coordinator.
-            num_categories: Number of MT-Bench categories to evaluate (1-8).
-
-        Returns:
-            An ``EvalReport`` with quality scores (1-10 scale, normalized to 0-1).
-        """
-        logger.info("Starting MT-Bench evaluation (model={})", model_id)
-
-        loader = _MTBenchLoader(num_samples=num_categories)
-        formatter = _MTBenchPromptFormatter()
-        scorer = _MTBenchScorer(api_key=self._api_key)
-
-        samples = loader.load()
-        config = {
-            "benchmark": "mt_bench",
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "num_categories": len(samples),
-            "judge_model": "gpt-4",
-        }
-
-        start_time = time.monotonic()
-
-        results = self._pool.run(
-            samples=samples,
-            generate_fn=lambda q: self._generate(
-                formatter.format(EvalSample(question=q)),
-                model_id=model_id,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                coordinator_url=coordinator_url,
-            ),
-            progress_cb=lambda d, t: logger.info("MT-Bench [{}/{}]", d, t),
-        )
-
-        for r in results:
-            if r.error is None:
-                r.score = scorer.score(r.sample, r.prediction)
-
-        duration_s = time.monotonic() - start_time
-        report = self._report_gen.generate(model_id, "mt_bench", config, results, duration_s)
-
-        self._db.save_report(report)
-        logger.info("MT-Bench complete: mean_score={}", report.metrics.get("mean_score"))
-        return report
+        """Retained compatibility entry point; the official protocol is unavailable."""
+        _MTBenchLoader(num_samples=num_categories).load()
+        raise NotImplementedError("MT-Bench evaluation is unavailable")
 
     def run_arena(
         self,
@@ -350,97 +445,9 @@ class EvalRunner:
         coordinator_url_b: str = "",
         num_samples: int = 10,
     ) -> EvalReport:
-        """Run Chatbot Arena-style pairwise comparison.
-
-        Both models respond to the same prompts, then a GPT-4 judge
-        determines which response is better.
-
-        Args:
-            model_a: Identifier for model A.
-            model_b: Identifier for model B.
-            max_tokens: Maximum generation tokens per sample.
-            temperature: Sampling temperature.
-            coordinator_url_a: URL for model A's API. If empty, uses local coordinator.
-            coordinator_url_b: URL for model B's API. Falls back to ``coordinator_url_a``.
-            num_samples: Number of prompts to compare.
-
-        Returns:
-            An ``EvalReport`` where ``accuracy`` represents model A's win rate.
-        """
-        logger.info("Starting Arena comparison: {} vs {}", model_a, model_b)
-
-        loader = _ArenaLoader(num_samples=num_samples)
-        formatter = _ArenaPromptFormatter()
-        scorer = _ArenaScorer(api_key=self._api_key)
-
-        samples = loader.load()
-        config = {
-            "benchmark": "arena",
-            "model_a": model_a,
-            "model_b": model_b,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "num_samples": len(samples),
-            "judge_model": "gpt-4",
-        }
-
-        url_b = coordinator_url_b or coordinator_url_a
-        start_time = time.monotonic()
-        results: list[EvalResult] = []
-
-        for i, sample in enumerate(samples):
-            prompt = formatter.format(sample)
-            try:
-                # Generate from model A
-                pred_a, lat_a, pt_a, gt_a = self._generate(
-                    prompt, model_id=model_a, max_tokens=max_tokens,
-                    temperature=temperature, coordinator_url=coordinator_url_a,
-                )
-                # Generate from model B
-                pred_b, lat_b, pt_b, gt_b = self._generate(
-                    prompt, model_id=model_b, max_tokens=max_tokens,
-                    temperature=temperature, coordinator_url=url_b,
-                )
-                combined = f"{pred_a}\n---\n{pred_b}"
-                combined_latency = lat_a + lat_b
-                results.append(EvalResult(
-                    sample=sample,
-                    prediction=combined,
-                    latency_ms=combined_latency,
-                    prompt_tokens=pt_a + pt_b,
-                    generated_tokens=gt_a + gt_b,
-                ))
-            except Exception as exc:
-                logger.error("Arena sample {} failed: {}", i, exc)
-                results.append(EvalResult(
-                    sample=sample,
-                    prediction="",
-                    error=str(exc),
-                ))
-
-            if (i + 1) % max(1, num_samples // 5) == 0 or i + 1 == num_samples:
-                logger.info("Arena [{}/{}]", i + 1, num_samples)
-
-        for r in results:
-            if r.error is None:
-                r.score = scorer.score(r.sample, r.prediction)
-
-        duration_s = time.monotonic() - start_time
-        report = self._report_gen.generate(
-            f"{model_a}_vs_{model_b}", "arena", config, results, duration_s,
-        )
-
-        # Add arena-specific metrics
-        win_rate = sum(1 for r in results if r.score == 1.0) / max(len(results), 1)
-        tie_rate = sum(1 for r in results if r.score == 0.5) / max(len(results), 1)
-        loss_rate = sum(1 for r in results if r.score == 0.0) / max(len(results), 1)
-        report.metrics["win_rate"] = round(win_rate, 4)
-        report.metrics["tie_rate"] = round(tie_rate, 4)
-        report.metrics["loss_rate"] = round(loss_rate, 4)
-
-        self._db.save_report(report)
-        logger.info("Arena complete: win_rate={:.1%}, tie_rate={:.1%}", win_rate, tie_rate)
-        return report
+        """Retained compatibility entry point; validated pairwise scoring is unavailable."""
+        _ArenaLoader(num_samples=num_samples).load()
+        raise NotImplementedError("Arena evaluation is unavailable")
 
     # ── Report access ─────────────────────────────────────────────────────
 
@@ -453,7 +460,10 @@ class EvalRunner:
     ) -> list[dict[str, Any]]:
         """List evaluation reports with optional filtering."""
         return self._db.list_reports(
-            model_id=model_id, dataset=dataset, limit=limit, offset=offset,
+            model_id=model_id,
+            dataset=dataset,
+            limit=limit,
+            offset=offset,
         )
 
     def get_report(self, report_id: str) -> dict[str, Any] | None:
@@ -500,12 +510,20 @@ def run_all_heim(
     try:
         reports: dict[str, EvalReport] = {}
         for benchmark in ("mmlu", "gsm8k", "humaneval"):
-            reports[benchmark] = runner.run_heim(
-                benchmark=benchmark,
-                model_id=model_id,
-                coordinator_url=coordinator_url,
-                num_samples=num_samples,
-            )
+            try:
+                reports[benchmark] = runner.run_heim(
+                    benchmark=benchmark,
+                    model_id=model_id,
+                    coordinator_url=coordinator_url,
+                    num_samples=num_samples,
+                )
+            except Exception as exc:
+                reports[benchmark] = runner.record_failure(
+                    model_id,
+                    benchmark,
+                    str(exc),
+                    {"benchmark": benchmark, "requested_samples": num_samples},
+                )
         return reports
     finally:
         if close_runner:

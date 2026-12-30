@@ -307,6 +307,7 @@ class CoordinatorConfigurator:
             cluster_key: Authentication key for cluster.
         """
         coord = self.coordinator
+        coord._cluster_mgr.model_revision = coord.model_revision
         coord._cluster_mgr.manual_register(
             node_id, host, port, start_layer, end_layer,
             total_layers=total_layers, role=role,
@@ -314,3 +315,4 @@ class CoordinatorConfigurator:
             cluster_key=cluster_key,
         )
         coord.tokenizer = coord._cluster_mgr.tokenizer
+        coord._inference_engine.tokenizer = coord.tokenizer

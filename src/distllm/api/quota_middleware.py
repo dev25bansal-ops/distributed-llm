@@ -321,7 +321,9 @@ class QuotaMiddleware(BaseHTTPMiddleware):
     def _should_track(self, path: str) -> bool:
         """Return True if the path should be tracked for usage."""
         tracked_prefixes = ("/v1/chat/completions", "/v1/completions", "/v1/embeddings")
-        return any(path.startswith(p) for p in tracked_prefixes)
+        parts = path.rstrip("/").split("/")
+        conversation_turn = len(parts) == 5 and parts[1:3] == ["v1", "conversations"] and parts[4] == "messages"
+        return conversation_turn or any(path.startswith(p) for p in tracked_prefixes)
 
     def _wrap_streaming_response(
         self, response, request, meter, tenant_id: str, key_id: str, start_time: float
@@ -372,8 +374,8 @@ class QuotaMiddleware(BaseHTTPMiddleware):
 
     def _estimate_usage(self, request: Request, response) -> tuple[int, int]:
         """Estimate ``(input_tokens, output_tokens)`` from request/response."""
-        input_tokens = 0
-        output_tokens = 0
+        input_tokens = getattr(request.state, "conversation_input_tokens", 0)
+        output_tokens = getattr(request.state, "conversation_output_tokens", 0)
 
         content_type = request.headers.get("content-type", "")
         if "json" in content_type:
@@ -392,7 +394,8 @@ class QuotaMiddleware(BaseHTTPMiddleware):
                             prompt = " ".join(
                                 m.get("content", "") for m in messages if isinstance(m, dict)
                             )
-                    input_tokens = _estimate_token_count(prompt)
+                    if not input_tokens:
+                        input_tokens = _estimate_token_count(prompt)
             except (ValueError, TypeError, AttributeError) as e:
                 logger.debug(f"Failed to estimate input tokens: {e}")
                 input_tokens = 0

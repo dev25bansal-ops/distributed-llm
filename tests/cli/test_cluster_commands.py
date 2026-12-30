@@ -362,11 +362,16 @@ class TestClusterKeyPrecedence:
                 self.stdout = io.StringIO("")
 
         monkeypatch.setattr(socket_mod, "socket", _FakeSocket)
-        monkeypatch.setattr(cluster_mod.subprocess, "Popen", lambda *a, **k: _FakeProc())
+        def _fake_popen(args, **kwargs):
+            captured["worker_args"] = args
+            return _FakeProc()
+
+        monkeypatch.setattr(cluster_mod.subprocess, "Popen", _fake_popen)
 
         def _fake_post(url, json=None, headers=None, timeout=None):
             captured["url"] = str(url)
             captured["headers"] = headers or {}
+            captured["registration"] = json
             resp = MagicMock()
             resp.status_code = 200
             resp.text = ""
@@ -390,6 +395,8 @@ class TestClusterKeyPrecedence:
         assert captured["headers"].get("Authorization") == "Bearer sk-a", (
             "join registration must resolve the same key _admin_headers sends"
         )
+        bind_arg = captured["worker_args"].index("--host") + 1
+        assert captured["worker_args"][bind_arg] == captured["registration"]["host"]
 
     def test_join_registration_reads_the_key_file(self, monkeypatch):
         """Default file-only deployment: the registration POST authenticates."""

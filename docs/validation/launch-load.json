@@ -1,0 +1,173 @@
+{
+  "created_at": "2026-12-29T21:54:39.129036+00:00",
+  "model": "roneneldan/TinyStories-1M",
+  "revision": "77f1b168e219585646439073245fe87e56b3023e",
+  "prompt": "Once upon a time",
+  "max_tokens": 16,
+  "versions": {
+    "distributed-llm": "0.7.0",
+    "torch": "2.16.0+cpu",
+    "transformers": "5.13.1",
+    "grpcio": "1.86.1",
+    "protobuf": "7.37.1"
+  },
+  "platform": "win32",
+  "scope": "CPU processes on one host; real HTTP, gRPC and checkpoint inference",
+  "status": "passed",
+  "installed_wheel": true,
+  "tested_runtime_source_commit": "a2ed77ea1dd0a058d2d3a9cc4096d40938c35f91",
+  "tested_runner_source_commit": "528aeb199ca7403fe5c70265d1afa1383c8eb72b",
+  "artifacts": [
+    {
+      "name": "distributed_llm-0.7.0-py3-none-any.whl",
+      "sha256": "56af62be8c6b801ebbb2094425f81bf7e89d33560829aa6ca9a21c5fb22514bc"
+    },
+    {
+      "name": "distributed_llm-0.7.0.tar.gz",
+      "sha256": "b36c6e98e58617386bef0d2c4c1bea44822b083ab54553377e4dc510a4bcc50b"
+    }
+  ],
+  "verified_package_files": 730,
+  "normalized_source_manifest_sha256": "2b69c76297bb91c047a7dd051f78c20703e38eef883f0a75cb3fb17f3519a57b",
+  "method": "Four clients per mode, distinct seeds, mixed JSON/SSE; one-second sampling of each owned launcher and all descendants",
+  "max_sampled_rss_growth_per_owned_tree_bytes": 268435456,
+  "scenarios": [
+    {
+      "configured_seconds": 180,
+      "elapsed_seconds": 181.078,
+      "client_workers": 4,
+      "requests": 455,
+      "accepted": 455,
+      "rate_limited": 0,
+      "resource_scope": "Each owned launcher plus all descendants; RSS sums can count shared pages more than once",
+      "sample_interval_seconds": 1,
+      "initial": [
+        {
+          "processes": 2,
+          "rss_bytes": 575770624,
+          "threads": 47,
+          "handles": 842
+        }
+      ],
+      "sampled_peak_rss_bytes": [
+        593092608
+      ],
+      "final": [
+        {
+          "processes": 2,
+          "rss_bytes": 590544896,
+          "threads": 42,
+          "handles": 841
+        }
+      ],
+      "latency_seconds": {
+        "median": 1.61,
+        "p95": 1.985,
+        "max": 2.782
+      },
+      "accepted_per_second": 2.513,
+      "mode": "local",
+      "passed": true,
+      "json_completions": 228,
+      "sse_completions": 227,
+      "sampled_rss_growth_bytes": [
+        17321984
+      ],
+      "checks": [
+        "extended load completes requests for at least three minutes",
+        "extended load response IDs are distinct",
+        "extended load includes JSON and SSE completions",
+        "owned processes remain available to the resource sampler",
+        "sampled owned-process-tree RSS growth stays within the declared 256 MiB envelope",
+        "ready after extended load",
+        "fresh inference after extended load matches baseline"
+      ]
+    },
+    {
+      "configured_seconds": 180,
+      "elapsed_seconds": 181.453,
+      "client_workers": 4,
+      "requests": 317,
+      "accepted": 317,
+      "rate_limited": 0,
+      "resource_scope": "Each owned launcher plus all descendants; RSS sums can count shared pages more than once",
+      "sample_interval_seconds": 1,
+      "initial": [
+        {
+          "processes": 2,
+          "rss_bytes": 482594816,
+          "threads": 44,
+          "handles": 857
+        },
+        {
+          "processes": 2,
+          "rss_bytes": 447709184,
+          "threads": 36,
+          "handles": 521
+        },
+        {
+          "processes": 2,
+          "rss_bytes": 507944960,
+          "threads": 38,
+          "handles": 528
+        }
+      ],
+      "sampled_peak_rss_bytes": [
+        515264512,
+        452567040,
+        530333696
+      ],
+      "final": [
+        {
+          "processes": 2,
+          "rss_bytes": 492068864,
+          "threads": 43,
+          "handles": 869
+        },
+        {
+          "processes": 2,
+          "rss_bytes": 450535424,
+          "threads": 33,
+          "handles": 527
+        },
+        {
+          "processes": 2,
+          "rss_bytes": 508747776,
+          "threads": 33,
+          "handles": 527
+        }
+      ],
+      "latency_seconds": {
+        "median": 2.219,
+        "p95": 2.891,
+        "max": 4.484
+      },
+      "accepted_per_second": 1.747,
+      "mode": "distributed",
+      "passed": true,
+      "json_completions": 159,
+      "sse_completions": 158,
+      "sampled_rss_growth_bytes": [
+        32669696,
+        4857856,
+        22388736
+      ],
+      "checks": [
+        "extended load completes requests for at least three minutes",
+        "extended load response IDs are distinct",
+        "extended load includes JSON and SSE completions",
+        "owned processes remain available to the resource sampler",
+        "sampled owned-process-tree RSS growth stays within the declared 256 MiB envelope",
+        "ready after extended load",
+        "fresh inference after extended load matches baseline"
+      ]
+    }
+  ],
+  "reproduction": "python scripts/verify_launch_load.py --offline --tls --revision 77f1b168e219585646439073245fe87e56b3023e",
+  "limits": [
+    "One Windows computer; pinned TinyStories checkpoint and short fixed prompt",
+    "Three minutes per mode; no long-term leak, saturation-capacity or larger-model conclusion",
+    "Sampled RSS misses transient peaks and can count shared pages more than once",
+    "Declared RSS growth envelope is a test assertion, not a runtime allocation cap"
+  ]
+}

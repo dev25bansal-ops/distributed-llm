@@ -426,6 +426,7 @@ def _cluster_join(
         "--start-layer", str(start_layer or 0),
         "--end-layer", str(end_layer or 0),
         "--total-layers", str(total_layers or 1),
+        "--host", worker_host,
         "--port", str(listen_port),
         "--coordinator-host", coordinator_host,
         "--coordinator-port", str(coordinator_port),

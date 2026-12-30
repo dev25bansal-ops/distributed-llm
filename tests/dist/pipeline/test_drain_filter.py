@@ -50,9 +50,10 @@ class TestSequentialDrainFilter:
         orch, rm, clients = _orchestrator_with_two_nodes()
         rm.mark_node_draining("node-1")
 
-        orch.run_pipeline(torch.ones(1, 4), {}, "req-1")
+        with pytest.raises(RuntimeError, match="missing model layers 16-31"):
+            orch.run_pipeline(torch.ones(1, 4), {}, "req-1")
 
-        assert clients["node-0"].calls == 1
+        assert clients["node-0"].calls == 0, "incomplete pipeline must not start"
         assert clients["node-1"].calls == 0, "drained node must not be routed to"
 
     def test_all_nodes_drained_refuses_new_work(self) -> None:
@@ -95,10 +96,24 @@ class TestSequentialDrainFilter:
         orch.run_pipeline(torch.ones(1, 4), {}, "req-inflight")
         assert clients["node-1"].calls == 1
 
-        # …while the next request skips the drained node entirely.
-        orch.run_pipeline(torch.ones(1, 4), {}, "req-after")
+        # …while the next request refuses the now-incomplete pipeline.
+        with pytest.raises(RuntimeError, match="missing model layers 16-31"):
+            orch.run_pipeline(torch.ones(1, 4), {}, "req-after")
         assert clients["node-1"].calls == 1, "new work must skip the drained node"
-        assert clients["node-0"].calls == 2
+        assert clients["node-0"].calls == 1
+
+    def test_replica_keeps_pipeline_available_during_drain(self) -> None:
+        orch, rm, clients = _orchestrator_with_two_nodes()
+        orch.register_node("replica", "10.0.0.3", 50053, 16, 31)
+        replica = _CountingClient()
+        orch.get_node("replica").client = replica
+        rm.mark_node_draining("node-1")
+
+        orch.run_pipeline(torch.ones(1, 4), {}, "req-replica")
+
+        assert clients["node-0"].calls == 1
+        assert clients["node-1"].calls == 0
+        assert replica.calls == 1
 
 
 class TestMicrobatchedDrainFilter:
@@ -114,11 +129,12 @@ class TestMicrobatchedDrainFilter:
         orch, rm, clients = _orchestrator_with_two_nodes()
         rm.mark_node_draining("node-1")
 
-        await orch.run_pipeline_microbatched(
-            torch.randn(2, 8), {}, "req-overlap", micro_batch_size=1,
-        )
+        with pytest.raises(RuntimeError, match="missing model layers 16-31"):
+            await orch.run_pipeline_microbatched(
+                torch.randn(2, 8), {}, "req-overlap", micro_batch_size=1,
+            )
 
-        assert clients["node-0"].calls > 0, "healthy stage must serve"
+        assert clients["node-0"].calls == 0, "incomplete pipeline must not start"
         assert clients["node-1"].calls == 0, (
             "drained stage must not run any micro-batch"
         )

@@ -124,7 +124,7 @@ def _is_output_target(token):
 def _iter_steps(path):
     """Yield (job_id, step_dict, run_script_or_None) for every step."""
     data = _load(path)
-    if os.sep + "actions" + os.sep in path:
+    if os.sep + "actions" + os.sep in os.fspath(path):
         yield "_action", data, None
         for step in (data.get("runs") or {}).get("steps") or []:
             yield "_action", step, step.get("run") if isinstance(step, dict) else None
@@ -139,9 +139,40 @@ def _iter_steps(path):
 
 def _run_scripts(path):
     """Yield (job_id, step_name, script) for every run: string in a file."""
+    data = _load(path)
+    workflow_directory = (data.get("defaults", {}).get("run", {}).get("working-directory", "."))
     for jid, step, run in _iter_steps(path):
         if isinstance(run, str):
+            job = data.get("jobs", {}).get(jid, {})
+            job_directory = job.get("defaults", {}).get("run", {}).get("working-directory", workflow_directory)
+            directory = step.get("working-directory", job_directory)
+            # GitHub resolves step > job > workflow defaults. Feed that
+            # initial directory into the existing simple shell path tracker.
+            if directory != "." and "$" not in directory:
+                run = f"cd {directory}\n{run}"
             yield jid, (step.get("name") if isinstance(step, dict) else "") or "", run
+
+
+@pytest.mark.parametrize("workflow_dir,job_dir,step_dir,expected", [
+    (None, None, None, "."),
+    ("website", None, None, "website"),
+    ("website", "tauri", None, "tauri"),
+    ("website", "tauri", "sdk", "sdk"),
+])
+def test_audit_resolves_inherited_working_directory(tmp_path, workflow_dir, job_dir, step_dir, expected):
+    workflow = {"jobs": {"check": {"steps": [{"run": "python scripts/check.py"}]}}}
+    job = workflow["jobs"]["check"]
+    if workflow_dir:
+        workflow["defaults"] = {"run": {"working-directory": workflow_dir}}
+    if job_dir:
+        job["defaults"] = {"run": {"working-directory": job_dir}}
+    if step_dir:
+        job["steps"][0]["working-directory"] = step_dir
+    path = tmp_path / "workflow.yml"
+    path.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    [(job_id, _, script)] = list(_run_scripts(path))
+    assert job_id == "check"
+    assert list(_shell_commands(script)) == [(expected, "python scripts/check.py")]
 
 
 def _joined_lines(script):
@@ -229,6 +260,12 @@ def _accepted_flags(script_path):
     except SyntaxError:
         return None
     flags = set()
+    # The proxy runner composes the base verifier's parser, so inherited
+    # arguments remain part of its actual command-line contract.
+    if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+           and isinstance(node.func.value, ast.Name) and node.func.value.id == "verify_launch"
+           and node.func.attr == "build_parser" for node in ast.walk(tree)):
+        flags.update(_accepted_flags(os.path.join(os.path.dirname(script_path), "verify_launch.py")) or ())
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
@@ -311,9 +348,9 @@ def test_every_workflow_trigger_path_filter_matches():
                     if not isinstance(p, str) or "$" in p:
                         continue
                     pat = p[1:] if p.startswith("!") else p
-                    hits = glob.glob(
-                        os.path.join(REPO_ROOT, pat), recursive=True
-                    )
+                    # Only existence matters. Stop at the first match rather
+                    # than traversing local caches and node_modules for **.
+                    hits = any(glob.iglob(os.path.join(REPO_ROOT, pat), recursive=True))
                     if not hits:
                         broken.append(f"{wf_name} {event}.{key}: {p!r}")
     assert not broken, (

@@ -390,6 +390,7 @@ ssh user@192.168.1.11 "ps aux | grep distllm-node"
 # to distllm.dist.worker:main, pyproject.toml [project.scripts])
 distllm-node --node-id node_1 --model meta-llama/Llama-3.1-8B \
   --start-layer 0 --end-layer 15 --total-layers 32 \
+  --host 192.168.1.11 \
   --coordinator-host coordinator --coordinator-port 50050 --port 50051
 
 # Step 3: Test network connectivity

@@ -271,7 +271,7 @@ def _create_workers(apps_v1, core_v1, name, namespace, replicas, model):
                             "name": "worker",
                             "image": config.image,
                             "imagePullPolicy": config.image_pull_policy,
-                            "args": ["distllm-node"],
+                            "args": ["distllm-node", "--host", "0.0.0.0"],
                             "ports": [{"containerPort": config.worker_port}],
                             "env": [{"name": "DISTLLM_MODEL", "value": model}],
                             "resources": {

@@ -1,0 +1,9 @@
+# Deliberately empty topology: workers register after loading their layers.
+model:
+  name: roneneldan/TinyStories-1M
+  dtype: float32
+coordinator:
+  host: 127.0.0.1
+  port: 50050
+  api_port: 8000
+nodes: []

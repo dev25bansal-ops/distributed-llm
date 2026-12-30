@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Documentation — DistLLM</title>
-    <meta name="description" content="DistLLM documentation: installation, configuration, API reference, and deployment guides.">
+    <meta name="description" content="Run the verified DistLLM engineering preview with a pinned model, two CPU layer workers, authenticated API and built browser client on one computer.">
     <meta property="og:title" content="Documentation — DistLLM">
-    <meta property="og:description" content="DistLLM documentation: installation, configuration, API reference, and deployment guides.">
+    <meta property="og:description" content="Run the verified DistLLM engineering preview with a pinned model, two CPU layer workers, authenticated API and built browser client on one computer.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://dev25bansal-ops.github.io/distributed-llm/docs.html">
     <meta property="og:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
@@ -14,7 +14,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@distllm">
     <meta name="twitter:title" content="Documentation — DistLLM">
-    <meta name="twitter:description" content="DistLLM documentation: installation, configuration, API reference, and deployment guides.">
+    <meta name="twitter:description" content="Run the verified DistLLM engineering preview with a pinned model, two CPU layer workers, authenticated API and built browser client on one computer.">
     <meta name="twitter:image" content="https://dev25bansal-ops.github.io/distributed-llm/og-image.png">
     <link rel="canonical" href="https://dev25bansal-ops.github.io/distributed-llm/docs.html">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' data: https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self'">
@@ -28,6 +28,15 @@
     <link rel="stylesheet" href="css/themes.css">
     <link rel="stylesheet" href="css/print.css" media="print">
     <link rel="stylesheet" href="css/advanced.css">
+
+    <style>
+        .docs-content{min-width:0;padding-bottom:48px}
+        .docs-content code{overflow-wrap:anywhere}
+        .docs-content pre code{overflow-wrap:normal}
+        .docs-content a{color:var(--green);text-decoration:underline;text-underline-offset:3px}
+        .docs-content :is(h1,h2){scroll-margin-top:80px}
+        @media(max-width:768px){.nav .nav-right .nav-cta{position:static;width:auto;box-shadow:none}.docs-content{max-width:100%}}
+    </style>
 
     <!-- Structured data -->
     <script type="application/ld+json">
@@ -75,8 +84,8 @@
                 <a href="#docker">Docker</a>
                 <a href="#kubernetes">Kubernetes</a>
                 <a href="#multi-node">Multi-Node</a>
-                <p class="docs-sidebar-label">Production</p>
-                <a href="#models">Models</a>
+                <p class="docs-sidebar-label">Evaluation</p>
+                <a href="#models">Verified Models</a>
                 <a href="#performance">Performance</a>
                 <a href="#security">Security</a>
                 <a href="#observability">Observability</a>
@@ -84,182 +93,90 @@
             </aside>
             <main id="main" class="docs-content">
                 <h1>Documentation</h1>
-                <p>Everything you need to run distributed LLM inference with DistLLM.</p>
+                <p>Start with the verified engineering preview: a real checkpoint, two layer workers and a browser client on one computer.</p>
+                <p><a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md">Review the evidence and remaining launch gates</a>. This guide follows the launch/readiness branch; the published 0.7.0 package does not include these preview changes.</p>
 
                 <h2 id="installation">Installation</h2>
-                <pre><code># Core library + CLI (typer/rich)
-pip install "distributed-llm[cli]"
-
-# Self-hosted model loading (torch, transformers)
-pip install "distributed-llm[cli,self-hosted]"
-
-# vLLM, SGLang, and llama.cpp backends (installed as optional packages)
-pip install "distributed-llm[backends]"
-
-# All extras
-pip install "distributed-llm[all]"</code></pre>
+                <p>Use Python 3.11 and a virtual environment. Clone the preview branch, create and activate your environment, then install the recorded CPU dependencies:</p>
+                <pre tabindex="0"><code>git clone --branch launch/readiness https://github.com/dev25bansal-ops/distributed-llm.git
+cd distributed-llm
+python -m venv .venv
+# Activate .venv with your shell before the following commands.
+python -m pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[cli,self-hosted]" transformers==5.13.1 torch==2.16.0
+python -m pip check</code></pre>
+                <p>The first inference run downloads checkpoint weights. Before an offline presentation, run the demo online once and preserve the same model cache. <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">Read environment and offline preparation instructions</a>.</p>
 
                 <h2 id="quick-start">Quick Start</h2>
-                <pre><code># 1. Start coordinator and API (auth is always on; API_KEY seeds an admin key)
-export API_KEY="choose-a-secret-value"
-distllm cluster start --model meta-llama/Llama-3.2-1B --qr
-
-# 2. Join workers on the same LAN
-distllm cluster join --discover
-
-# 3. Or run a single-node API for development
-distllm system api --model meta-llama/Llama-3.2-1B --local
-
-# 4. Query the OpenAI-compatible API
-curl http://localhost:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $API_KEY" \
-  -d '{"model":"meta-llama/Llama-3.2-1B","messages":[{"role":"user","content":"Hello!"}]}'</code></pre>
+                <p>With Node.js 24 available, build the browser client and start the instruction-model demo:</p>
+                <pre tabindex="0"><code>npm ci --prefix tauri
+python scripts/build_demo_ui.py
+python scripts/run_demo.py --built-ui tauri/dist</code></pre>
+                <p>The launcher uses SmolLM2-135M-Instruct at revision <code>12fd25f77366fa6b3b4b768ec3050bf629380bac</code>. Its CPU workers own layers 0–14 and 15–29. It waits for complete inference readiness and prints the browser address.</p>
+                <p>Open that address, enter the credential from <code>.distllm/demo/api-key</code> in Settings and leave API Endpoint empty. Save Settings. In Chat, clear System Prompt, set Temperature to 0 and Max Tokens to 32, then ask: <strong>What is the capital of France? Answer in one sentence.</strong> The recorded answer is: <strong>The capital of France is Paris.</strong></p>
+                <p>Inspect both worker ranges in Cluster. Stop the launcher with Ctrl+C; it stops owned processes and removes its credential. Keep credentials out of recordings. This small-model answer demonstrates integration; representative customer quality still needs evaluation.</p>
 
                 <h2 id="configuration">Configuration</h2>
-                <p>DistLLM uses YAML configuration with environment variable overrides:</p>
-                <pre><code># config.yaml
-model:
-  name: "meta-llama/Llama-3.2-1B"
-  dtype: "float16"
-
-coordinator:
-  host: "0.0.0.0"
-  port: 50050
-  api_port: 8000
-
-tls:
-  enabled: true
-  # gRPC TLS for worker connections. Both files must exist on disk.
-  cert_file: "/etc/distllm/tls/cert.pem"
-  key_file: "/etc/distllm/tls/key.pem"</code></pre>
-                <p>Environment variables override YAML. Nested keys use the <code>DISTLLM_</code> prefix and a double underscore: <code>DISTLLM_MODEL__NAME</code>, <code>DISTLLM_COORDINATOR__HOST</code>, etc.</p>
+                <p>The launcher manages a local demo configuration and temporary keys. Its API and worker listeners bind to loopback. For manual configuration, follow the complete commands in <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_DEMO.md">the runbook</a> and inspect <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/examples/launch/config.yaml">the checked-in example</a>.</p>
+                <p>Nested settings use the <code>DISTLLM_</code> prefix and double underscores. The runbook also identifies separately supported environment values. Keep checkpoint revisions and credentials consistent between the coordinator and workers.</p>
 
                 <h2 id="architecture">Architecture</h2>
-                <p>DistLLM uses a coordinator-worker architecture with pipeline parallelism:</p>
                 <ul>
-                    <li><strong>Coordinator</strong> — API server, request scheduling, node management, health monitoring</li>
-                    <li><strong>Workers</strong> — Execute model layers on local GPUs, report health to coordinator</li>
-                    <li><strong>Pipeline</strong> — Hidden states flow from worker to worker through the model layers</li>
+                    <li><strong>Coordinator:</strong> serves the authenticated HTTP API and dispatches layer execution.</li>
+                    <li><strong>Workers:</strong> execute their assigned layer ranges and report health.</li>
+                    <li><strong>Browser:</strong> streams responses and displays worker IDs, ranges and health.</li>
                 </ul>
 
                 <h2 id="pipeline-parallelism">Pipeline Parallelism</h2>
-                <p>The model is split across devices by layers. Start the coordinator, then have each worker join with its layer range (<code>--start-layer</code>, <code>--end-layer</code>, <code>--total-layers</code>).</p>
-                <pre><code># Start coordinator
-distllm cluster start --model meta-llama/Llama-3.1-8B --port 50050 --api-port 8000
-
-# Worker with explicit layer assignment
-distllm cluster join --coordinator 192.168.1.100 --port 50050 \
-  --start-layer 0 --end-layer 15 --total-layers 80</code></pre>
+                <p>The preview uses two explicit contiguous layer ranges. Complete coverage is required before serving inference. Stopping a required worker makes readiness and completion requests return HTTP 503; restarting it restores service in the tested scenario.</p>
+                <p>Synchronous distributed decode currently recomputes prefixes when worker KV state is unavailable. Workers may load a full checkpoint before extracting their layers. Measure loading peaks and latency before choosing a larger model.</p>
 
                 <h2 id="auto-discovery">Auto-Discovery</h2>
-                <p>On trusted LANs, DistLLM can discover worker nodes with mDNS so operators do not have to hand-edit coordinator IPs for every machine.</p>
-                <pre><code># Coordinator
-distllm cluster start --model meta-llama/Llama-3.1-8B --qr
-
-# Workers
-distllm cluster join --discover</code></pre>
+                <p>The verified launcher configures workers explicitly. LAN discovery, automatic placement and live rebalancing are outside this demo's validated scope.</p>
 
                 <h2 id="chat-completions">Chat Completions API</h2>
-                <p>OpenAI-compatible endpoint at <code>/v1/chat/completions</code>:</p>
-                <table>
-                    <thead><tr><th scope="col">Parameter</th><th scope="col">Type</th><th scope="col">Description</th></tr></thead>
-                    <tbody>
-                        <tr><th scope="row"><code>model</code></th><td>string</td><td>Model name (HuggingFace ID)</td></tr>
-                        <tr><th scope="row"><code>messages</code></th><td>array</td><td>Chat messages</td></tr>
-                        <tr><th scope="row"><code>stream</code></th><td>boolean</td><td>Enable streaming</td></tr>
-                        <tr><th scope="row"><code>temperature</code></th><td>float</td><td>Sampling temperature (0-2)</td></tr>
-                        <tr><th scope="row"><code>max_tokens</code></th><td>integer</td><td>Max tokens to generate</td></tr>
-                    </tbody>
-                </table>
-
-                <h2 id="embeddings">Embeddings API</h2>
-                <p>Embedding requests use the OpenAI-compatible <code>/v1/embeddings</code> endpoint when an embedding-capable model is loaded.</p>
-                <pre><code>curl http://localhost:8000/v1/embeddings \
+                <p>Chat and text completion routes support authenticated JSON and server-sent events. With the launcher running on its default port, this Bash example reads its credential locally and streams a request:</p>
+                <pre tabindex="0"><code>API_KEY="$(cat .distllm/demo/api-key)"
+curl -N http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"BAAI/bge-large-en-v1.5","input":"distributed inference"}'</code></pre>
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{"model":"HuggingFaceTB/SmolLM2-135M-Instruct","messages":[{"role":"user","content":"What is the capital of France? Answer in one sentence."}],"temperature":0,"max_tokens":32,"stream":true}'</code></pre>
+                <p>If you change the API port, update the URL. The bundled Python client also passes JSON and streaming comparisons. Each external client needs its own compatibility check.</p>
+
+                <h2 id="embeddings">Embeddings</h2>
+                <p>Embedding inference is outside the verified launch demo. Evaluate a suitable model and the complete client path before depending on it.</p>
 
                 <h2 id="health">Health Checks</h2>
-                <p>Use health endpoints for load balancers, Kubernetes probes, and operational dashboards.</p>
-                <pre><code>curl http://localhost:8000/health
-curl http://localhost:8000/v1/health/readiness
-curl http://localhost:8000/v1/health/liveness
-curl http://localhost:8000/metrics</code></pre>
+                <p>Public <code>/health</code> reports liveness. Authenticated <code>/ready</code> checks inference readiness, including complete layer coverage and a tokenizer. Use readiness before sending model requests; a healthy HTTP listener alone is insufficient.</p>
 
-                <h2 id="docker">Docker Deployment</h2>
-                <p>The repository ships a ready-to-run <code>docker-compose.yml</code> (coordinator + two workers, with an explicit layer split):</p>
-                <pre><code># From a clone of the repository
-docker compose up -d
+                <h2 id="docker">Docker</h2>
+                <p>Hosted general CI at eb0fde33 passes the real coordinator/two-worker Compose integration and three CUDA image builds/scans. These are containers on one hosted computer. Follow <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/LAUNCH_READINESS.md">the recorded CI scope</a> before choosing a deployment recipe; this preview branch has not published a new image or release.</p>
 
-# Or run the published image directly (single-node API)
-docker run -d --gpus all -p 8000:8000 \
-  ghcr.io/dev25bansal-ops/distributed-llm:latest \
-  distllm-api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port 8000</code></pre>
-                <p>Images live under <code>ghcr.io/dev25bansal-ops/</code>: <code>distributed-llm</code> (API/coordinator/worker, one image selected by <code>DISTLLM_ROLE</code>) and <code>coordinator</code> (multi-arch coordinator/operator builds from the release workflow). A separate <code>worker</code> image does not exist.</p>
+                <h2 id="kubernetes">Kubernetes</h2>
+                <p>The repository includes deployment templates. Live Kubernetes deployment, capacity, certificate operations and recovery are outside the verified preview. Structural template checks alone do not establish production operation.</p>
 
-                <h2 id="kubernetes">Kubernetes Deployment</h2>
-                <p>Run the coordinator behind a service and workers as GPU-scheduled deployments or daemonsets. Use readiness probes before routing production traffic.</p>
-                <pre><code>helm install distllm ./integrations/kubernetes/helm/distllm \
-  --set image.repository=ghcr.io/dev25bansal-ops/distributed-llm \
-  --set image.tag=latest</code></pre>
-                <p>The chart deploys a single Deployment (REST on 8000, gRPC on 50051) with a GPU request. Its templates set no container command/args and only <code>DISTLLM_CONFIG</code> in the pod environment, so the image entrypoint needs <code>DISTLLM_ROLE</code> (e.g. <code>coordinator</code>) before it starts; the model is not a Helm value.</p>
+                <h2 id="multi-node">Independent Machines</h2>
+                <p>The available demo uses one physical computer. Running across independent machines remains a launch gate. A network pilot must explicitly configure reachable interfaces, worker authentication and TLS, then verify its own model loading, transport, readiness and recovery behavior.</p>
 
-                <h2 id="multi-node">Multi-Node Deployment</h2>
-                <p>For multiple physical machines, keep coordinator and workers on a low-latency network, enable TLS, and size layer partitions by each node's available VRAM.</p>
-                <pre><code># Coordinator
-distllm cluster start --model meta-llama/Llama-3.1-70B --port 50050 --api-port 8000 --qr
+                <h2 id="models">Verified Models</h2>
+                <ul>
+                    <li><strong>SmolLM2-135M-Instruct:</strong> 30 layers; pinned revision above; instruction-model browser demo.</li>
+                    <li><strong>TinyStories-1M:</strong> 8 layers; revision <code>77f1b168e219585646439073245fe87e56b3023e</code>; correctness and short-load probes.</li>
+                </ul>
+                <p>Both pass local and two-worker CPU execution on Windows and Ubuntu. Separate checks pass on one RTX 5060 Laptop GPU. Other model families, quantization configurations, larger-model capacity, AMD and Apple Silicon inference need their own validation.</p>
 
-# Workers
-distllm cluster join --coordinator 192.168.1.100 --port 50050
+                <h2 id="performance">Performance</h2>
+                <p>Use <a href="benchmarks.html">the validation page</a> for recorded correctness and bounded load observations. A distributed speedup, sustained production capacity and a cost advantage have not been established. Measure your actual model, prompt sizes, output limits, quality target and concurrency.</p>
 
-# API-only local development (auth is always required; set API_KEY first)
-export API_KEY="choose-a-secret-value"
-distllm system api --model meta-llama/Llama-3.2-1B --local --host 0.0.0.0 --port 8000</code></pre>
-
-                <h2 id="models">Model Compatibility</h2>
-                <p>The repository includes a compatibility matrix for Llama, Mistral, Mixtral, Qwen, DeepSeek, Falcon, Phi, Gemma, and CodeLlama, plus backend and quantization guidance.</p>
-                <table>
-                    <thead><tr><th scope="col">Model Size</th><th scope="col">Recommended Minimum</th><th scope="col">Notes</th></tr></thead>
-                    <tbody>
-                        <tr><th scope="row">7-8B</th><td>8GB VRAM</td><td>Runs on common consumer GPUs.</td></tr>
-                        <tr><th scope="row">34B</th><td>24GB VRAM</td><td>RTX 4090/A5000 class, or split across nodes.</td></tr>
-                        <tr><th scope="row">70B</th><td>48GB+ pooled VRAM</td><td>Typically 2-4 GPUs with quantization options.</td></tr>
-                        <tr><th scope="row">405B</th><td>160GB+ pooled VRAM</td><td>Large multi-node setups.</td></tr>
-                    </tbody>
-                </table>
-
-                <h2 id="performance">Performance Tuning</h2>
-                <p>Chunked prefill is on by default; PagedAttention is initialised automatically when a model is loaded locally (block count via <code>DISTLLM_PAGED_NUM_BLOCKS</code>). WAN forwarding is opt-in. Settings use nested <code>DISTLLM_</code> environment variables (double underscore between levels).</p>
-                <pre><code># Chunked prefill (default: enabled)
-export DISTLLM_CHUNKED_PREFILL__ENABLED=true
-# Wide-area (peer forwarding over WAN) is off by default
-export DISTLLM_WIDE_AREA__ENABLED=true
-
-# Benchmark against the running server; --json prints JSON to stdout
-distllm benchmark run --model meta-llama/Llama-3.2-1B
-# Save a baseline first (default ~/.distllm/benchmarks/baseline.json), then compare
-distllm benchmark compare --model meta-llama/Llama-3.2-1B --save-baseline
-distllm benchmark compare --model meta-llama/Llama-3.2-1B</code></pre>
-
-                <h2 id="security">Security</h2>
-                <p>For production, enable TLS, API keys, cluster keys, rate limiting, audit logging, restricted CORS, and firewall rules.</p>
-                <pre><code>export API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export DISTLLM_CLUSTER_KEY="shared-cluster-secret"
-
-# Writes ./certs/{common_name}.crt and .key; point tls.cert_file/tls.key_file at them
-distllm security cert create my-cluster.example.com
-distllm system api --model meta-llama/Llama-3.2-1B --local</code></pre>
+                <h2 id="security">Transport and Access</h2>
+                <p>The ordinary launcher uses random credentials, loopback HTTP and unencrypted worker gRPC. A separate verifier checks an HTTPS reverse proxy, verified HTTPS upstream, worker TLS and six API roles. <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/TLS_DEPLOYMENT.md">Read transport reproduction and configuration instructions</a>.</p>
+                <p>Public hosting and end-to-end certificate provisioning, rotation and operations remain open gates.</p>
 
                 <h2 id="observability">Observability</h2>
-                <p>The repo includes Prometheus, Grafana, Loki, OpenTelemetry, SLO reporting, and scheduler visualization assets.</p>
-                <pre><code>distllm system observe
-distllm system slo-report
-distllm system schedule-viz --output schedule.html</code></pre>
+                <p>The launcher saves process logs and a session record under <code>.distllm/demo/</code>. The verifiers retain reports, timing and scoped resource observations. Review <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/validation/launch-hosted-lifecycle.json">the installed-package reports</a> for exact coverage. Production alerting and operational objectives need a deployment-specific evaluation.</p>
 
                 <h2 id="integrations">Integrations</h2>
-                <p>DistLLM includes integration packages and examples for LangChain, LlamaIndex, CrewAI, Haystack, LiteLLM, AutoGen, Semantic Kernel, OpenWebUI, Dify, Ollama compatibility, FastAPI middleware, Kubernetes, Terraform, Ansible, and Grafana.</p>
-
-                <p>See the <a href="https://github.com/dev25bansal-ops/distributed-llm/tree/master/docs" target="_blank" rel="noopener noreferrer">full documentation on GitHub</a> for more details.</p>
+                <p>The built browser and bundled Python client are covered by the recorded real-checkpoint runs. The repository also contains optional integration packages and examples; assess each exact client and workflow separately. <a href="https://github.com/dev25bansal-ops/distributed-llm/blob/launch/readiness/docs/YC_STARTUP_PACKAGE.md">Use the founder brief</a> to plan a representative pilot with explicit pass/fail criteria.</p>
             </main>
         </div>
     </div>
@@ -273,14 +190,5 @@ distllm system schedule-viz --output schedule.html</code></pre>
             </div>
         </div>
     </footer>
-    <!-- Model Optimizer -->
-    <section class="section">
-        <div class="wrap">
-            <div class="sec-h fade-up"><div class="tag">Optimizer</div><h2>Find Your Optimal Model Config</h2></div>
-            <p class="sec-p fade-up">Enter your hardware specs and get top-3 model recommendations with quantization, expected throughput, and CLI commands.</p>
-            <div id="modelOptimizer" data-lazy-module="modelOptimizer"></div>
-        </div>
-    </section>
-
 </body>
 </html>

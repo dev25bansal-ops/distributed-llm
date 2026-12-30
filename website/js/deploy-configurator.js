@@ -142,6 +142,7 @@ services:
     # set --start-layer/--end-layer/--total-layers to split your model's layers.
     command: >
       distllm-node
+        --host 0.0.0.0
         --node-id worker-${i}
         --model ${modelInfo.id}
         --coordinator-host coordinator

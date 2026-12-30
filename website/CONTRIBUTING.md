@@ -99,6 +99,22 @@ export function initNewComponent() {
 
 ## Testing
 
+### Generated request examples
+
+Use Node.js 24, Python 3.11, Bash and curl to execute all six generated
+examples against an owned loopback HTTP fixture:
+
+```bash
+npm run test:examples
+```
+
+The check covers curl, Python and JavaScript with JSON and SSE responses,
+authentication and quoted/Unicode message text. It does not load a model.
+Set `REQUEST_EXAMPLE_PYTHON` or `REQUEST_EXAMPLE_BASH` to select explicit
+executables. Windows defaults to Python on PATH and Git Bash under
+`C:/Program Files/Git/bin/bash.exe`. Temporary files and the fixture listener
+are removed on exit. The website preview workflow runs this check on Ubuntu.
+
 ### Unit Tests
 ```bash
 npm run test:unit

@@ -443,11 +443,18 @@ class NodeServicer(_NodeServiceServicerBase):
             mem_total = 0
             gpu_util = 0.0
             gpu_name = "cpu"
-            if torch.cuda.is_available():
-                mem_used = torch.cuda.memory_allocated()
-                mem_total = torch.cuda.get_device_properties(0).total_memory
-                gpu_util = torch.cuda.utilization()
-                gpu_name = torch.cuda.get_device_name(0)
+            device = str(getattr(node, "device", "auto"))
+            if (device == "auto" or device.startswith("cuda")) and torch.cuda.is_available():
+                gpu_device = None if device == "auto" else torch.device(device)
+                mem_used = torch.cuda.memory_allocated(gpu_device)
+                mem_total = torch.cuda.get_device_properties(gpu_device).total_memory
+                gpu_name = torch.cuda.get_device_name(gpu_device)
+                # Utilization requires NVML and is optional telemetry. A
+                # missing driver library must not evict a serving worker.
+                try:
+                    gpu_util = torch.cuda.utilization(gpu_device)
+                except Exception as exc:
+                    logger.debug("GPU utilization unavailable: {}", exc)
             return node_pb2.HealthCheckResponse(
                 healthy=True,
                 node_id=node.node_id,
@@ -462,8 +469,8 @@ class NodeServicer(_NodeServiceServicerBase):
                 num_layers_loaded=len(node.partitioner.layers) if node.partitioner and node.partitioner.layers else 0,
             )
         except Exception as e:
-            # CQ-08: intentional fail-open: return False on failure; callers treat False as 'not available/enabled'.
-            return node_pb2.HealthCheckResponse(healthy=False, error_message=str(e))
+            logger.warning("Worker health check failed: {}", e)
+            return node_pb2.HealthCheckResponse(healthy=False)
 
     def Profile(self, request, context):
         if not self._check_auth(request):
@@ -493,10 +500,12 @@ class NodeServicer(_NodeServiceServicerBase):
             sm_count = 0
             compute_tflops = 0.0
             mem_bw = 0.0
-            if torch.cuda.is_available():
-                props = torch.cuda.get_device_properties(0)
+            device = str(getattr(node, "device", "auto"))
+            if (device == "auto" or device.startswith("cuda")) and torch.cuda.is_available():
+                gpu_device = None if device == "auto" else torch.device(device)
+                props = torch.cuda.get_device_properties(gpu_device)
                 mem_total = props.total_memory
-                mem_free = mem_total - torch.cuda.memory_allocated()
+                mem_free = mem_total - torch.cuda.memory_allocated(gpu_device)
                 gpu_name = props.name
                 sm_count = props.multi_processor_count
                 compute_tflops = round(
@@ -545,9 +554,10 @@ class NodeServer:
     """Manages the gRPC server lifecycle on a worker node."""
 
     def __init__(self, worker_node, port: int, max_workers: int = 4,
-                 cluster_key: str | None = None):
+                 cluster_key: str | None = None, host: str = "127.0.0.1"):
         self._worker = worker_node
         self._port = port
+        self._host = host
         self._max_workers = max_workers
         self._cluster_key = cluster_key
         self._server: grpc.Server | None = None
@@ -561,7 +571,8 @@ class NodeServer:
     def start(self, use_tls: bool | None = True,
               cert_file: str | None = None,
               key_file: str | None = None,
-              ca_cert: str | None = None) -> None:
+              ca_cert: str | None = None,
+              require_client_auth: bool = False) -> None:
         """Start the gRPC server.
 
         TLS is secure-by-default (C5):
@@ -572,8 +583,9 @@ class NodeServer:
             anything else enables).
 
         When TLS is requested, ``cert_file`` and ``key_file`` must point to
-        PEM-encoded material on disk; ``ca_cert`` is optional and used for
-        mTLS client verification.  Requesting TLS without cert material is
+        PEM-encoded material on disk. ``require_client_auth`` also requires
+        ``ca_cert`` and verifies client certificates against that CA.
+        Requesting TLS without cert material is
         a hard error (fail closed) — the server refuses to start rather
         than downgrade to plaintext.
         """
@@ -592,6 +604,8 @@ class NodeServer:
             # unset or unrecognized values enable TLS (fail closed).
             env_val = os.environ.get("DISTLLM_TLS_ENABLED", "").strip().lower()
             use_tls = env_val not in ("0", "false", "no", "off")
+        if require_client_auth and (not use_tls or not ca_cert):
+            raise ConfigError("Client certificate authentication requires TLS and a CA certificate")
 
         self._server = grpc.server(
             futures.ThreadPoolExecutor(max_workers=self._max_workers),
@@ -627,8 +641,15 @@ class NodeServer:
                 cert = f.read()
             with open(key_file, 'rb') as f:
                 key = f.read()
-            creds = grpc.ssl_server_credentials([(key, cert)])
-            self._server.add_secure_port(f'0.0.0.0:{self._port}', creds)
+            roots = None
+            if require_client_auth:
+                with open(ca_cert, 'rb') as f:
+                    roots = f.read()
+            creds = grpc.ssl_server_credentials(
+                [(key, cert)], root_certificates=roots,
+                require_client_auth=require_client_auth,
+            )
+            bound_port = self._server.add_secure_port(f'{self._host}:{self._port}', creds)
             logger.info(
                 f"Node {self._worker.node_id}: gRPC server started with TLS "
                 f"on port {self._port} (cert={cert_file})"
@@ -646,7 +667,9 @@ class NodeServer:
                     f"INSECURE gRPC on port {self._port}. Provide "
                     f"cert_file/key_file or unset DISTLLM_TLS_ENABLED."
                 )
-            self._server.add_insecure_port(f'0.0.0.0:{self._port}')
+            bound_port = self._server.add_insecure_port(f'{self._host}:{self._port}')
+        if not bound_port:
+            raise ConfigError(f"Could not bind worker RPC listener at {self._host}:{self._port}")
 
         # SECURITY: a keyless node servicer rejects every RPC (fail closed).
         # Warn loudly so operators notice the misconfiguration instead of

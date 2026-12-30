@@ -65,6 +65,7 @@ services:
     <<: *common
     command: >
       distllm-node
+        --host 0.0.0.0
         --node-id ${HOSTNAME:-worker}
         --coordinator-host coordinator
         --coordinator-port 50050

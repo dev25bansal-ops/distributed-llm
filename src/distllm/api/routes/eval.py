@@ -1,8 +1,7 @@
 """LLM Evaluation API routes.
 
-Provides endpoints for running and querying evaluation benchmarks
-(MMLU, GSM8K, HumanEval, MT-Bench, Arena) via POST /api/v1/eval/run
-and GET /api/v1/eval/results.
+Provides custom expected-answer workloads and pinned MMLU/GSM8K subsets
+via POST /v1/eval/run and GET /v1/eval/results.
 """
 
 from __future__ import annotations
@@ -14,8 +13,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
+from distllm.core.evaluation.validation import reports_completed
 from distllm.core.evaluation_harness import EvalReport, EvalRunner
 
 from ..api_state import g
@@ -30,14 +31,29 @@ router = APIRouter(prefix="/v1/eval", tags=["evaluation"])
 # ---------------------------------------------------------------------------
 
 
+class EvalSampleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=16000)
+    answer: str = Field(min_length=1, max_length=16000)
+    category: str = Field(default="general", min_length=1, max_length=128)
+
+    @field_validator("question", "answer", "category")
+    @classmethod
+    def require_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Value must contain non-whitespace text")
+        return value
+
+
 class EvalRunRequest(BaseModel):
     """Request to run an evaluation benchmark."""
+
     model_id: str = Field(..., description="Model identifier to evaluate")
     benchmarks: list[str] = Field(
         ...,
         min_length=1,
         max_length=10,
-        description="Benchmarks to run: mmlu, gsm8k, humaneval, mt_bench, arena",
+        description="Supported: custom, mmlu, gsm8k. Other legacy benchmark names return unavailable reports.",
     )
     coordinator_url: str = Field(
         default="",
@@ -46,6 +62,8 @@ class EvalRunRequest(BaseModel):
     max_tokens: int = Field(default=256, ge=1, le=4096, description="Max generation tokens")
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, description="Sampling temperature")
     num_samples: int = Field(default=20, ge=1, le=500, description="Samples per benchmark")
+    samples: list[EvalSampleRequest] | None = Field(default=None, min_length=1, max_length=500)
+    workload_name: str = Field(default="customer-workload", min_length=1, max_length=128)
 
     # Arena-specific
     model_b: str = Field(default="", description="Second model for arena comparison")
@@ -54,13 +72,17 @@ class EvalRunRequest(BaseModel):
 
 class EvalRunResponse(BaseModel):
     """Response from a benchmark run."""
+
     success: bool
-    reports: dict[str, Any] = Field(default_factory=dict, description="Benchmark results keyed by name")
+    reports: dict[str, Any] = Field(
+        default_factory=dict, description="Benchmark results keyed by name"
+    )
     error: str | None = None
 
 
 class EvalResultsQuery(BaseModel):
     """Query parameters for listing evaluation reports."""
+
     model_id: str | None = None
     dataset: str | None = None
     limit: int = Field(default=50, ge=1, le=500)
@@ -69,6 +91,7 @@ class EvalResultsQuery(BaseModel):
 
 class EvalResultsResponse(BaseModel):
     """Response listing evaluation reports."""
+
     success: bool
     reports: list[dict[str, Any]] = Field(default_factory=list)
     total: int = 0
@@ -89,17 +112,18 @@ def _is_safe_coordinator_url(url: str) -> bool:
         host = parsed.hostname or ""
     except ValueError:
         return False
-    if not host:
+    if not host or parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
         return False
     if host in ("localhost",) or host.endswith(".localhost"):
         return False
     try:
         ip = _ip.ip_address(host)
     except ValueError:
-        return True  # hostname (not a literal IP): DNS-level check skipped
+        # Server-side targets must be public literals; accepting arbitrary DNS
+        # names here allows DNS rebinding between validation and connection.
+        return False
     return not (
-        ip.is_private or ip.is_loopback or ip.is_link_local
-        or ip.is_reserved or ip.is_multicast
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
     )
 
 
@@ -124,9 +148,10 @@ def _get_service() -> EvalService:
 
 @router.post(
     "/run",
+    dependencies=[Depends(require_role("inference-only"))],
     summary="Run evaluation benchmarks",
-    description="Execute one or more evaluation benchmarks (MMLU, GSM8K, HumanEval, MT-Bench, Arena) "
-                "and return aggregated metrics. Results are persisted in the evaluation database.",
+    description="Evaluate custom expected-answer samples or pinned MMLU/GSM8K subsets. "
+    "Results are persisted in the evaluation database.",
     responses={
         200: {"description": "Benchmark results"},
         400: {"description": "Invalid benchmark name"},
@@ -135,13 +160,20 @@ def _get_service() -> EvalService:
 )
 async def eval_run(request: EvalRunRequest) -> EvalRunResponse:
     """Run evaluation benchmarks for the specified model."""
-    valid_benchmarks = {"mmlu", "gsm8k", "humaneval", "mt_bench", "arena"}
+    valid_benchmarks = {"custom", "mmlu", "gsm8k", "humaneval", "mt_bench", "arena"}
     for b in request.benchmarks:
         if b not in valid_benchmarks:
             return EvalRunResponse(
                 success=False,
                 error=f"Unknown benchmark '{b}'. Valid: {sorted(valid_benchmarks)}",
             )
+    if ("custom" in request.benchmarks) != (request.samples is not None):
+        return EvalRunResponse(
+            success=False,
+            error="Custom evaluation requires samples; samples require the custom benchmark.",
+        )
+    if len(request.benchmarks) != len(set(request.benchmarks)):
+        return EvalRunResponse(success=False, error="Duplicate benchmark names are not allowed")
 
     # SSRF guard: coordinator URLs are fetched server-side, so loopback /
     # private-network targets must be rejected before any request is made.
@@ -154,13 +186,14 @@ async def eval_run(request: EvalRunRequest) -> EvalRunResponse:
                 success=False,
                 error=(
                     f"Invalid {label} '{url}': host is loopback/private or "
-                    "unresolvable — SSRF protection"
+                    "not a public HTTP(S) IP literal — SSRF protection. Use the local coordinator by omitting the URL."
                 ),
             )
 
     service = _get_service()
     try:
-        results = service.run_benchmarks(
+        results = await run_in_threadpool(
+            service.run_benchmarks,
             model_id=request.model_id,
             benchmarks=request.benchmarks,
             max_tokens=request.max_tokens,
@@ -169,13 +202,28 @@ async def eval_run(request: EvalRunRequest) -> EvalRunResponse:
             coordinator_url=request.coordinator_url,
             model_b=request.model_b or "",
             coordinator_url_b=request.coordinator_url_b,
+            samples=(
+                [sample.model_dump() for sample in request.samples] if request.samples else None
+            ),
+            workload_name=request.workload_name,
         )
         reports = {b: r for b, r in (results or {}).items()}
-        return EvalRunResponse(success=True, reports=reports)
+        complete = reports_completed(reports, request.benchmarks)
+        return EvalRunResponse(
+            success=complete,
+            reports=reports,
+            error=(
+                None
+                if complete
+                else "Evaluation did not complete every requested benchmark and sample; inspect report errors and config.failure_reason."
+            ),
+        )
 
     except Exception as exc:
         logger.error("Evaluation run failed: {}", exc)
         return EvalRunResponse(success=False, error=str(exc))
+    finally:
+        service.close()
 
 
 @router.get(
@@ -183,7 +231,7 @@ async def eval_run(request: EvalRunRequest) -> EvalRunResponse:
     summary="List evaluation results",
     description="List previously run evaluation reports with optional filtering by model and dataset.",
 )
-async def eval_results(
+def eval_results(
     model_id: str | None = Query(None, description="Filter by model ID"),
     dataset: str | None = Query(None, description="Filter by dataset name"),
     limit: int = Query(50, ge=1, le=500, description="Max results"),
@@ -191,12 +239,15 @@ async def eval_results(
 ) -> EvalResultsResponse:
     """List evaluation reports."""
     service = _get_service()
-    reports = service.list_reports(
-        model_id=model_id,
-        dataset=dataset,
-        limit=limit,
-        offset=offset,
-    )
+    try:
+        reports = service.list_reports(
+            model_id=model_id,
+            dataset=dataset,
+            limit=limit,
+            offset=offset,
+        )
+    finally:
+        service.close()
     return EvalResultsResponse(success=True, reports=reports, total=len(reports))
 
 
@@ -205,13 +256,16 @@ async def eval_results(
     summary="Get evaluation report details",
     description="Retrieve a specific evaluation report with its metrics and results.",
 )
-async def eval_result_detail(report_id: str) -> dict[str, Any]:
+def eval_result_detail(report_id: str) -> dict[str, Any]:
     """Get detailed evaluation report by ID."""
     service = _get_service()
-    report = service.get_report(report_id)
-    if report is None:
-        raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
-    results = service.get_report_results(report_id)
+    try:
+        report = service.get_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
+        results = service.get_report_results(report_id)
+    finally:
+        service.close()
     return {
         "success": True,
         "report": dict(report),
@@ -225,10 +279,13 @@ async def eval_result_detail(report_id: str) -> dict[str, Any]:
     description="Delete an evaluation report and its results.",
     dependencies=[Depends(require_role("admin"))],
 )
-async def eval_result_delete(report_id: str) -> dict[str, Any]:
+def eval_result_delete(report_id: str) -> dict[str, Any]:
     """Delete an evaluation report."""
     service = _get_service()
-    deleted = service.delete_report(report_id)
+    try:
+        deleted = service.delete_report(report_id)
+    finally:
+        service.close()
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
     return {"success": True, "deleted": report_id}

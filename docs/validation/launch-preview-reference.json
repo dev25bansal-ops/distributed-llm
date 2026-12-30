@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-30",
+  "scope": "Undeployed static API and learning pages for the launch/readiness engineering preview.",
+  "source_sha256": {
+    "website/api.html": "ae92b2b9af8fdf2d7ef74e403474d5afbaaf3b01901438cc37a5cc8062780779",
+    "website/learn.html": "65e084450b8c99bc2ba5e7feb1399548165ca7156f60938d2c333a5d22377192",
+    "website/js/api-page.js": "93a665592e9c43c22eea0b1d2b84d2d065dea0aa3ee7abb2e3484fc47e3cf168",
+    "website/js/main.js": "817f166fdbb70eb05e1414aead3daee175598b70b07cd728b5b5c47222950f9d",
+    "website/css/preview-reference.css": "cf163330276bbb99ac14d233a6ccd0a550993ae17675a88146e786ae5b30bfda",
+    "website/tests/preview-reference.spec.js": "7d6ac729a67b931ccab9000c42cc884219dba612ec91bda6495e9c4ebdcc46c8",
+    ".github/workflows/website-preview.yml": "13507c72d2c9c0aa21b5ce8f8401ad06e2fbba91d675f51600b975691b7a1df9"
+  },
+  "browser_stats": {
+    "startTime": "2026-12-30T09:10:45.727Z",
+    "duration": 9416.548999999999,
+    "expected": 12,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "commands": [
+    "npx playwright test tests/preview-reference.spec.js tests/request-builder.spec.js --project chromium --project mobile-chrome --workers=1 --reporter=json",
+    "npx eslint js/api-page.js js/playground-page.js --max-warnings 0",
+    "python -m pytest tests/regression_high/test_workflow_dead_targets.py -q",
+    "actionlint .github/workflows/website-preview.yml",
+    "git diff --check"
+  ],
+  "workflow_audit": {
+    "passed": 42
+  },
+  "checks": [
+    "API request text equals the existing authenticated generator for the pinned demo payload.",
+    "Copy success, terminal-builder navigation, and clipboard-refusal recovery.",
+    "Every local link resolves and each referenced local anchor exists.",
+    "No viewport overflow, heading/navigation overlap, page exceptions or failing local resources.",
+    "Request parameter table accepts keyboard focus; header CTA stays inside the navigation.",
+    "Learning flow names credential entry, zero temperature, 32 output tokens, two workers and Ctrl+C cleanup.",
+    "Legacy no-auth sender and duplicate untested SDK generator removed from public entry points."
+  ],
+  "captures": [
+    {
+      "file": "api-reference-desktop.png",
+      "sha256": "db07ff4e7582d2033d4b46c451c90048543f01ca3a0ba10a1e332575656b3219"
+    },
+    {
+      "file": "api-reference-mobile.png",
+      "sha256": "edd6913496fe18e58ce4456e374b59e3a08baf0442187825d91595aeca9143e0"
+    },
+    {
+      "file": "learn-reference-desktop.png",
+      "sha256": "c17368bf340310304a3f33d60c2858c834e6fd6a4685edceb71af6c58af72d5e"
+    },
+    {
+      "file": "learn-reference-mobile.png",
+      "sha256": "a72b652876f071ead548479a3ac35fb7015cb715a0f3ecd828af1caea620ec13"
+    }
+  ],
+  "limits": [
+    "Twelve passing cases include four existing request-builder cases; counts overlap earlier records.",
+    "Browser copy uses a clipboard stand-in to cover both permission outcomes.",
+    "External requests were replaced locally; external-link availability and font service operation are not established.",
+    "These are static/browser checks; no new model-inference or performance evidence is claimed.",
+    "Hosted confirmation of these website changes is pending; the website has not been deployed."
+  ]
+}

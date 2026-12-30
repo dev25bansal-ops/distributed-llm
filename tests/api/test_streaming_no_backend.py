@@ -11,9 +11,9 @@ raised ``ConfigError("No nodes registered in the pipeline")`` (HTTP 500), so
 only streaming silently "succeeded".
 
 Starlette sends the 200 status line before the first iteration of the body
-iterator, so the routes now call ``ensure_streaming_available()`` *before*
-returning the StreamingResponse, and ``_generate_tokens`` raises the same
-ConfigError if nodes vanish between that check and the first token.
+iterator. Routes now reject unavailable pipelines with HTTP 503 before
+returning a StreamingResponse. Direct generator callers still receive a
+ConfigError if nodes vanish between admission and the first token.
 """
 
 from __future__ import annotations
@@ -162,11 +162,11 @@ class TestStreamingWithNoBackend:
                 "stream": True,
             },
         )
-        assert resp.status_code >= 500, resp.text[:400]
+        assert resp.status_code == 503, resp.text[:400]
         body = resp.json()
         err = body["error"]
-        assert err["code"] == "config_error"
-        assert "No nodes registered in the pipeline" in err["message"]
+        assert err["code"] == "503"
+        assert "No healthy nodes in pipeline" in err["message"]
         # None of the silent-empty-200 stream shape may appear.
         assert "[DONE]" not in resp.text
         assert "text/event-stream" not in resp.headers.get("content-type", "")
@@ -181,8 +181,8 @@ class TestStreamingWithNoBackend:
                 "stream": True,
             },
         )
-        assert resp.status_code >= 500, resp.text[:400]
-        assert resp.json()["error"]["code"] == "config_error"
+        assert resp.status_code == 503, resp.text[:400]
+        assert resp.json()["error"]["code"] == "503"
         assert "[DONE]" not in resp.text
 
     def test_parity_with_non_streaming(self):
@@ -244,7 +244,7 @@ class TestGeneralExceptionHandlerMessage:
         )
         assert "secret internal detail" not in body["error"]["message"]
 
-    def test_config_error_message_reaches_the_caller_end_to_end(
+    def test_unavailable_pipeline_message_reaches_the_caller_end_to_end(
         self, distributed_mode_coordinator
     ):
         """The non-streaming repro now carries the real cause to the client."""
@@ -258,9 +258,9 @@ class TestGeneralExceptionHandlerMessage:
                     "stream": False,
                 },
             )
-            assert resp.status_code == 500
+            assert resp.status_code == 503
             err = resp.json()["error"]
-            assert "No nodes registered in the pipeline" in err["message"]
-            assert err["code"] == "config_error"
+            assert "No healthy nodes in pipeline" in err["message"]
+            assert err["code"] == "503"
         finally:
             _cleanup_auth()

@@ -1,0 +1,101 @@
+{
+  "status": "passed",
+  "observed_at": "2026-12-30T08:47:36.410861+00:00",
+  "tested_base_commit": "4eb295ba",
+  "changes_tested": "Working-tree request builder, generated standard-library HTTP examples, regression coverage and website workflow",
+  "normalized_source_sha256": {
+    "website/playground.html": "b20a2dea11f432aa6ef67c312395b72eaa74b66f9798851881c069c5216a48aa",
+    "website/js/playground-page.js": "affe30233c4125c6f0266e4bf2d2a260e58a170f2953a0650a422f50ff995541",
+    "website/scripts/verify-request-examples.mjs": "9b80d96fdc11f183937d3b535b2e923ea1705b6921a791364c5db23acab21bfc",
+    "website/tests/request-builder.test.js": "429641a30c9d5463d685bf472d73b1e7387e7f66ee8f55216f03c729641b5b32",
+    "website/tests/request-builder.spec.js": "915590291dc54a939ea2a70ba66ecb8c97eb549437c6860e555fa43531906948",
+    "website/package.json": "c6c1eeae705fd9017e5f61be0e852823cc65a6d2e2c993d9f15df24d34ea035d",
+    ".github/workflows/website-preview.yml": "f6f5643362d10b3fd44cee5ecd61cc55906fdd2bd36ad3b16adf64bde9603812"
+  },
+  "website_unit_tests_passed": 69,
+  "request_builder_unit_tests_included": 5,
+  "preview_browser_stats": {
+    "startTime": "2026-12-30T08:41:04.033Z",
+    "duration": 37546.949,
+    "expected": 74,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "final_builder_browser_stats": {
+    "startTime": "2026-12-30T08:45:15.256Z",
+    "duration": 44374.013,
+    "expected": 4,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "generated_examples": {
+    "passed": true,
+    "scope": "Generated code against an authenticated loopback HTTP fixture; no model inference",
+    "checks": [
+      {
+        "language": "curl",
+        "stream": false,
+        "passed": true
+      },
+      {
+        "language": "python",
+        "stream": false,
+        "passed": true
+      },
+      {
+        "language": "javascript",
+        "stream": false,
+        "passed": true
+      },
+      {
+        "language": "curl",
+        "stream": true,
+        "passed": true
+      },
+      {
+        "language": "python",
+        "stream": true,
+        "passed": true
+      },
+      {
+        "language": "javascript",
+        "stream": true,
+        "passed": true
+      }
+    ],
+    "received": 6
+  },
+  "captures": [
+    {
+      "name": "desktop.png",
+      "sha256": "2416ace023bf0184221dd3e8eaf2dbde52814a852b6c47aed4756def4b45d3cf"
+    },
+    {
+      "name": "mobile.png",
+      "sha256": "385a51d7b5fc31d2ff2fdd8dbb370f52d84c061fb22601a5722bf45e9c1a0f7d"
+    }
+  ],
+  "checks": [
+    "Range input controls streaming; zero temperature and generation limits survive all language switches",
+    "Missing optional labels do not throw; message text is rendered as text",
+    "Generated JavaScript preserves UTF-8 across split byte sequences and reports HTTP refusal",
+    "Bash/curl, Python 3.11 and Node.js 24 examples each execute JSON and SSE requests with authentication",
+    "Quotes, backslashes, newlines, Unicode and shell-substitution text survive unchanged in the HTTP body",
+    "Curl sends JSON through a quoted here-document to preserve Unicode on Windows",
+    "Generated code is keyboard-scrollable; desktop and mobile have no page overflow"
+  ],
+  "reproduce": [
+    "cd website",
+    "npm run test:unit",
+    "npm run test:examples",
+    "npx playwright test tests/request-builder.spec.js --project chromium --project mobile-chrome"
+  ],
+  "limits": [
+    "Native examples use an owned loopback HTTP fixture; this is not a new model-inference run",
+    "The full 74-case preview run preceded the final keyboard-region edit; the four affected builder scenarios were rerun after that edit",
+    "Native examples were executed locally on Windows; hosted Ubuntu confirmation of the new test step is pending",
+    "The website is a local preview and has not been deployed"
+  ]
+}

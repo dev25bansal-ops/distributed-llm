@@ -1,190 +1,185 @@
-# DistLLM — Distributed Inference Across All Your Devices
+# DistLLM
 
-**Pool GPUs from every device you own to run models no single machine can handle.**
+Run language model inference on your own hardware, with an HTTP coordinator
+and workers that execute assigned model layers. Applications use a shared
+chat-completions endpoint while DistLLM routes computation through the workers.
 
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+DistLLM is an early engineering project. The launch branch is being validated
+against real checkpoint inference, installable packages and independent worker
+processes. See [launch readiness](docs/LAUNCH_READINESS.md) for the evidence and
+remaining work before a public launch.
 
-You have a gaming PC with an RTX 4090. Your laptop has an RTX 4060. Your friend has a desktop with an RTX 3080. None of you can run Llama 3.1 70B alone. **Together, you can.**
+The intended product combines laptop GPUs for jobs that exceed one device,
+with private conversations, explicit shared chats and API access. See the
+[product roadmap](docs/PRODUCT_ROADMAP.md) for the proposed scope and
+[privacy model](docs/PRIVACY_MODEL.md) for trust boundaries. The current
+preview uses one physical computer; ordinary worker execution requires
+trust in the administrators of participating machines.
+Admin-managed [API keys](docs/API_KEYS.md) now use durable verification
+storage by default in the server, with optional expiry and restart-safe
+revocation. Invite-only [team accounts](docs/TEAM_ACCOUNTS.md) add personal
+server histories and explicit viewer/editor sharing. Identity administrators
+control replacement invitations and must also be trusted. Member-owned keys,
+workspace/model scopes and encrypted history storage remain open work.
 
-DistLLM splits large language models across all your devices using pipeline parallelism. Each device runs a fraction of the model layers. Automatic discovery. Auto-partitioning. Works over LAN, WiFi, or internet.
+## Start with a reproducible check
 
-```
-Your Laptop (RTX 4060) ────┐
-                            │
-Your Gaming PC (RTX 4090) ──┼──► DistLLM Cluster ──► Run 70B models
-                            │
-Friend's PC (RTX 3080) ────┘
-```
+Use Python 3.11 in a virtual environment. From this checkout:
 
-## Why DistLLM?
-
-| Problem | Solution |
-|---------|----------|
-| One GPU can't run today's best models | Split across all your devices |
-| Cloud inference costs thousands/month | Use the GPUs you already own |
-| Data privacy concerns with cloud APIs | Your data stays on your devices |
-| Slow single-device inference | Pipeline parallelism = faster generation |
-| Setting up distributed systems is hard | One command to start, one to join |
-
-## Quick Start
-
-```bash
-pip install distributed-llm[cli,self-hosted]
-
-# On your main machine — start a cluster
-distllm cluster start --model meta-llama/Llama-3.2-7B
-
-# On every other machine — join the cluster
-distllm cluster join
+```sh
+python -m pip install -e ".[cli,self-hosted]"
+python scripts/verify_launch.py --reliability --access-control --revision 77f1b168e219585646439073245fe87e56b3023e
 ```
 
-## How It Works
+The runner loads the small, ungated `roneneldan/TinyStories-1M` checkpoint. It
+starts a local API, then an API with two independent CPU workers holding layers
+0–3 and 4–7. It checks authentication, readiness, JSON and streaming responses,
+and agreement of greedy output across both modes and the bundled Python SDK.
+It checks unavailable responses for missing workers and recovery after a
+worker restart, the six API roles, concurrent request isolation and early
+stream-disconnect cleanup. It saves logs and a machine
+readable report in `.distllm/validation/launch/`, and stops its processes on exit.
 
-DistLLM uses **pipeline parallelism** — the model is split across devices by layers:
+The first run downloads model files. Set `HF_HOME` to a cache and add `--offline`
+for subsequent runs without network access. The self-hosted dependencies include
+PyTorch and Transformers; allow space for their installation.
 
-```
-Device 1 (Laptop): Layers 0-5 ──→ Device 2 (Desktop): Layers 6-11 ──→ Device 3 (Friend's PC): Layers 12-17
+To reproduce the CPU runtime used for launch validation, install
+torch==2.16.0 from the PyTorch CPU wheel index first, then install this
+checkout with transformers==5.13.1. The complete commands are in the runbook.
 
-Each device runs ~6 layers → fits in 6-8GB VRAM
-Combined pool → runs models up to 70B parameters
-```
+TinyStories is a story-completion model. Use this flow to check installation and
+inference correctness. Chat quality, large-model capacity, multiple physical
+devices, GPU configurations and production concurrency have separate validation
+gates.
 
-Key capabilities:
-- **Auto-discovery**: devices find each other on the same network automatically
-- **Auto-partitioning**: automatically assigns layers based on each device's GPU
-- **Node recovery**: if a device disconnects, remaining nodes take over
-- **Straggler detection**: slow nodes are detected and worked around
-- **WAN optimization**: token accumulation for low-latency cross-internet inference
-- **Privacy-first**: keep sensitive layers on your own devices
+## Try the instruction-model demo
 
-## Installation
+After installing the Python extras above and Node.js 24:
 
-```bash
-# Core package + CLI
-pip install distributed-llm[cli]
-
-# With PyTorch/transformers for self-hosted GPU inference (recommended)
-pip install "distributed-llm[cli,self-hosted]"
-
-# With vLLM backend (recommended for NVIDIA GPUs)
-pip install "distributed-llm[self-hosted,backends]"
-
-# Full install (all backends, integrations, SDKs)
-pip install "distributed-llm[all]"
-
-# Development
-pip install -e ".[dev]"
+```sh
+npm ci --prefix tauri
+python scripts/build_demo_ui.py
+python scripts/run_demo.py --built-ui tauri/dist
 ```
 
-## Key Features
+This starts SmolLM2-135M-Instruct, a coordinator, two CPU layer workers and the
+browser frontend on one computer. Open the browser URL printed by the launcher
+(normally http://127.0.0.1:8000/app/). Copy the temporary
+credential from `.distllm/demo/api-key` into Settings and leave API Endpoint
+empty. Save Settings to connect. In Chat's generation settings, clear System
+Prompt, set Temperature to 0 and Max Tokens to 32. Ask: What is the capital of
+France? Answer in one sentence.
 
-- **Pipeline parallelism** — split any HuggingFace model across N devices
-- **Auto-discovery** — mDNS/zeroconf device finding on LAN
-- **12 backends** — vLLM, llama.cpp, TensorRT-LLM, ExLlamaV2, ONNX, PyTorch, Triton, NIM, MLX, WebGPU, Ollama, TGI
-- **Auth plugin** — JWT authentication + RBAC role-based access control
-- **Health watchdog** — continuous node health monitoring with auto circuit-breaking
-- **Semantic caching** — deduplicate repeated prompts with embedding similarity (opt-in: `DISTLLM_SEMANTIC_CACHE=1`, off by default)
-- **Token streaming** — `generate_stream()` for real-time token-by-token responses
-- **Config validation** — cross-field validation catches invalid combinations at load time
-- **Circuit breaker** — graduated backpressure for load shedding
-- **Auto-partitioning** — hardware-aware DP solver for optimal layer assignment
-- **Node recovery** — checkpoint-based recovery when nodes disconnect
-- **Straggler detection** — statistical outlier detection for slow nodes
-- **Dynamic rebalancing** — redistribute layers when nodes join/leave (opt-in: `enable_rebalancing`, off by default)
-- **P2P KV cache gossip** — CRDT-based cache sharing between nodes (opt-in: `gossip.enabled`, off by default)
-- **Wide-area support** — token accumulation for internet-scale inference (opt-in: `WIDE_AREA_ENABLED=true`, off by default)
-- **Quantization** — 4-bit/8-bit to fit larger models on consumer GPUs
-- **OpenAI-compatible API** — use any OpenAI client to send requests
-- **Full observability** — Prometheus metrics, OTel tracing, structured logging
-- **Interactive chat** — `distllm chat` for CLI-based interaction
-- **Health endpoints** — `/healthz` (liveness) and `/readyz` (readiness) for Kubernetes probes
+The launcher waits for inference readiness and keeps its processes running
+until Ctrl+C, then stops them and removes the temporary credential. Add
+`--offline` after the model has been cached, or `--local` to run one complete
+model process. The runbook describes the validated CUDA environment and demo
+limits. This small instruction model is an integration example; it is not a
+general assistant quality benchmark.
+The built client is served by Python; Node.js is needed to build it. The
+development frontend remains available with `python scripts/run_demo.py --ui`.
 
-## CLI Commands
+To demonstrate personal and shared conversations, follow the
+[team walkthrough](docs/TEAM_ACCOUNTS.md) with two browser profiles. Create
+your first person as an Admin before personal sign-in clears the saved
+service key. Demo accounts and histories are temporary and removed at shutdown.
 
-```bash
-# Start the REST API server (local mode)
-distllm system run --model meta-llama/Llama-3.2-1B --local --port 8000
+## Keep a local API running
 
-# Start the API server on a cluster node
-distllm-api --model meta-llama/Llama-3.2-1B --local
+Create API and cluster keys, pin the checkpoint, and start the server. In Bash:
 
-# Start a coordinator node with workers (modern CLI)
-distllm cluster start --model meta-llama/Llama-3.2-7B
-
-# Join a cluster as a worker node
-distllm cluster join --coordinator 192.168.1.100
-
-# System diagnostics (local environment check)
-distllm cli-doctor
-
-# Cluster diagnostics (check a running coordinator)
-distllm system doctor
-
-# Quantize / optimize model (adaptive precision optimizer)
-distllm tune quantize --model meta-llama/Llama-3.2-7B
-
-# Profile optimal batch size
-distllm tune batch --model meta-llama/Llama-3.2-7B --gpus 1
-
-# Size KV cache for expected concurrency
-distllm tune cache --model meta-llama/Llama-3.2-7B
-
-# Interactive chat
-distllm chat
+```sh
+export API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export DISTLLM_CLUSTER_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export DISTLLM_MODEL_REVISION=77f1b168e219585646439073245fe87e56b3023e
+distllm-api --model roneneldan/TinyStories-1M --local --dtype float32 --host 127.0.0.1 --port 8000
 ```
+
+In PowerShell, set the same environment variables with `$env:NAME = 'value'`
+or use the [demo runbook](docs/LAUNCH_DEMO.md). Keep your generated keys private.
+The API binds to loopback in this example.
+
+From a second terminal with the same `API_KEY`:
+
+```sh
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"roneneldan/TinyStories-1M","messages":[{"role":"user","content":"Once upon a time"}],"max_tokens":32,"temperature":0}'
+```
+
+Set `"stream": true` in the request body for server-sent events. Use
+`/health` for liveness and `/ready` for inference readiness. The
+`/v1/models` endpoint lists models and requires API credentials.
+
+## Architecture
+
+```text
+Application → HTTP API → Coordinator → Worker 1 → Worker 2 → … → Final logits
+                                          │          │
+                                      Layers 0–3  Layers 4–7
+```
+
+The coordinator tokenizes requests, routes activations in layer order, and
+samples generated tokens. Workers load their assigned layers and expose gRPC
+forward-pass and health endpoints. A local execution path loads the whole model
+in the API process.
+
+Layer partitioning is intended to make larger models fit across devices.
+Available memory, model architecture, checkpoint format and network latency
+affect feasibility. A loader can fall back to loading a full checkpoint before
+extracting a subset, so startup memory can exceed the retained layer footprint.
+Pipeline execution needs a complete, healthy layer assignment.
+
+Decode retains the full prefix when any stage lacks reusable KV state. This
+preserves context but recomputes earlier tokens, so latency grows with context.
+The current synchronous worker transport does not retain returned KV state;
+incremental distributed decoding remains a performance gate for launch.
+
+## Project scope
+
+The code contains discovery, partitioning, recovery, scheduling, backend adapters
+and observability components. Their presence does not establish that every
+combination is supported for launch. A deployment should use a configuration
+with recorded runtime evidence.
+
+The initial validation target is Python 3.11, authenticated HTTP, authenticated
+worker RPCs, a pinned checkpoint, and CPU processes on one host. The launch
+checklist tracks GPU tests, independent machines, TLS, load, failure recovery,
+supported clients and a user-facing demo. Performance and capacity claims need
+measurements for the hardware and model being presented.
+
+## Development
+
+```sh
+python -m pip install -e ".[dev,cli,self-hosted]"
+python -m pytest tests/api/test_server_entrypoint_lifecycle.py tests/api/test_streaming_cost_leak.py tests/dist/test_pipeline_health_rpc.py -q
+```
+
+Generated gRPC modules are committed, so a fresh checkout imports without
+running a code generator. After changing `proto/node.proto`:
+
+```sh
+python -m pip install grpcio-tools==1.85.1
+python scripts/generate_proto.py
+python scripts/generate_proto.py --check
+```
+
+CI also builds a wheel through the source distribution and exercises real
+inference from the installed package. Check the workflow results for the exact
+revision before relying on them.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — Pipeline parallelism, node topology, KV cache management
-- [Deployment](DEPLOYMENT.md) — Local, Docker, and multi-machine deployment
-- [API Reference](docs/api.md) — OpenAI-compatible API docs
-
-## Project Structure
-
-```
-src/distllm/
-├── core/              # Coordinator, engine strategies, schedulers, HA
-├── dist/              # Distributed inference engine
-│   ├── pipeline/      # PipelineOrchestrator, transport, 1F1B scheduler
-│   ├── partition/     # Hardware-aware auto-partitioner, quantization
-│   ├── p2p/           # P2P gossip protocol, Kademlia DHT, discovery
-│   ├── backends/      # Node-level backend adapters
-│   ├── worker.py      # WorkerNode — per-device model subset (entry point)
-│   ├── recovery.py    # Node failure recovery + checkpoint replay
-│   ├── straggler.py   # Straggler detection
-│   ├── rebalancer.py  # Dynamic pipeline rebalancing
-│   └── wide_area.py   # WAN-optimized inference
-├── api/               # OpenAI-compatible REST API (FastAPI)
-├── backends/          # Inference backends: vLLM, llama.cpp, TensorRT, ONNX, MLX, Triton
-├── models/            # Model loading, partitioning, hub
-├── cli/               # Typer CLI (`distllm`, `distllm cluster`, `distllm tune`)
-├── config/            # Pydantic settings, YAML/env loader
-├── sdk/               # Python client library
-├── observability/     # Prometheus metrics, OTel tracing, structured logging
-└── plugins/           # Auth, caching, watchdog, and other built-in plugins
-```
-
-## Supported Model Architectures
-
-GPT-2, GPT-Neo, Llama 2/3, Mistral, Mixtral, Qwen2.5, Phi, DeepSeek, StableLM, Pythia, Baichuan, ChatGLM, InternLM, and more via HuggingFace AutoModel.
-
-## Roadmap
-
-- **v0.7.x** (current — 0.7.0 in-tree, 0.6.2.2 on PyPI): Pipeline parallelism across LAN devices, auto-partitioning via hardware-aware DP solver, health watchdog, semantic cache (opt-in), RBAC auth, 12 backends, speculative decoding, mDNS auto-discovery, and NAT traversal (STUN/TURN/ICE in `dist/nat.py` + `dist/ice_transport.py`)
-- **Planned**:
-  - **GPU marketplace reputation system**
-  - **Privacy-preserving split inference with differential privacy**
-  - **Federated clusters and incentive systems** (2027). NAT traversal is no longer on this list: STUN/TURN/ICE already ship (see above).
-
-> Full canonical project map: [`docs/_map/UNIFIED.md`](docs/_map/UNIFIED.md) — single entry point for architecture, modules, API, ops, security, and the hygiene log.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Launch readiness](docs/LAUNCH_READINESS.md)
+- [Demo runbook](docs/LAUNCH_DEMO.md)
+- [Team accounts and sharing](docs/TEAM_ACCOUNTS.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Deployment](DEPLOYMENT.md)
+- [API reference](docs/api.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
-
-TZUTHW
+[Apache 2.0](LICENSE). Model checkpoints have their own licenses.

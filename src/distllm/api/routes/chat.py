@@ -11,7 +11,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from distllm.core.structured_output import JSONSchemaConstraint, StructuredOutputEngine
 
 from ..api_state import g
+from ..auth_deps import require_role
 from ..errors import error_openapi_entry
 from ..streaming import (
     _get_client_id,
@@ -35,7 +36,7 @@ ERR_ENTRY = error_openapi_entry
 # Module-level structured output engine for post-hoc validation
 _so_engine = StructuredOutputEngine()
 
-router = APIRouter(tags=["chat"])
+router = APIRouter(tags=["chat"], dependencies=[Depends(require_role("inference-only"))])
 
 
 def _reject_private_address(host: str, port: int | None = None) -> None:
@@ -308,9 +309,13 @@ async def chat_completions(
     request.state.model = body.model
     request.state.tenant = body.user or "default"
 
+    from distllm.core.serving_readiness import serving_unavailable_reason
+
     coord = g.coordinator
-    if coord is None:
-        raise HTTPException(status_code=503, detail="No model loaded")
+    reason = serving_unavailable_reason(coord)
+    if reason:
+        request.state.serving_unavailable = True
+        raise HTTPException(status_code=503, detail=reason)
 
     # 5.1  Request-level model override via headers
     router_override = request.headers.get("x-model-router", "").lower()

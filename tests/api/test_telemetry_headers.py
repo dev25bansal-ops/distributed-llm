@@ -5,18 +5,33 @@ X-DistLLM-TTFT-Ms, X-DistLLM-Tokens-Per-Sec, X-DistLLM-Cost-USD.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+import json
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from distllm.core.api_key_store import reset_api_key_store
+
+
+@pytest.fixture(autouse=True)
+def telemetry_credential(monkeypatch):
+    monkeypatch.setenv("API_KEYS", json.dumps({"keys": [
+        {"key": "telemetry-test-credential", "role": "inference-only"},
+    ]}))
+    reset_api_key_store()
+    yield
+    reset_api_key_store()
+
 
 def _make_app() -> FastAPI:
     app = FastAPI()
     from distllm.api.routes.chat import router
+    from distllm.api.middleware import AuthMiddleware
 
     app.include_router(router)
+    app.add_middleware(AuthMiddleware)
     return app
 
 
@@ -48,7 +63,7 @@ def test_telemetry_headers_present():
     old = g.coordinator
     g.coordinator = coord
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Authorization": "Bearer telemetry-test-credential"})
         r = client.post(
             "/v1/chat/completions",
             json={"model": "m", "messages": [{"role": "user", "content": "hi"}]},
@@ -73,7 +88,7 @@ def test_telemetry_header_values_sane():
     old = g.coordinator
     g.coordinator = coord
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Authorization": "Bearer telemetry-test-credential"})
         r = client.post(
             "/v1/chat/completions",
             json={"model": "m", "messages": [{"role": "user", "content": "hi there"}]},
@@ -103,7 +118,7 @@ def test_streaming_response_has_headers():
     old = g.coordinator
     g.coordinator = coord
     try:
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer telemetry-test-credential"})
         r = client.post(
             "/v1/chat/completions",
             json={"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": True},

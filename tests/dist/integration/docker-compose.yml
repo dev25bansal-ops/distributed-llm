@@ -78,6 +78,7 @@ services:
       - API_KEY=integration-test-api-key
     command: >
       distllm-node
+        --host 0.0.0.0
         --node-id node_0
         --model roneneldan/TinyStories-1M
         --start-layer 0
@@ -106,6 +107,7 @@ services:
       - API_KEY=integration-test-api-key
     command: >
       distllm-node
+        --host 0.0.0.0
         --node-id node_1
         --model roneneldan/TinyStories-1M
         --start-layer 4

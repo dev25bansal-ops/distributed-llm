@@ -55,9 +55,11 @@ def test_two_hashes_of_same_key_differ():
     assert h1 != h2  # unique per-hash salt
 
 
-def test_authenticate_accepts_and_rejects():
+def test_authenticate_accepts_and_rejects(monkeypatch):
     # Build a store directly without touching env fallback paths.
-    store = ApiKeyStore.__new__(ApiKeyStore)
+    # Use the constructor so its synchronization and cache invariants exist.
+    monkeypatch.setattr(ApiKeyStore, "_load", lambda self: None)
+    store = ApiKeyStore(db_path=":memory:")
     salt = aks._generate_salt() if hasattr(aks, "_generate_salt") else "f1fa21fde5645d9a2dfa08dfdc67f7c6"
     store._keys = [
         aks.StoredKey(

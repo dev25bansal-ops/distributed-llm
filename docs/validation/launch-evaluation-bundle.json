@@ -1,0 +1,33 @@
+{
+  "observed_at": "2026-12-30T10:16:02.985854+00:00",
+  "bundle": {
+    "name": "distllm-demo-85735074.zip",
+    "source_commit": "857350744e5638e4781f3d2acf91bf0b5d1f70ba",
+    "files": 50,
+    "bytes": 5899726,
+    "sha256": "b0791a75502341be3dd8d2dbf7d6e16771cf529008e594a18eb7b688abb99309"
+  },
+  "manifest": {
+    "entries": 49,
+    "files": 50,
+    "path_checks": "passed"
+  },
+  "extracted_runtime": {
+    "archive": "distllm-demo-85735074.zip",
+    "runtime": "installed matching wheel",
+    "passed": true,
+    "completion": "The capital of France is Paris.",
+    "startup_seconds": 24.172,
+    "worker_processes": 2,
+    "scope": "One physical computer",
+    "owned_processes_stopped": true,
+    "credential_removed": true,
+    "listener_closed": true,
+    "elapsed_seconds": 52.906
+  },
+  "limits": [
+    "Cached startup is one observation, not an SLA.",
+    "Dependencies came from the matching installed wheel; fresh dependency resolution is covered separately by the installed-package workflow.",
+    "Archive source is its creation snapshot. Later documentation or optional-model evidence is outside this archive."
+  ]
+}
