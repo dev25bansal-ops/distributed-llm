@@ -1,0 +1,63 @@
+{
+  "observed_at": "2026-12-30T10:39:32.086898+00:00",
+  "bundle": {
+    "name": "distllm-demo-5d65f0d9.zip",
+    "source_commit": "5d65f0d9361448a7c4cc224e4002363e96a85360",
+    "files": 55,
+    "bytes": 5928671,
+    "sha256": "7f70956932c658e2406d108197209e37a43ee1d74e00bed6e653b2836b7f3aaa"
+  },
+  "package_metadata": {
+    "source_commit": "5d65f0d9361448a7c4cc224e4002363e96a85360",
+    "created_at": "2026-12-30T10:37:09.948576+00:00",
+    "engineering_snapshot": true,
+    "package_version": "0.7.0",
+    "artifacts": [
+      {
+        "name": "distributed_llm-0.7.0-py3-none-any.whl",
+        "sha256": "4cd307974370d018d11d2ea78de3d75631161be92c3e3ea3822dff1f195c51c4"
+      },
+      {
+        "name": "distributed_llm-0.7.0.tar.gz",
+        "sha256": "e5c3b24650c5cd5554d0aabb469fb127ddfa84d2c4102b7b57f2a715ccfb944f"
+      }
+    ],
+    "matching_wheel_sdist_checkout_files": 745,
+    "normalized_package_manifest_sha256": "dda1ed153a085c0c1c627bc80c070adceecae88314c60bc36ef505685b074586",
+    "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+    "scope": "One computer, two CPU layer workers. No weights or credentials included.",
+    "hosted_confirmation_at_creation": "See docs/validation records for their exact source commits; this snapshot is not a release."
+  },
+  "manifest": {
+    "entries": 54,
+    "files": 55,
+    "checksums": "all passed",
+    "paths": "all within extraction directory"
+  },
+  "extracted_runtime": {
+    "archive": "distllm-demo-5d65f0d9.zip",
+    "manifest_entries": 54,
+    "archive_files": 55,
+    "passed": true,
+    "completion": "The capital of France is Paris.",
+    "startup_seconds": 23.688,
+    "worker_processes": 2,
+    "scope": "One physical computer",
+    "built_ui_served": true,
+    "selective_loading": true,
+    "owned_processes_stopped": true,
+    "credential_removed": true,
+    "listener_closed": true,
+    "elapsed_seconds": 47.687,
+    "extracted_paths": 66
+  },
+  "recording_provenance": "Retained Windows instruction-proxy recording from hosted run 52641286513 at eb0fde33; not a recording of this newer snapshot",
+  "limits": [
+    "Cached startup is one observation, not an SLA",
+    "Fresh dependency resolution remains covered separately by hosted installed-package checks",
+    "Archive source is the identified creation snapshot; later documentation is outside it",
+    "Single physical computer; no customer-quality or independent-machine result"
+  ],
+  "raw_evidence": ".distllm/validation/selective-loading-bundle-runtime/"
+}
